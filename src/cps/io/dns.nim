@@ -11,6 +11,7 @@
 ##   - IPv4/IPv6: both address families
 ##   - CNAME following: chains up to 8 deep with cycle detection
 ##   - Concurrent queries: multiplexed via transaction ID
+##   - macOS: -d:cpsDnsSystemFallback retries stalled queries through DNS-SD
 
 import std/[nativesockets, os, tables, times, strutils]
 import std/net except TimeoutError
@@ -21,7 +22,6 @@ import ../private/platform
 import ../private/xorshift
 import ./streams
 import ./udp
-import ./timeouts
 
 # ============================================================
 # Types
@@ -30,6 +30,9 @@ import ./timeouts
 type
   DnsError* = object of streams.AsyncIoError
     ## Error during DNS resolution.
+
+  DnsSocketFactory* = proc(family: Domain): UdpSocket {.closure.}
+    ## Return a fresh, already bound socket for one private DNS exchange.
 
   DnsCacheEntry = object
     addresses: seq[string]
@@ -44,6 +47,7 @@ type
   Nameserver = object
     address: string
     family: Domain
+    port: int = 53
 
   DnsRR = object
     name: string
@@ -77,24 +81,94 @@ const
   MaxRetries = 3
   BaseTimeoutMs = 2000  # 2s, then 4s, then 8s
   MaxCnameDepth = 8
+  UseSystemFallback = defined(macosx) and defined(cpsDnsSystemFallback)
 
 # ============================================================
-# Globals
+# Resolver ownership
 # ============================================================
 
-# Reactor-thread only (accessed via scheduleCallback):
-var gRng: XorShift32
-var gDnsSock: UdpSocket
-var gDnsSock6: UdpSocket
-var gPendingQueries: Table[uint16, CpsFuture[DnsResponse]]
-var gSocketsReady = false
+type
+  QueryOwner = ref object
+    loop: EventLoop
 
-# Lazy-loaded (read-mostly after init, benign races in MT):
-var gNameservers: seq[Nameserver]
-var gNameserversLoaded = false
-var gHostsEntries: Table[string, seq[string]]
-var gHostsLoaded = false
-var gDnsCache: DnsCache
+when UseSystemFallback:
+  import ./timeouts
+  proc finishSystemQuery(owner: QueryOwner, key: pointer)
+  include ../private/darwin_dns
+
+type
+  DnsState = ref object
+    loopKey: pointer
+    runtimeId: int64
+    active: QueryOwner
+    cache: DnsCache
+    hosts: Table[string, seq[string]]
+    hostsLoaded: bool
+    nameservers: seq[Nameserver]
+    rng: XorShift32
+    sock4, sock6: UdpSocket
+    pending: Table[uint16, CpsFuture[DnsResponse]]
+    when UseSystemFallback:
+      resetCount: uint64
+      systemPending: Table[pointer, SystemLookup]
+
+# Workers have separate reactors. A thread can also drive several runtimes
+# alternately, so a thread-local singleton alone is not sufficient.
+var dnsStates {.threadvar.}: seq[DnsState]
+
+proc closeSockets(state: DnsState) =
+  # Cancellation can run inside another runtime on this thread. Disarm the
+  # selector that registered the fd, never the caller's current selector.
+  let owner = move(state.active)
+  for sock in [move(state.sock4), move(state.sock6)]:
+    if sock != nil:
+      sock.closed = true
+      owner.loop.unregister(sock.fd)
+      sock.fd.close()
+
+when declared(onThreadDestruction):
+  proc releaseDnsStates() {.gcsafe, raises: [].} =
+    # A worker may stop with queries still in flight. Its scheduler is no
+    # longer available to run callbacks, so only retire the descriptors.
+    {.cast(gcsafe).}:
+      for state in dnsStates:
+        try:
+          let owner = state.active
+          state.closeSockets()
+          # A timer can own an unresolved future whose cleanup would
+          # otherwise keep the entire stopped selector alive.
+          if owner != nil: owner.loop = nil
+          when UseSystemFallback:
+            for entry in state.systemPending.values:
+              entry.close()
+        except Exception:
+          discard
+      reset(dnsStates)
+
+proc dnsState(loop: EventLoop): DnsState =
+  let key = cast[pointer](loop)
+  let runtimeId = loop.ownerRuntime.toHandle().runtimeId()
+  for state in dnsStates:
+    if state.loopKey == key and state.runtimeId == runtimeId:
+      return state
+  # Never retain old event loops to keep their caches alive. Bound idle
+  # metadata on threads repeatedly creating and discarding runtimes.
+  when declared(onThreadDestruction):
+    if dnsStates.len == 0:
+      onThreadDestruction(releaseDnsStates)
+  var i = 0
+  while dnsStates.len >= 8 and i < dnsStates.len:
+    when UseSystemFallback:
+      if dnsStates[i].systemPending.len > 0:
+        inc i
+        continue
+    if dnsStates[i].pending.len == 0:
+      dnsStates.delete(i)
+    else:
+      inc i
+  result = DnsState(loopKey: key, runtimeId: runtimeId,
+                    rng: initXorShift32(seedFromTime()))
+  dnsStates.add(result)
 
 # ============================================================
 # DNS wire format encoder
@@ -242,9 +316,8 @@ proc parseResponse(data: string): DnsResponse =
 # /etc/hosts (parsed once into table for O(1) lookup)
 # ============================================================
 
-proc loadHostsFile() =
-  gHostsEntries = initTable[string, seq[string]]()
-  gHostsLoaded = true
+proc loadHostsFile(state: DnsState) =
+  state.hostsLoaded = true
   let path = platform.hostsFilePath()
   if not fileExists(path): return
   try:
@@ -257,26 +330,26 @@ proc loadHostsFile() =
       let familyInt = if ':' in ip: AF_INET6.int else: AF_INET.int
       for i in 1 ..< parts.len:
         let key = parts[i].toLowerAscii() & ":" & $familyInt
-        if key notin gHostsEntries:
-          gHostsEntries[key] = @[ip]
-        elif ip notin gHostsEntries[key]:
-          gHostsEntries[key].add(ip)
+        if key notin state.hosts:
+          state.hosts[key] = @[ip]
+        elif ip notin state.hosts[key]:
+          state.hosts[key].add(ip)
   except CatchableError:
     discard
 
 proc checkHostsFile(host: string, family: Domain): seq[string] =
   ## Look up a host in the cached /etc/hosts table.
-  if not gHostsLoaded:
-    loadHostsFile()
+  let state = dnsState(getEventLoop())
+  if not state.hostsLoaded:
+    state.loadHostsFile()
   let key = host.toLowerAscii() & ":" & $family.int
-  gHostsEntries.getOrDefault(key)
+  state.hosts.getOrDefault(key)
 
 # ============================================================
 # /etc/resolv.conf
 # ============================================================
 
-proc loadNameservers() =
-  gNameservers = @[]
+proc loadNameservers(state: DnsState, allowFallback = true) =
   let path = platform.resolvConfPath()
   if path.len > 0 and fileExists(path):
     try:
@@ -286,13 +359,14 @@ proc loadNameservers() =
           let parts = stripped.splitWhitespace()
           if parts.len >= 2:
             let nsAddr = parts[1]
-            gNameservers.add(Nameserver(
+            state.nameservers.add(Nameserver(
               address: nsAddr,
               family: if ':' in nsAddr: AF_INET6 else: AF_INET
             ))
     except CatchableError:
       discard
 
+  if not allowFallback: return
   # Append public DNS fallbacks (deduplicated)
   let fallbacks = [
     Nameserver(address: "8.8.8.8", family: AF_INET),
@@ -302,18 +376,18 @@ proc loadNameservers() =
   ]
   for fb in fallbacks:
     var found = false
-    for ns in gNameservers:
+    for ns in state.nameservers:
       if ns.address == fb.address:
         found = true
         break
     if not found:
-      gNameservers.add(fb)
+      state.nameservers.add(fb)
 
 proc getNameservers(): seq[Nameserver] =
-  if not gNameserversLoaded:
-    loadNameservers()
-    gNameserversLoaded = true
-  gNameservers
+  let state = dnsState(getEventLoop())
+  if state.nameservers.len == 0:
+    state.loadNameservers()
+  state.nameservers
 
 # ============================================================
 # DNS Cache
@@ -324,18 +398,20 @@ proc initDnsCache*(ttlSeconds: int = 300): DnsCache =
   DnsCache(entries: initTable[string, DnsCacheEntry](), ttlSeconds: ttlSeconds)
 
 proc getDnsCache*(): DnsCache =
-  ## Get the global DNS cache, creating one if needed.
-  if gDnsCache.isNil:
-    gDnsCache = initDnsCache()
-  gDnsCache
+  ## Get the current resolver's cache, creating one if needed.
+  let state = dnsState(getEventLoop())
+  if state.cache.isNil:
+    state.cache = initDnsCache()
+  state.cache
 
 proc clearDnsCache*() =
-  ## Clear all entries from the global DNS cache.
-  if not gDnsCache.isNil:
-    gDnsCache.entries.clear()
+  ## Clear all entries from the current resolver's cache.
+  let state = dnsState(getEventLoop())
+  if state.cache != nil:
+    state.cache.entries.clear()
 
 proc setDnsCacheTtl*(ttlSeconds: int) =
-  ## Set the TTL for the global DNS cache.
+  ## Set the TTL for the current resolver's cache.
   getDnsCache().ttlSeconds = ttlSeconds
 
 proc cacheKey(host: string, family: Domain): string =
@@ -377,56 +453,64 @@ proc isIpAddress*(host: string): bool =
 # Initialization & cleanup
 # ============================================================
 
-proc dnsRecvHandler(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
-  ## Shared receive handler for both IPv4 and IPv6 DNS sockets.
-  ## Dispatches responses to pending futures by transaction ID.
+proc finishQuery(state: DnsState, id: uint16, expected: pointer) =
+  # A delayed cancellation must not erase a later query reusing this ID.
+  if cast[pointer](state.pending.getOrDefault(id)) == expected:
+    state.pending.del(id)
+    if state.pending.len == 0:
+      state.closeSockets()
+
+proc receiveResponse(state: DnsState, data: string) =
+  let resp = parseResponse(data)
+  let fut = state.pending.getOrDefault(resp.id)
+  if fut != nil:
+    state.finishQuery(resp.id, cast[pointer](fut))
+    fut.complete(resp)
+
+proc openSocket(state: DnsState, family: Domain): UdpSocket =
+  result = newUdpSocket(family)
   try:
-    let resp = parseResponse(data)
-    if resp.id in gPendingQueries:
-      let fut = gPendingQueries[resp.id]
-      gPendingQueries.del(resp.id)
-      fut.complete(resp)
+    result.bindAddr(if family == AF_INET6: "::" else: "0.0.0.0", 0)
+    result.onRecv(MaxUdpSize + 512,
+      proc(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+        state.receiveResponse(data))
   except CatchableError:
-    discard
+    result.close()
+    raise
 
-proc ensureDnsReady() =
-  ## Initialize DNS UDP sockets and PRNG. Must be called from reactor thread.
-  if gSocketsReady: return
-  gSocketsReady = true
-
-  gRng = initXorShift32(int(epochTime() * 1e9) xor platform.getProcessId())
-  gPendingQueries = initTable[uint16, CpsFuture[DnsResponse]]()
-
-  gDnsSock = newUdpSocket(AF_INET)
-  gDnsSock.bindAddr("0.0.0.0", 0)
-  gDnsSock.onRecv(MaxUdpSize + 512, dnsRecvHandler)
-
-  # Try IPv6 socket; skip if no IPv6 stack
-  try:
-    gDnsSock6 = newUdpSocket(AF_INET6)
-    gDnsSock6.bindAddr("::", 0)
-    gDnsSock6.onRecv(MaxUdpSize + 512, dnsRecvHandler)
-  except CatchableError:
-    gDnsSock6 = nil
+proc resetUdpResolver() =
+  let state = dnsState(getEventLoop())
+  # Detach all old work before invoking callbacks. They can synchronously
+  # cancel another request or start a fresh query in this same resolver.
+  var pending = move(state.pending)
+  when UseSystemFallback:
+    inc state.resetCount
+    var pendingSystem = move(state.systemPending)
+    # Cancelling even the first UDP request can run a nested event loop.
+    # Disarm every old DNS-SD descriptor and timer before any callback.
+    for entry in pendingSystem.values:
+      entry.close()
+  state.closeSockets()
+  if state.cache != nil:
+    state.cache = initDnsCache(state.cache.ttlSeconds)
+  state.hosts.clear()
+  state.hostsLoaded = false
+  state.nameservers = @[]
+  for fut in pending.values:
+    fut.cancel()
+  when UseSystemFallback:
+    for entry in pendingSystem.values:
+      entry.future.cancel()
 
 proc resetDnsResolver*() =
   ## Reset DNS resolver state. Closes sockets, clears pending queries and caches.
-  if gSocketsReady:
-    for _, fut in gPendingQueries:
-      fut.cancel()
-    gPendingQueries.clear()
-    if gDnsSock != nil:
-      gDnsSock.close()
-      gDnsSock = nil
-    if gDnsSock6 != nil:
-      gDnsSock6.close()
-      gDnsSock6 = nil
-    gSocketsReady = false
-  clearDnsCache()
-  gHostsEntries.clear()
-  gHostsLoaded = false
-  gNameservers = @[]
-  gNameserversLoaded = false
+  let loop = getEventLoop()
+  if loop.shouldProxyToReactor():
+    # The caller's local lookup cache is separate from the reactor's.
+    resetUdpResolver()
+    loop.scheduleCallback(resetUdpResolver)
+  else:
+    resetUdpResolver()
 
 # ============================================================
 # Deprecated stubs
@@ -444,64 +528,153 @@ proc deinitDnsResolver*() {.deprecated: "DNS resolver no longer needs deinitiali
 # Single-query engine (manual future — interfaces with reactor I/O)
 # ============================================================
 
-proc nextTxId(): uint16 =
-  ## Generate a transaction ID, avoiding collisions with in-flight queries.
-  var id = uint16(gRng.next() and 0xFFFF'u32)
-  while id in gPendingQueries:
-    id = uint16(gRng.next() and 0xFFFF'u32)
-  id
+proc nextTxId(state: DnsState): uint16 =
+  ## Avoid collisions, including when all available IDs are in use.
+  if state.pending.len > high(uint16).int:
+    raise newException(DnsError, "Too many pending DNS queries")
+  result = uint16(state.rng.next() and 0xFFFF'u32)
+  while result in state.pending:
+    result += 1'u16
 
-proc sendDnsQuery(query: string, ns: Nameserver) =
-  ## Send a DNS query to a nameserver. Non-blocking, drops on EAGAIN.
-  let sock = if ns.family == AF_INET6 and gDnsSock6 != nil: gDnsSock6
-             else: gDnsSock
+proc retireQuery(owner: QueryOwner, id: uint16, expected: pointer) =
+  # Ignore delayed cleanup from a retired socket, even if a fresh query
+  # uses both the old transaction ID and the same allocator address.
+  for state in dnsStates:
+    if state.active == owner:
+      state.finishQuery(id, expected)
+      return
+
+proc queryCleanup(owner: QueryOwner, id: uint16, expected: pointer,
+                  timer: TimerHandle): proc() {.closure.} =
+  result = proc() =
+    timer.cancel()
+    let loop = owner.loop
+    if loop == nil: return
+    if loop.shouldProxyToReactor():
+      loop.scheduleCallback(proc() = retireQuery(owner, id, expected))
+    else:
+      retireQuery(owner, id, expected)
+
+proc startQuery(rf: CpsFuture[DnsResponse], name: string, qtype: uint16,
+                ns: Nameserver, timer: TimerHandle) =
+  if rf.finished:
+    timer.cancel()
+    return
+  let loop = getEventLoop()
+  let state = dnsState(loop)
   try:
-    discard sock.trySendToAddr(query, ns.address, 53, ns.family)
-  except streams.AsyncIoError:
-    discard
+    let txId = state.nextTxId()
+    let query = buildQuery(name, qtype, txId)
+    if ns.family == AF_INET6:
+      if state.sock6 == nil: state.sock6 = state.openSocket(AF_INET6)
+    else:
+      if state.sock4 == nil: state.sock4 = state.openSocket(AF_INET)
+    let sock = if ns.family == AF_INET6: state.sock6 else: state.sock4
+    if state.active == nil: state.active = QueryOwner(loop: loop)
+    state.pending[txId] = rf
+    rf.addCallbackOn(default(RuntimeHandle),
+                     queryCleanup(state.active, txId, cast[pointer](rf), timer))
+    if not rf.finished:
+      discard sock.trySendToAddr(query, ns.address, ns.port, ns.family)
+  except CatchableError as err:
+    timer.cancel()
+    rf.fail(newException(DnsError, err.msg))
+
+proc queryExpiry(response: CpsFuture[DnsResponse]): proc() {.closure.} =
+  result = proc() =
+    response.fail(newException(TimeoutError, "DNS query timed out"))
 
 proc queryNameserver(name: string, qtype: uint16, ns: Nameserver,
                      timeoutMs: int): CpsFuture[DnsResponse] =
-  ## Send a query to a nameserver with timeout via withTimeout combinator.
-  ## Proxied to reactor thread via scheduleCallback for thread safety.
-  let responseFut = newCpsFuture[DnsResponse]()
-  responseFut.pinFutureRuntime()
+  ## Pending tables and selector registrations only belong to the reactor.
+  let response = newCpsFuture[DnsResponse]()
+  response.pinFutureRuntime()
   let loop = getEventLoop()
-
-  proc makeDoQuery(rf: CpsFuture[DnsResponse], nm: string, qt: uint16,
-                   server: Nameserver): proc() {.closure.} =
-    result = proc() =
-      ensureDnsReady()
-      let txId = nextTxId()
-      gPendingQueries[txId] = rf
-      sendDnsQuery(buildQuery(nm, qt, txId), server)
-
-      # Clean up pending entry when future resolves (success, cancel, or timeout)
-      let tid = txId
-      proc makeCleanup(t: uint16): proc() {.closure.} =
-        result = proc() =
-          if t in gPendingQueries:
-            gPendingQueries.del(t)
-      rf.addCallback(makeCleanup(tid))
-
-  loop.scheduleCallback(makeDoQuery(responseFut, name, qtype, ns))
-  withTimeout(responseFut, timeoutMs)
+  let proxy = loop.shouldProxyToReactor()
+  if proxy: response.ensureShared()
+  # The response arbitrates timeout, cancellation and reply itself. Keeping
+  # just one cleanup callback also avoids a cycle through a timeout wrapper
+  # when a worker stops before the request can complete.
+  let timer = loop.registerTimer(timeoutMs, queryExpiry(response))
+  if proxy:
+    loop.scheduleCallback(proc() = startQuery(response, name, qtype, ns, timer))
+  else:
+    startQuery(response, name, qtype, ns, timer)
+  response
 
 # ============================================================
 # CPS async resolution
 # ============================================================
 
-proc dnsQuery(name: string, qtype: uint16): CpsFuture[DnsResponse] {.cps.} =
+proc startScoped(response: CpsFuture[DnsResponse], name: string, qtype: uint16,
+                 ns: Nameserver, factory: DnsSocketFactory, timer: TimerHandle) =
+  if response.finished:
+    timer.cancel()
+    return
+  try:
+    let loop = getEventLoop()
+    let id = dnsState(loop).nextTxId()
+    let data = buildQuery(name, qtype, id)
+    let sock = factory(ns.family)
+    response.addCallbackOn(default(RuntimeHandle), proc() =
+      timer.cancel()
+      if loop.shouldProxyToReactor():
+        loop.scheduleCallback(proc() = sock.close())
+      else:
+        sock.close()
+    )
+    if response.finished: return
+    sock.onRecv(MaxUdpSize + 512,
+      proc(payload: string, srcAddr: Sockaddr_storage, length: SockLen) =
+        if response.finished: return
+        let sender = parseSenderAddress(RawDatagram(srcAddr: srcAddr, addrLen: length))
+        if sender[1] != ns.port or sender[0] != ns.address: return
+        let reply = parseResponse(payload)
+        if reply.id == id: response.complete(reply)
+    )
+    if not sock.trySendToAddr(data, ns.address, ns.port, ns.family):
+      response.fail(newException(DnsError, "Bound DNS send failed"))
+  except CatchableError as err:
+    timer.cancel()
+    response.fail(newException(DnsError, err.msg))
+
+proc queryScoped(name: string, qtype: uint16, ns: Nameserver,
+                 timeoutMs: int, factory: DnsSocketFactory): CpsFuture[DnsResponse] =
+  # Scoped requests never reuse a wildcard resolver socket or its cache.
+  let response = newCpsFuture[DnsResponse]()
+  response.pinFutureRuntime()
+  let loop = getEventLoop()
+  let proxy = loop.shouldProxyToReactor()
+  if proxy: response.ensureShared()
+  let timer = loop.registerTimer(timeoutMs, queryExpiry(response))
+  if proxy:
+    loop.scheduleCallback(proc() = startScoped(response, name, qtype, ns, factory, timer))
+  else:
+    startScoped(response, name, qtype, ns, factory, timer)
+  response
+
+proc dnsQuery(name: string, qtype: uint16, factory: DnsSocketFactory = nil):
+              CpsFuture[DnsResponse] {.cps.} =
   ## Query DNS with retry across nameservers and exponential backoff.
-  let nameservers: seq[Nameserver] = getNameservers()
+  var nameservers: seq[Nameserver]
+  if factory == nil:
+    nameservers = getNameservers()
+  else:
+    let scoped = DnsState()
+    scoped.loadNameservers(allowFallback = false)
+    nameservers = scoped.nameservers
   var retry = 0
   while retry < MaxRetries:
     let timeoutMs: int = BaseTimeoutMs * (1 shl retry)
     var nsIdx = 0
     while nsIdx < nameservers.len:
       try:
-        let resp: DnsResponse = await queryNameserver(name, qtype,
-                                                       nameservers[nsIdx], timeoutMs)
+        let request: CpsFuture[DnsResponse] = if factory == nil:
+          queryNameserver(name, qtype, nameservers[nsIdx], timeoutMs)
+        else:
+          queryScoped(name, qtype, nameservers[nsIdx], timeoutMs, factory)
+        defer: request.cancel()
+        let resp: DnsResponse = await request
         if resp.rcode == 0 or resp.rcode == 3:
           return resp
         # Server error — try next nameserver
@@ -514,7 +687,8 @@ proc dnsQuery(name: string, qtype: uint16): CpsFuture[DnsResponse] {.cps.} =
   raise newException(DnsError,
     "DNS resolution failed for '" & name & "': all nameservers timed out")
 
-proc resolveWithCname(name: string, qtype: uint16): CpsFuture[seq[string]] {.cps.} =
+proc resolveWithCname(name: string, qtype: uint16, factory: DnsSocketFactory = nil):
+                       CpsFuture[seq[string]] {.cps.} =
   ## Resolve a name, following CNAME chains with cycle detection.
   var current: string = name
   var depth = 0
@@ -524,7 +698,9 @@ proc resolveWithCname(name: string, qtype: uint16): CpsFuture[seq[string]] {.cps
       raise newException(DnsError, "CNAME cycle for '" & current & "'")
     visited.add(current)
 
-    let resp: DnsResponse = await dnsQuery(current, qtype)
+    let request: CpsFuture[DnsResponse] = dnsQuery(current, qtype, factory)
+    defer: request.cancel()
+    let resp: DnsResponse = await request
     if resp.rcode == 3:
       raise newException(DnsError, "NXDOMAIN: '" & current & "'")
 
@@ -554,17 +730,95 @@ proc resolveWithCname(name: string, qtype: uint16): CpsFuture[seq[string]] {.cps
     depth += 1
   raise newException(DnsError, "CNAME chain too deep for '" & name & "'")
 
+when UseSystemFallback:
+  proc finishSystemQuery(owner: QueryOwner, key: pointer) =
+    for state in dnsStates:
+      let entry = state.systemPending.getOrDefault(key)
+      if entry != nil and entry.owner == owner:
+        state.systemPending.del(key)
+        entry.close()
+        return
+
+  proc systemCleanup(owner: QueryOwner, key: pointer): proc() {.closure.} =
+    result = proc() =
+      let loop = owner.loop
+      if loop == nil: return
+      if loop.shouldProxyToReactor():
+        loop.scheduleCallback(proc() = finishSystemQuery(owner, key))
+      else:
+        finishSystemQuery(owner, key)
+
+  proc systemExpiry(entry: SystemLookup): proc() {.closure.} =
+    result = proc() =
+      finishSystemQuery(entry.owner, cast[pointer](entry.future))
+      entry.future.fail(newException(TimeoutError, "System DNS query timed out"))
+
+  proc startSystemQuery(fut: CpsFuture[seq[string]], name: string, family: Domain) =
+    if fut.finished: return
+    let loop = getEventLoop()
+    let key = cast[pointer](fut)
+    let owner = QueryOwner(loop: loop)
+    let entry = SystemLookup(owner: owner, future: fut, name: name, family: family, fd: -1)
+    dnsState(loop).systemPending[key] = entry
+    entry.timer = loop.registerTimer(10000, systemExpiry(entry))
+    fut.addCallbackOn(default(RuntimeHandle), systemCleanup(owner, key))
+    if not fut.finished: entry.start()
+
+  proc systemResolve(name: string, family: Domain): CpsFuture[seq[string]] =
+    let fut = newCpsFuture[seq[string]]()
+    fut.pinFutureRuntime()
+    let loop = getEventLoop()
+    if loop.shouldProxyToReactor():
+      fut.ensureShared()
+      loop.scheduleCallback(proc() = startSystemQuery(fut, name, family))
+    else:
+      startSystemQuery(fut, name, family)
+    fut
+
+  proc resolveWithFallback(host: string, family: Domain,
+                           wire: CpsFuture[seq[string]]): CpsFuture[seq[string]] {.cps.} =
+    # Only switch on a stall. Authoritative DNS errors, explicit cancellation
+    # and resolver resets must never trigger a second request.
+    let generation = dnsState(getEventLoop()).resetCount
+    let quick = withTimeout(wire, 200)
+    defer: quick.cancel()
+    try:
+      let answers = await quick
+      return answers
+    except TimeoutError:
+      discard
+    # Reset can run after the timer fires but before this step is dispatched.
+    if dnsState(getEventLoop()).resetCount != generation:
+      raise newException(CancellationError, "DNS resolver reset")
+    let native = systemResolve(host, family)
+    defer: native.cancel()
+    let addrs = await native
+    return addrs
+
+proc resolveScoped*(host: string, family: Domain, factory: DnsSocketFactory): CpsFuture[seq[string]] =
+  ## Use only configured resolvers via the supplied socket binding, including
+  ## CNAME follow-ups. No wildcard, system API or public fallback requests.
+  if factory == nil:
+    return failedFuture[seq[string]](newException(DnsError, "Missing DNS socket factory"))
+  if isIpAddress(host): return completedFuture(@[host])
+  let hosts = checkHostsFile(host, family)
+  if hosts.len > 0: return completedFuture(hosts)
+  resolveWithCname(host, if family == AF_INET6: TypeAAAA else: TypeA, factory)
+
 proc asyncResolve*(host: string, port: Port = Port(0),
-                   family: Domain = AF_INET): CpsFuture[seq[string]] {.cps.} =
+                   family: Domain = AF_INET): CpsFuture[seq[string]] =
   ## Resolve a hostname asynchronously without caching.
   if isIpAddress(host):
-    return @[host]
-  let hostsResult: seq[string] = checkHostsFile(host, family)
+    return completedFuture(@[host])
+  let hostsResult = checkHostsFile(host, family)
   if hostsResult.len > 0:
-    return hostsResult
+    return completedFuture(hostsResult)
   let qtype: uint16 = if family == AF_INET6: TypeAAAA else: TypeA
-  let addrs: seq[string] = await resolveWithCname(host, qtype)
-  return addrs
+  let wire = resolveWithCname(host, qtype)
+  when UseSystemFallback:
+    return resolveWithFallback(host, family, wire)
+  else:
+    return wire
 
 proc resolve*(host: string, port: Port = Port(0),
               family: Domain = AF_INET): CpsFuture[seq[string]] {.cps.} =
@@ -575,6 +829,9 @@ proc resolve*(host: string, port: Port = Port(0),
   let cached: seq[string] = cacheLookup(cache, host, family)
   if cached.len > 0:
     return cached
-  let addrs: seq[string] = await asyncResolve(host, port, family)
-  cacheStore(cache, host, family, addrs)
+  let request: CpsFuture[seq[string]] = asyncResolve(host, port, family)
+  defer: request.cancel()
+  let addrs: seq[string] = await request
+  if getDnsCache() == cache:
+    cacheStore(cache, host, family, addrs)
   return addrs

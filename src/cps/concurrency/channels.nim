@@ -138,18 +138,18 @@ proc ringPop[T](ch: AsyncChannel[T]): T {.inline.} =
   if ch.head == ch.cap: ch.head = 0
   dec ch.count
 
-proc popLiveReceiver[T](ch: AsyncChannel[T], receiver: var WaitingReceiver[T]): bool {.inline.} =
+proc claimReceiver[T](ch: AsyncChannel[T], receiver: var WaitingReceiver[T]): bool {.inline.} =
   while ch.waitingReceivers.len > 0:
     let candidate = ch.waitingReceivers.popFirst()
-    if not candidate.fut.finished:
+    if candidate.fut.tryClaimHandoff():
       receiver = candidate
       return true
   false
 
-proc popLiveSender[T](ch: AsyncChannel[T], sender: var WaitingSender[T]): bool {.inline.} =
+proc claimSender[T](ch: AsyncChannel[T], sender: var WaitingSender[T]): bool {.inline.} =
   while ch.waitingSenders.len > 0:
     let candidate = ch.waitingSenders.popFirst()
-    if not candidate.fut.finished:
+    if candidate.fut.tryClaimHandoff():
       sender = candidate
       return true
   false
@@ -192,7 +192,7 @@ proc trySend*[T](ch: AsyncChannel[T], value: sink T): bool =
   withLock(ch.lock, ch.mtEnabled):
     if ch.closed:
       return false
-    if ch.popLiveReceiver(receiver):
+    if ch.claimReceiver(receiver):
       discard  # complete outside lock
     elif ch.bounded:
       if ch.count >= ch.cap:
@@ -203,7 +203,7 @@ proc trySend*[T](ch: AsyncChannel[T], value: sink T): bool =
       ch.unboundedBuf.addLast(move(value))
       return true
   # Direct handoff outside lock
-  receiver.fut.complete(move(value))
+  receiver.fut.completeHandoff(move(value))
   true
 
 proc tryRecv*[T](ch: AsyncChannel[T]): Option[T] =
@@ -217,7 +217,7 @@ proc tryRecv*[T](ch: AsyncChannel[T]): Option[T] =
         return none(T)
       val = ch.ringPop()
       var sender: WaitingSender[T]
-      if ch.popLiveSender(sender):
+      if ch.claimSender(sender):
         ch.ringPush(move(sender.value))
         senderFut = sender.fut
     else:
@@ -226,7 +226,7 @@ proc tryRecv*[T](ch: AsyncChannel[T]): Option[T] =
       val = ch.unboundedBuf.popFirst()
   # Complete sender outside lock
   if not senderFut.isNil:
-    senderFut.complete()
+    senderFut.completeHandoff()
   some(move(val))
 
 # ============================================================
@@ -245,7 +245,7 @@ proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
       doClosed = true
     else:
       var receiver: WaitingReceiver[T]
-      if ch.popLiveReceiver(receiver):
+      if ch.claimReceiver(receiver):
         receiverFut = receiver.fut
         doHandoff = true
       elif ch.bounded:
@@ -256,6 +256,8 @@ proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
           # Buffer full — park the sender with its value.
           # When a receiver pops, it will push this value into
           # the ring and complete the sender's future.
+          if ch.mtEnabled:
+            fut.ensureShared()
           ch.waitingSenders.addLast(WaitingSender[T](fut: fut, value: move(value)))
           return fut
       else:
@@ -264,7 +266,7 @@ proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
   if doClosed:
     fut.fail(newException(ChannelClosed, "Cannot send on closed channel"))
   elif doHandoff:
-    receiverFut.complete(move(value))
+    receiverFut.completeHandoff(move(value))
     fut.complete()
   elif doComplete:
     fut.complete()
@@ -286,13 +288,13 @@ proc recv*[T](ch: AsyncChannel[T]): CpsFuture[T] =
         val = ch.ringPop()
         gotValue = true
         var sender: WaitingSender[T]
-        if ch.popLiveSender(sender):
+        if ch.claimSender(sender):
           ch.ringPush(move(sender.value))
           senderFut = sender.fut
       else:
         # Empty buffer — direct handoff from waiting sender
         var sender: WaitingSender[T]
-        if ch.popLiveSender(sender):
+        if ch.claimSender(sender):
           val = move(sender.value)
           senderFut = sender.fut
           gotValue = true
@@ -304,13 +306,16 @@ proc recv*[T](ch: AsyncChannel[T]): CpsFuture[T] =
       if ch.closed:
         doClosed = true
       else:
+        # Only queued waiters can become visible to a different worker.
+        if ch.mtEnabled:
+          fut.ensureShared()
         ch.waitingReceivers.addLast(WaitingReceiver[T](fut: fut))
   # Complete futures outside lock
   if doClosed:
     fut.fail(newException(ChannelClosed, "Channel is closed and empty"))
   elif gotValue:
     if not senderFut.isNil:
-      senderFut.complete()
+      senderFut.completeHandoff()
     fut.complete(move(val))
   # else: parked — completed later by a sender
   fut

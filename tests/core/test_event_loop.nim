@@ -80,4 +80,25 @@ block testChainedAwaits:
   assert result == 3, "Expected 3, got " & $result
   echo "PASS: Chained awaits with values"
 
+proc testRuntimeOwnsLoop() =
+  # The runtime's type-erased field must be able to drop the final reference
+  # when this scope ends, with no typed loop reference keeping it alive.
+  let rt = newCurrentThreadRuntime()
+  withRuntime(rt.toHandle()):
+    doAssert getEventLoop().ownerRuntime == rt
+    doAssert getEventLoop() == getEventLoop(rt.toHandle())
+
+when defined(posix):
+  from std/posix import open, close, O_RDONLY
+  proc nextFreeFd(): cint =
+    let fd = posix.open("/dev/null", O_RDONLY)
+    doAssert fd >= 0
+    doAssert posix.close(fd) == 0
+    fd
+  let firstFree = nextFreeFd()
+testRuntimeOwnsLoop()
+when defined(posix):
+  doAssert nextFreeFd() == firstFree, "temporary runtime leaked its selector"
+echo "PASS: current-thread runtime releases its event loop"
+
 echo "All event loop tests passed!"

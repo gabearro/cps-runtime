@@ -12,7 +12,8 @@ nim	socks4aProxy	cps/io/proxy.html#socks4aProxy,string,int,string	proc socks4aPr
 nim	socks5Proxy	cps/io/proxy.html#socks5Proxy,string,int,string,string	proc socks5Proxy(host: string; port: int; username: string = "";\n            password: string = ""): ProxyConfig		55
 nim	httpProxy	cps/io/proxy.html#httpProxy,string,int,string,string	proc httpProxy(host: string; port: int; username: string = ""; password: string = ""): ProxyConfig		61
 nim	ProxyStream	cps/io/proxy.html#ProxyStream	type ProxyStream		470
-nim	proxyConnect	cps/io/proxy.html#proxyConnect,ProxyConfig,string,int	proc proxyConnect(proxy: ProxyConfig; targetHost: string; targetPort: int): CpsFuture[\n    ProxyStream]		514
-nim	proxyChainConnect	cps/io/proxy.html#proxyChainConnect,openArray[ProxyConfig],string,int	proc proxyChainConnect(proxies: openArray[ProxyConfig]; targetHost: string;\n                  targetPort: int): CpsFuture[ProxyStream]		564
-nim	getUnderlyingFd	cps/io/proxy.html#getUnderlyingFd,ProxyStream	proc getUnderlyingFd(ps: ProxyStream): SocketHandle		657
-nim	getUnderlyingTcpStream	cps/io/proxy.html#getUnderlyingTcpStream,ProxyStream	proc getUnderlyingTcpStream(ps: ProxyStream): TcpStream		667
+nim	proxyTunnel	cps/io/proxy.html#proxyTunnel,AsyncStream,ProxyConfig,string,int	proc proxyTunnel(stream: AsyncStream; proxy: ProxyConfig; targetHost: string;\n            targetPort: int): CpsFuture[ProxyStream]		510
+nim	proxyChainConnect	cps/io/proxy.html#proxyChainConnect,openArray[ProxyConfig],string,int	proc proxyChainConnect(proxies: openArray[ProxyConfig]; targetHost: string;\n                  targetPort: int): CpsFuture[ProxyStream]		546
+nim	proxyConnect	cps/io/proxy.html#proxyConnect,ProxyConfig,string,int	proc proxyConnect(proxy: ProxyConfig; targetHost: string; targetPort: int): CpsFuture[\n    ProxyStream]		637
+nim	getUnderlyingFd	cps/io/proxy.html#getUnderlyingFd,ProxyStream	proc getUnderlyingFd(ps: ProxyStream): SocketHandle		647
+nim	getUnderlyingTcpStream	cps/io/proxy.html#getUnderlyingTcpStream,ProxyStream	proc getUnderlyingTcpStream(ps: ProxyStream): TcpStream		657

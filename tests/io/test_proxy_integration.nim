@@ -8,6 +8,7 @@ import cps/io/streams
 import cps/io/tcp
 import cps/io/buffered
 import cps/io/proxy
+import ./test_proxy_fixture
 import std/[nativesockets, strutils]
 from std/posix import Sockaddr_in, getsockname, SockLen
 
@@ -21,52 +22,6 @@ proc getListenerPort(listener: TcpListener): int =
   let rc = getsockname(listener.fd, cast[ptr SockAddr](addr localAddr), addr addrLen)
   assert rc == 0
   result = ntohs(localAddr.sin_port).int
-
-proc relayOneDir(src: AsyncStream, dst: AsyncStream): CpsVoidFuture =
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  proc pump() =
-    let rf = src.read(4096)
-    rf.addCallback(proc() =
-      if rf.hasError() or rf.read().len == 0:
-        fut.complete()
-      else:
-        let wf = dst.write(rf.read())
-        wf.addCallback(proc() =
-          if wf.hasError():
-            fut.complete()
-          else:
-            pump()
-        )
-    )
-  pump()
-  result = fut
-
-proc relayBidi(a: AsyncStream, b: AsyncStream, readerA: BufferedReader): CpsVoidFuture =
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  var doneCount = 0
-  proc onDirDone() =
-    doneCount += 1
-    if doneCount >= 2:
-      fut.complete()
-  proc startRelay() =
-    let leftover = if readerA != nil: readerA.drainBuffer() else: ""
-    if leftover.len > 0:
-      let wf = b.write(leftover)
-      wf.addCallback(proc() =
-        let f1 = relayOneDir(a, b)
-        f1.addCallback(proc() = onDirDone())
-        let f2 = relayOneDir(b, a)
-        f2.addCallback(proc() = onDirDone())
-      )
-    else:
-      let f1 = relayOneDir(a, b)
-      f1.addCallback(proc() = onDirDone())
-      let f2 = relayOneDir(b, a)
-      f2.addCallback(proc() = onDirDone())
-  startRelay()
-  result = fut
 
 # ============================================================
 # Mock SOCKS5 proxy server (for integration tests)
@@ -105,7 +60,7 @@ proc socks5ProxyServer(listener: TcpListener): CpsVoidFuture {.cps.} =
   resp.add("\x00\x00")
   await client.AsyncStream.write(resp)
 
-  await relayBidi(client.AsyncStream, targetConn.AsyncStream, reader)
+  await relayBidi(client, targetConn, reader)
 
 # ============================================================
 # Mock HTTP server (simple request/response)
@@ -215,15 +170,7 @@ block testHttpThroughProxy:
 
   let clientFut = clientTask(proxyPort, httpPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not httpFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, httpFut, proxyFut)
   let body: string = clientFut.read()
   assert body == "GET /test", "Expected 'GET /test', got: '" & body & "'"
   httpListener.close()
@@ -262,15 +209,7 @@ block testProxyWithBufferedReader:
 
   let clientFut = clientTask(proxyPort, httpPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not httpFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished
+  finishProxyFixture(clientFut, httpFut, proxyFut)
   assert clientFut.read() == 200, "Expected 200, got: " & $clientFut.read()
   httpListener.close()
   proxyListener.close()
@@ -316,15 +255,7 @@ block testHttpThroughProxyChain:
 
   let clientFut = clientTask(proxy1Port, proxy2Port, httpPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not httpFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, httpFut, proxy1Fut, proxy2Fut)
   assert clientFut.read() == "GET /chained", "Got: " & clientFut.read()
   httpListener.close()
   proxy1Listener.close()

@@ -1,15 +1,17 @@
 nimTitle	tcp	cps/io/tcp.html	module cps/io/tcp		0
 nim	TcpStream	cps/io/tcp.html#TcpStream	type TcpStream		57
-nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		361
-nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		377
-nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET): CpsFuture[\n    TcpStream]		396
-nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET): CpsFuture[\n    TcpStream]		487
-nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		547
-nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		553
-nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		554
-nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 128; domain: Domain = AF_INET;\n          dualStack: bool = false; reusePort: bool = false;\n          deferAcceptSeconds: int = 0; noDelay: bool = false): TcpListener		556
-nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		646
-nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		656
-nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		688
-nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 64)		711
-nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		762
+nim	writeWaitHandle	cps/io/tcp.html#writeWaitHandle,TcpStream	proc writeWaitHandle(s: TcpStream): SocketHandle		61
+nim	waitReadable	cps/io/tcp.html#waitReadable,TcpStream,int	proc waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture		68
+nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		104
+nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		117
+nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET): CpsFuture[\n    TcpStream]		129
+nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[\n    TcpStream]		225
+nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		299
+nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		307
+nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		308
+nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 4096;\n          domain: Domain = AF_INET; dualStack: bool = false;\n          reusePort: bool = false; deferAcceptSeconds: int = 0;\n          noDelay: bool = false): TcpListener		310
+nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		391
+nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		401
+nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		433
+nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 16)		475
+nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		532

@@ -7,6 +7,8 @@ import cps/io/streams
 import cps/io/tcp
 import cps/io/buffered
 import cps/io/proxy
+import ./test_proxy_fixture
+import cps/io/timeouts
 import std/[nativesockets, strutils]
 from std/posix import Sockaddr_in, getsockname, SockLen
 
@@ -35,63 +37,6 @@ proc echoServer(listener: TcpListener): CpsFuture[string] {.cps.} =
 # ============================================================
 # Mock SOCKS4 proxy server
 # ============================================================
-
-proc relayOneDir(src: AsyncStream, dst: AsyncStream): CpsVoidFuture =
-  ## Relay data in one direction (src → dst) until EOF or error.
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-
-  proc pump() =
-    let rf = src.read(4096)
-    rf.addCallback(proc() =
-      if rf.hasError() or rf.read().len == 0:
-        fut.complete()
-      else:
-        let wf = dst.write(rf.read())
-        wf.addCallback(proc() =
-          if wf.hasError():
-            fut.complete()
-          else:
-            pump()
-        )
-    )
-
-  pump()
-  result = fut
-
-proc relayBidi(a: AsyncStream, b: AsyncStream, readerA: BufferedReader): CpsVoidFuture =
-  ## Relay data bidirectionally between two streams.
-  ## readerA may hold buffered data from the proxy handshake.
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-
-  var doneCount = 0
-
-  proc onDirDone() =
-    doneCount += 1
-    if doneCount >= 2:
-      fut.complete()
-
-  # Forward leftover buffered data, then start relay
-  proc startRelay() =
-    let leftover = if readerA != nil: readerA.drainBuffer() else: ""
-    if leftover.len > 0:
-      let wf = b.write(leftover)
-      wf.addCallback(proc() =
-        # Start both directions
-        let f1 = relayOneDir(a, b)
-        f1.addCallback(proc() = onDirDone())
-        let f2 = relayOneDir(b, a)
-        f2.addCallback(proc() = onDirDone())
-      )
-    else:
-      let f1 = relayOneDir(a, b)
-      f1.addCallback(proc() = onDirDone())
-      let f2 = relayOneDir(b, a)
-      f2.addCallback(proc() = onDirDone())
-
-  startRelay()
-  result = fut
 
 proc socks4ProxyServer(listener: TcpListener): CpsVoidFuture {.cps.} =
   let client = await listener.accept()
@@ -145,7 +90,7 @@ proc socks4ProxyServer(listener: TcpListener): CpsVoidFuture {.cps.} =
   await client.AsyncStream.write(resp)
 
   # Full bidirectional relay (supports chaining)
-  await relayBidi(client.AsyncStream, targetConn.AsyncStream, reader)
+  await relayBidi(client, targetConn, reader)
 
 # ============================================================
 # Mock SOCKS5 proxy server (no-auth and user/pass auth)
@@ -221,7 +166,7 @@ proc socks5ProxyServer(listener: TcpListener, requireAuth: bool = false,
   await client.AsyncStream.write(resp)
 
   # Full bidirectional relay (supports chaining)
-  await relayBidi(client.AsyncStream, targetConn.AsyncStream, reader)
+  await relayBidi(client, targetConn, reader)
 
 # ============================================================
 # Mock HTTP CONNECT proxy server
@@ -267,39 +212,7 @@ proc httpProxyServer(listener: TcpListener,
   await client.AsyncStream.write("HTTP/1.1 200 Connection Established\r\n\r\n")
 
   # Full bidirectional relay (supports chaining)
-  await relayBidi(client.AsyncStream, targetConn.AsyncStream, reader)
-
-# ============================================================
-# Utility: run event loop until all futures complete
-# ============================================================
-
-proc runUntilComplete(futures: varargs[CpsVoidFuture]) =
-  let loop = getEventLoop()
-  var maxTicks = 5000
-  while maxTicks > 0:
-    var allDone = true
-    for f in futures:
-      if not f.finished:
-        allDone = false
-        break
-    if allDone:
-      break
-    loop.tick()
-    dec maxTicks
-    if not loop.hasWork:
-      break
-
-proc runUntilComplete[T](f1: CpsFuture[T], f2: CpsVoidFuture): T =
-  let loop = getEventLoop()
-  var maxTicks = 5000
-  while maxTicks > 0:
-    if f1.finished and f2.finished:
-      break
-    loop.tick()
-    dec maxTicks
-    if not loop.hasWork:
-      break
-  result = f1.read()
+  await relayBidi(client, targetConn, reader)
 
 # ============================================================
 # Test 1: SOCKS4 proxy (IPv4 only)
@@ -325,15 +238,7 @@ block testSocks4:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "socks4 test", "Got: " & clientFut.read()
   assert echoFut.read() == "socks4 test"
   echoListener.close()
@@ -365,15 +270,7 @@ block testSocks4a:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "socks4a hostname", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -403,15 +300,7 @@ block testSocks5NoAuth:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "socks5 noauth", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -443,15 +332,7 @@ block testSocks5Auth:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "socks5 auth", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -481,15 +362,7 @@ block testSocks5Domain:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "socks5 domain", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -519,15 +392,7 @@ block testHttpConnect:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "http connect", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -559,15 +424,7 @@ block testHttpConnectAuth:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == "http auth test", "Got: " & clientFut.read()
   echoListener.close()
   proxyListener.close()
@@ -605,15 +462,7 @@ block testProxyChain:
 
   let clientFut = clientTask(socks5Port, httpPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, socks5Fut, httpFut)
   assert clientFut.read() == "chain test", "Got: " & clientFut.read()
   echoListener.close()
   socks5Listener.close()
@@ -642,15 +491,8 @@ block testSocks5AuthFail:
 
   let clientFut = clientTask(proxyPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and not clientFut.finished:
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  runCps(withTimeout(clientFut, FixtureTimeoutMs))
+  runCps(withTimeout(proxyFut, FixtureTimeoutMs))
   proxyListener.close()
   echo "PASS: SOCKS5 auth failure"
 
@@ -684,15 +526,7 @@ block testUnderlyingFd:
 
   let clientFut = clientTask(proxyPort, echoPort)
 
-  let loop = getEventLoop()
-  var ticks = 5000
-  while ticks > 0 and (not clientFut.finished or not echoFut.finished):
-    loop.tick()
-    dec ticks
-    if not loop.hasWork:
-      break
-
-  assert clientFut.finished, "Client should have finished"
+  finishProxyFixture(clientFut, echoFut, proxyFut)
   assert clientFut.read() == true, "Should have valid fd"
   echoListener.close()
   proxyListener.close()

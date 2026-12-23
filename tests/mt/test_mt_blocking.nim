@@ -129,6 +129,29 @@ block testSpawnBlockingParallel:
   assert val == 6, "Expected 6, got " & $val
   echo "PASS: Multiple spawnBlocking run in parallel"
 
+block testBlockingObjectResult:
+  # A nontrivial return value needs an indirect result parameter. Verify
+  # both the captured input and the returned graph survive the handoff.
+  type Parsed = object
+    name: string
+    entries: seq[string]
+    sizes: array[16, int64]
+
+  proc parse(inputName: string): CpsFuture[Parsed] {.cps.} =
+    let parsed = await spawnBlocking(proc(): Parsed {.gcsafe.} =
+      Parsed(name: inputName, entries: @[inputName & ".one", inputName & ".two"],
+             sizes: [1'i64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    )
+    return parsed
+
+  for i in 1..16:
+    let name = "fixture-" & $i
+    let parsed = runCps(parse(name))
+    doAssert parsed.name == name
+    doAssert parsed.entries == @[name & ".one", name & ".two"]
+    doAssert parsed.sizes[15] == 16
+  echo "PASS: spawnBlocking with captured input and indirect object result"
+
 loop.shutdownMtRuntime()
 
 echo ""

@@ -507,55 +507,37 @@ proc newProxyStream(innerStream: AsyncStream, reader: BufferedReader,
   result.writeProc = proxyStreamWrite
   result.closeProc = proxyStreamClose
 
-# ============================================================
-# High-level API: connect through a single proxy
-# ============================================================
-
-proc proxyConnect*(proxy: ProxyConfig,
-                   targetHost: string, targetPort: int): CpsFuture[ProxyStream] =
-  ## Connect to `targetHost:targetPort` through a proxy.
-  ## Returns a ProxyStream that can be used as a normal AsyncStream.
-  ##
-  ## The ProxyStream wraps a TcpStream connected to the proxy server,
-  ## with the proxy handshake already completed.
+proc proxyTunnel*(stream: AsyncStream, proxy: ProxyConfig,
+                  targetHost: string, targetPort: int): CpsFuture[ProxyStream] =
+  ## Negotiate a single hop over an already connected transport. This is
+  ## also the entry point for HTTP CONNECT over a verified TLS connection
+  ## to an HTTPS proxy. The tunnel takes ownership of the supplied stream.
   let fut = newCpsFuture[ProxyStream]()
   fut.pinFutureRuntime()
-
-  let tcpFut = tcpConnect(proxy.host, proxy.port)
-  tcpFut.addCallback(proc() =
-    if tcpFut.hasError():
-      fut.fail(tcpFut.getError())
-      return
-
-    let tcpStream = tcpFut.read()
-    let stream: AsyncStream = tcpStream
-    let reader = newBufferedReader(stream)
-
-    var handshakeFut: CpsVoidFuture
-    case proxy.kind
-    of pkSocks4:
-      handshakeFut = socks4Handshake(stream, reader, targetHost, targetPort,
-                                      proxy.auth.username, useSocks4a = false)
-    of pkSocks4a:
-      handshakeFut = socks4Handshake(stream, reader, targetHost, targetPort,
-                                      proxy.auth.username, useSocks4a = true)
+  let reader = newBufferedReader(stream)
+  let handshake = case proxy.kind
+    of pkSocks4, pkSocks4a:
+      socks4Handshake(stream, reader, targetHost, targetPort,
+                      proxy.auth.username, useSocks4a = proxy.kind == pkSocks4a)
     of pkSocks5:
-      handshakeFut = socks5Handshake(stream, reader, targetHost, targetPort,
-                                      proxy.auth)
+      socks5Handshake(stream, reader, targetHost, targetPort, proxy.auth)
     of pkHttpConnect:
-      handshakeFut = httpConnectHandshake(stream, reader, targetHost, targetPort,
-                                           proxy.auth)
-
-    handshakeFut.addCallback(proc() =
-      if handshakeFut.hasError():
-        tcpStream.close()
-        fut.fail(handshakeFut.getError())
-      else:
-        let ps = newProxyStream(stream, reader, targetHost, targetPort)
-        fut.complete(ps)
-    )
+      httpConnectHandshake(stream, reader, targetHost, targetPort, proxy.auth)
+  fut.addCallback(proc() =
+    if fut.isCancelled: stream.close()
   )
-  result = fut
+  handshake.addCallback(proc() =
+    if fut.finished:
+      stream.close()
+    elif handshake.hasError():
+      stream.close()
+      fut.fail(handshake.getError())
+    elif fut.tryClaimHandoff():
+      fut.completeHandoff(newProxyStream(stream, reader, targetHost, targetPort))
+    else:
+      stream.close()
+  )
+  fut
 
 # ============================================================
 # High-level API: connect through a chain of proxies
@@ -577,9 +559,6 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
     fut.fail(newException(ProxyError, "Proxy chain is empty"))
     return fut
 
-  if proxySeq.len == 1:
-    return proxyConnect(proxySeq[0], targetHost, targetPort)
-
   let fut = newCpsFuture[ProxyStream]()
   fut.pinFutureRuntime()
 
@@ -587,7 +566,21 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
   let firstProxy = proxySeq[0]
   let tcpFut = tcpConnect(firstProxy.host, firstProxy.port)
 
+  # Cancellation owns the pending dial or the connected socket until
+  # the final tunnel is handed to the caller. Closing the raw transport
+  # also wakes a handshake blocked inside any intermediate tunnel.
+  fut.addCallback(proc() =
+    if fut.isCancelled:
+      if not tcpFut.finished:
+        tcpFut.cancel()
+      elif not tcpFut.hasError():
+        tcpFut.read().close()
+  )
+
   tcpFut.addCallback(proc() =
+    if fut.finished:
+      if not tcpFut.hasError(): tcpFut.read().close()
+      return
     if tcpFut.hasError():
       fut.fail(tcpFut.getError())
       return
@@ -614,33 +607,24 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
         hopTarget = proxySeq[hopIdx + 1].host
         hopPort = proxySeq[hopIdx + 1].port
 
-      let reader = newBufferedReader(currentStream)
-
-      var handshakeFut: CpsVoidFuture
-      case proxy.kind
-      of pkSocks4:
-        handshakeFut = socks4Handshake(currentStream, reader, hopTarget, hopPort,
-                                        proxy.auth.username, useSocks4a = false)
-      of pkSocks4a:
-        handshakeFut = socks4Handshake(currentStream, reader, hopTarget, hopPort,
-                                        proxy.auth.username, useSocks4a = true)
-      of pkSocks5:
-        handshakeFut = socks5Handshake(currentStream, reader, hopTarget, hopPort,
-                                        proxy.auth)
-      of pkHttpConnect:
-        handshakeFut = httpConnectHandshake(currentStream, reader, hopTarget, hopPort,
-                                             proxy.auth)
+      let handshakeFut = proxyTunnel(currentStream, proxy, hopTarget, hopPort)
 
       handshakeFut.addCallback(proc() =
+        if fut.finished:
+          currentStream.close()
+          return
         if handshakeFut.hasError():
           currentStream.close()
           fut.fail(handshakeFut.getError())
           return
 
-        let tunnelStream = newProxyStream(currentStream, reader, hopTarget, hopPort)
+        let tunnelStream = handshakeFut.read()
 
         if isLastHop:
-          fut.complete(tunnelStream)
+          if fut.tryClaimHandoff():
+            fut.completeHandoff(tunnelStream)
+          else:
+            tunnelStream.close()
         else:
           doHop(hopIdx + 1, tunnelStream.AsyncStream)
       )
@@ -649,6 +633,12 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
     doHop(0, tcpStream.AsyncStream)
   )
   result = fut
+
+proc proxyConnect*(proxy: ProxyConfig,
+                   targetHost: string, targetPort: int): CpsFuture[ProxyStream] =
+  ## Connect through one proxy, with the same cancellation and socket
+  ## ownership rules as a chain of proxies.
+  proxyChainConnect([proxy], targetHost, targetPort)
 
 # ============================================================
 # Convenience: get TcpStream-like fd access for TLS wrapping

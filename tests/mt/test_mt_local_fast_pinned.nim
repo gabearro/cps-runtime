@@ -103,6 +103,82 @@ block testPinnedAffinityStableAcrossIterations:
     assert ok.load(moAcquire) == 1, "callback ran on non-owner worker"
   echo "PASS: local-fast worker affinity stable under repeated pinned completions"
 
+# Worker-created tasks borrow their creator's captures. Return several
+# operations per task, then verify every capture retires on that creator.
+when not defined(cpsSharedFuturesOnly):
+  const
+    HopCount = 1536
+    # Each worker owns a probe per callback and one per successful result.
+    ExpectedReleases = 2 * (HopCount + (HopCount + 2) div 3)
+  var delivered, retired: Atomic[int]
+
+  type OwnerProbe = object
+    threadId: int
+
+  proc `=destroy`(probe: OwnerProbe) =
+    if probe.threadId != 0:
+      doAssert getThreadId() == probe.threadId
+      discard retired.fetchAdd(1, moRelease)
+
+  type WorkerResult = ref object
+    probe: OwnerProbe
+    value: string
+
+  proc submitHops(index: int) =
+    let owner = currentWorkerId
+    let probe = OwnerProbe(threadId: getThreadId())
+    let number = newLocalCpsFuture[WorkerResult]()
+    let signal = newLocalCpsVoidFuture()
+    let outcome = index mod 3
+    number.addCallback(proc() =
+      doAssert currentWorkerId == owner
+      case outcome
+      of 0: doAssert number.read().value == "value-" & $index
+      of 1: doAssert number.getError() of IOError and number.getError().msg == "failed"
+      else: doAssert number.isCancelled()
+      discard delivered.fetchAdd(1, moRelease)
+    )
+    signal.addCallback(proc() =
+      doAssert currentWorkerId == owner
+      case outcome
+      of 0: doAssert signal.finished and not signal.hasError
+      of 1: doAssert signal.getError() of IOError and signal.getError().msg == "failed"
+      else: doAssert signal.isCancelled()
+      discard delivered.fetchAdd(1, moRelease)
+    )
+    doAssert rt.pinnedCallbackDispatcher(1 - owner, proc() =
+      doAssert probe.threadId != getThreadId()
+      case outcome
+      of 0:
+        let payload = WorkerResult(value: "value-" & $index)
+        payload.probe.threadId = probe.threadId
+        number.complete(payload)
+        signal.complete()
+      of 1:
+        number.fail(newException(IOError, "failed"))
+        signal.fail(newException(IOError, "failed"))
+      else:
+        number.cancel()
+        signal.cancel()
+      # The first result must win. These replies may still be queued
+      # when the scheduler returns the last reference to the task.
+      number.complete(nil)
+      signal.cancel()
+    )
+
+  block testBidirectionalHops:
+    for worker in 0 .. 1:
+      doAssert rt.pinnedCallbackDispatcher(worker, proc() =
+        for i in 0 ..< HopCount:
+          submitHops(i)
+      )
+    let deadline = getMonoTime() + initDuration(seconds = 15)
+    while retired.load(moAcquire) < ExpectedReleases and getMonoTime() < deadline:
+      sleep(1)
+    doAssert retired.load(moAcquire) == ExpectedReleases
+    doAssert delivered.load(moAcquire) == 4 * HopCount
+    echo "PASS: bidirectional completion, failure and cancellation retain their owner"
+
 block testWorkerRunCpsPromotesLocalFastToShared:
   var done: Atomic[int]
   var promoted: Atomic[int]

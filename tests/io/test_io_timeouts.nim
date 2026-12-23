@@ -22,6 +22,24 @@ block testTimeoutFastFuture:
   assert val == 42, "Expected 42, got " & $val
   echo "PASS: withTimeout fast future succeeds"
 
+block testForwardedStorage:
+  # A wrapper may borrow the completed result. An ordinary read is private.
+  for ready in [true, false]:
+    var bytes = "first"
+    bytes.add "-second"
+    let source = newCpsFuture[seq[string]]()
+    if ready: source.complete(@[bytes])
+    let output = withTimeout(source, 1000)
+    if not ready: source.complete(@[bytes])
+    let values {.cursor.} = output.readBorrowed()
+    let original {.cursor.} = source.readBorrowed()
+    if output.isLocalFast and source.isLocalFast:
+      doAssert (unsafeAddr values[0]) == (unsafeAddr original[0])
+    var other = output.read()
+    other[0][0] = 'X'
+    doAssert values[0] == bytes and original[0] == bytes
+  echo "PASS: timeout forwarding preserves independent reads"
+
 # Test 2: withTimeout on slow future (times out)
 # Uses a future that never completes — no orphaned timer to worry about
 block testTimeoutSlowFuture:
@@ -168,5 +186,50 @@ block testTimeoutUdpRecvFastCompletionStress:
   receiver.close()
   sender.close()
   echo "PASS: withTimeout + UDP recv fast completion stress"
+
+block testNestedCancellation:
+  let source = newCpsFuture[int]()
+  let inner = withTimeout(source, 1000)
+  let outer = withTimeout(inner, 2000)
+  var callbacks = 0
+  source.addCallback(proc() =
+    doAssert source.isCancelled and inner.isCancelled and outer.isCancelled
+    outer.cancel()
+    inc callbacks
+  )
+  outer.cancel()
+  doAssert callbacks == 1
+  doAssert not getEventLoop().hasWork
+  echo "PASS: nested timeout cancellation settles before inline callbacks"
+
+when compileOption("threads"):
+  import cps/mt
+  import std/os
+
+  block testTimeoutQueuedCompletion:
+    # Completion queues the worker callback. Poll the reactor before it gets
+    # another scheduler turn, just as a busy worker does at its I/O quantum.
+    let rt = newMultiThreadRuntime(numWorkers = 1, pinWorkers = false)
+    rt.startMtIoShards(proc(worker: int) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        let value = newCpsFuture[int]()
+        let failure = newCpsVoidFuture()
+        let pending = newCpsVoidFuture()
+        let timedValue = withTimeout(value, 2)
+        let timedFailure = withTimeout(failure, 2)
+        let timedPending = withTimeout(pending, 2)
+        value.complete(42)
+        failure.fail(newException(streams.AsyncIoError, "read failed"))
+        doAssert not timedValue.finished and not timedFailure.finished
+        sleep(5)
+        discard getEventLoop().poll()
+        doAssert timedValue.finished and not timedValue.hasError
+        doAssert timedValue.read() == 42
+        doAssert timedFailure.getError() of streams.AsyncIoError
+        doAssert timedFailure.getError().msg == "read failed"
+        doAssert timedPending.getError() of TimeoutError and pending.isCancelled
+    )
+    rt.shutdownMtRuntime()
+    echo "PASS: timeout preserves a completed operation with a queued callback"
 
 echo "All timeout tests passed!"

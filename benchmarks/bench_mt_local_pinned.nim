@@ -18,13 +18,17 @@ var cfg = newDefaultConfig()
 let loop = initMtRuntime(numWorkers = 2)
 let rt = currentRuntime().runtime
 
-proc waitDone(done: var Atomic[int]) {.inline.} =
+# Criterion executes samples sequentially. The main thread waits for one
+# atomic signal at a time. Capturing a sample's local variable in both
+# workers would share a managed closure environment with the waiting thread.
+var done: Atomic[int]
+
+proc waitDone() {.inline.} =
   while done.load(moAcquire) == 0:
     sleep(0)
 
 benchmark cfg:
   proc benchLocalFastSameWorker() {.measure.} =
-    var done: Atomic[int]
     done.store(0, moRelaxed)
 
     rt.callbackDispatcher(proc() =
@@ -35,10 +39,9 @@ benchmark cfg:
       complete(fut)
     )
 
-    waitDone(done)
+    waitDone()
 
   proc benchLocalFastPinnedHop() {.measure.} =
-    var done: Atomic[int]
     done.store(0, moRelaxed)
 
     rt.callbackDispatcher(proc() =
@@ -48,11 +51,11 @@ benchmark cfg:
         done.store(1, moRelease)
       )
       let other = if owner == 0: 1 else: 0
-      discard rt.pinnedCallbackDispatcher(other, proc() =
+      doAssert rt.pinnedCallbackDispatcher(other, proc() =
         complete(fut)
       )
     )
 
-    waitDone(done)
+    waitDone()
 
 loop.shutdownMtRuntime()

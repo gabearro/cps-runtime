@@ -1,14 +1,11 @@
 ## Tests for NAT traversal module (nat.nim)
 ##
 ## Unit tests: packet encode/decode, parsing, gateway detection.
-## Mock tests: NAT-PMP responder on localhost, full async flow.
+## Full loopback discovery and mapping are in test_nat_protocols.nim.
 
-import std/[strutils, times, nativesockets, posix]
-import cps/runtime
-import cps/transform
-import cps/eventloop
-import cps/io/streams
-import cps/io/udp
+import std/strutils
+when defined(macosx) and not defined(ios):
+  import std/[os, osproc]
 import cps/io/nat
 
 # Local helpers for test packet construction
@@ -395,6 +392,14 @@ block:
   assert parseSoapResponse(xml, "nonexistent") == ""
   echo "PASS: SOAP missing tag"
 
+block:
+  let valid = "<u:URLBase>http://127.0.0.1&#58;80&#x2f;</u:URLBase>"
+  doAssert parseSoapResponse(valid, "URLBase") == "http://127.0.0.1:80/"
+  for bad in ["&#;", "&#x;", "&#0;", "&#xD800;", "&#1114112;",
+              "&#00000000000000000000000000000000000099999999999;"]:
+    doAssert parseSoapResponse("<value>prefix" & bad & "</value>", "value") == ""
+  echo "PASS: qualified fields and bounded XML character references"
+
 # ============================================================
 # SOAP Template Tests
 # ============================================================
@@ -486,10 +491,10 @@ block:
 # ============================================================
 
 block:
-  let mgr = newNatManager("192.168.1.1")
+  let mgr = newNatManager("127.0.0.1")
   assert mgr.protocol == npNone
-  assert mgr.gatewayIp == "192.168.1.1"
-  assert mgr.localIp.len >= 0  # may be empty if no network
+  assert mgr.gatewayIp == "127.0.0.1"
+  assert mgr.localIp == "127.0.0.1"
   assert mgr.mappings.len == 0
   echo "PASS: NatManager construction with explicit gateway"
 
@@ -498,6 +503,24 @@ block:
   # Auto-detect gateway
   assert mgr.protocol == npNone
   echo "PASS: NatManager construction with auto-detect"
+
+when defined(macosx) and not defined(ios):
+  proc primaryRouter(): string =
+    # Independent check of the SystemConfiguration binding. A VPN or
+    # offline machine can legitimately have no primary IPv4 router.
+    let response = execCmdEx("/usr/sbin/scutil", input = "show State:/Network/Global/IPv4\nquit\n")
+    if response.exitCode == 0:
+      for line in response.output.splitLines:
+        let fields = line.splitWhitespace()
+        if fields.len == 3 and fields[0] == "Router" and fields[1] == ":":
+          return fields[2]
+
+  if fileExists("/usr/sbin/scutil"):
+    let before = primaryRouter()
+    let selected = newNatManager().gatewayIp
+    if before notin ["", "0.0.0.0"] and before == primaryRouter():
+      doAssert selected == before
+      echo "PASS: selected router matches the stable macOS IPv4 route"
 
 # ============================================================
 # Double-NAT Detection (isPrivateIp)
@@ -555,7 +578,8 @@ block:
   # Edge cases
   assert isPrivateIp("") == false
   assert isPrivateIp("not-an-ip") == false
-  assert isPrivateIp("256.1.2.3") == false  # invalid but parses to 256
+  for bad in ["256.1.2.3", "10.1.2.300", "10.2.0.-1", "192.168.1.1\0x", "10.2.3."]:
+    doAssert not isPrivateIp(bad)
   echo "PASS: isPrivateIp - edge cases"
 
 # ============================================================
@@ -602,72 +626,4 @@ block:
   assert m.createdAt == 0.0  # forced immediate renewal
   echo "PASS: Epoch - regression flags stale"
 
-# ============================================================
-# Mock NAT-PMP Responder Test
-# ============================================================
-
-block:
-  # Create a mock NAT-PMP server on a random local UDP port
-  let mockSock = newUdpSocket(AF_INET)
-  mockSock.bindAddr("127.0.0.1", 0)
-  let mockPort = mockSock.localPort()
-
-  # Register handler that echoes back appropriate responses
-  mockSock.onRecv(256, proc(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
-    if data.len < 2:
-      return
-    let version = data[0].byte
-    let opcode = data[1].byte
-
-    if version == 0 and opcode == 0:
-      # External address request -> respond with 203.0.113.42
-      var resp = newString(12)
-      resp[0] = char(0)       # version
-      resp[1] = char(128)     # opcode + 128
-      resp[2] = char(0); resp[3] = char(0)   # result = success
-      resp[4] = char(0); resp[5] = char(0); resp[6] = char(0); resp[7] = char(1)  # epoch
-      resp[8] = char(203); resp[9] = char(0); resp[10] = char(113); resp[11] = char(42)
-      var srcHost = newString(256)
-      var srcPortStr = newString(32)
-      let rc = getnameinfo(cast[ptr SockAddr](unsafeAddr srcAddr), addrLen,
-                           cstring(srcHost), 256.SockLen,
-                           cstring(srcPortStr), 32.SockLen,
-                           (NI_NUMERICHOST or NI_NUMERICSERV).cint)
-      if rc == 0:
-        srcHost.setLen(srcHost.cstring.len)
-        srcPortStr.setLen(srcPortStr.cstring.len)
-        let srcPort = parseInt(srcPortStr)
-        discard mockSock.trySendToAddr(resp, srcHost, srcPort, AF_INET)
-
-    elif version == 0 and (opcode == 1 or opcode == 2):
-      # Mapping request -> respond with success
-      var resp = newString(16)
-      resp[0] = char(0)
-      resp[1] = char(opcode + 128)
-      resp[2] = char(0); resp[3] = char(0)   # result = success
-      resp[4] = char(0); resp[5] = char(0); resp[6] = char(0); resp[7] = char(1)  # epoch
-      if data.len >= 8:
-        resp[8] = data[4]; resp[9] = data[5]   # internal port
-        resp[10] = data[6]; resp[11] = data[7]  # external port
-      if data.len >= 12:
-        resp[12] = data[8]; resp[13] = data[9]; resp[14] = data[10]; resp[15] = data[11]
-      var srcHost = newString(256)
-      var srcPortStr = newString(32)
-      let rc = getnameinfo(cast[ptr SockAddr](unsafeAddr srcAddr), addrLen,
-                           cstring(srcHost), 256.SockLen,
-                           cstring(srcPortStr), 32.SockLen,
-                           (NI_NUMERICHOST or NI_NUMERICSERV).cint)
-      if rc == 0:
-        srcHost.setLen(srcHost.cstring.len)
-        srcPortStr.setLen(srcPortStr.cstring.len)
-        let srcPort = parseInt(srcPortStr)
-        discard mockSock.trySendToAddr(resp, srcHost, srcPort, AF_INET)
-  )
-
-  echo "PASS: Mock NAT-PMP responder created on port " & $mockPort
-
-  # Clean up
-  mockSock.close()
-
-echo ""
 echo "All NAT traversal tests passed."

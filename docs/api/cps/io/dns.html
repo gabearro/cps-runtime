@@ -136,12 +136,13 @@
 <li>IPv4/IPv6: both address families</li>
 <li>CNAME following: chains up to 8 deep with cycle detection</li>
 <li>Concurrent queries: multiplexed via transaction ID</li>
+<li>macOS: -d:cpsDnsSystemFallback retries stalled queries through DNS-SD</li>
 </ul>
 </p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../transform.html">../transform</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="udp.html">udp</a>, <a class="reference external" href="timeouts.html">timeouts</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../transform.html">../transform</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="udp.html">udp</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -172,10 +173,12 @@
     <div id="asyncResolve-procs-all">
   <div id="asyncResolve,string,Port,Domain">
   <dt><pre><span class="Keyword">proc</span> <a href="#asyncResolve%2Cstring%2CPort%2CDomain"><span class="Identifier">asyncResolve</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span> <span class="Other">=</span> <span class="Identifier">Port</span><span class="Other">(</span><span class="DecNumber">0</span><span class="Other">)</span><span class="Other">;</span> <span class="Identifier">family</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    
+    Resolve a hostname asynchronously without caching.
     
   </dd>
 </div>
@@ -183,10 +186,11 @@
 </div>
 <div id="clearDnsCache-procs-all">
   <div id="clearDnsCache">
-  <dt><pre><span class="Keyword">proc</span> <a href="#clearDnsCache"><span class="Identifier">clearDnsCache</span></a><span class="Other">(</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#clearDnsCache"><span class="Identifier">clearDnsCache</span></a><span class="Other">(</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+                       <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Clear all entries from the global DNS cache.
+    Clear all entries from the current resolver's cache.
     
   </dd>
 </div>
@@ -209,10 +213,11 @@
 </div>
 <div id="getDnsCache-procs-all">
   <div id="getDnsCache">
-  <dt><pre><span class="Keyword">proc</span> <a href="#getDnsCache"><span class="Identifier">getDnsCache</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <a href="dns.html#DnsCache"><span class="Identifier">DnsCache</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#getDnsCache"><span class="Identifier">getDnsCache</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <a href="dns.html#DnsCache"><span class="Identifier">DnsCache</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+                               <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Get the global DNS cache, creating one if needed.
+    Get the current resolver's cache, creating one if needed.
     
   </dd>
 </div>
@@ -259,7 +264,8 @@
 </div>
 <div id="resetDnsResolver-procs-all">
   <div id="resetDnsResolver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#resetDnsResolver"><span class="Identifier">resetDnsResolver</span></a><span class="Other">(</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#resetDnsResolver"><span class="Identifier">resetDnsResolver</span></a><span class="Other">(</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                          <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Reset DNS resolver state. Closes sockets, clears pending queries and caches.
@@ -282,10 +288,11 @@
 </div>
 <div id="setDnsCacheTtl-procs-all">
   <div id="setDnsCacheTtl,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#setDnsCacheTtl%2Cint"><span class="Identifier">setDnsCacheTtl</span></a><span class="Other">(</span><span class="Identifier">ttlSeconds</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDnsCacheTtl%2Cint"><span class="Identifier">setDnsCacheTtl</span></a><span class="Other">(</span><span class="Identifier">ttlSeconds</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+                                       <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Set the TTL for the global DNS cache.
+    Set the TTL for the current resolver's cache.
     
   </dd>
 </div>
@@ -301,7 +308,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:40 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:04 UTC</small>
       </div>
     </div>
   </div>

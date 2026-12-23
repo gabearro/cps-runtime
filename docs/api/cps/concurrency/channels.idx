@@ -12,5 +12,5 @@ nim	close	cps/concurrency/channels.html#close,AsyncChannel[T]	proc close[T](ch: 
 nim	trySend	cps/concurrency/channels.html#trySend,AsyncChannel[T],sinkT	proc trySend[T](ch: AsyncChannel[T]; value: sink T): bool		188
 nim	tryRecv	cps/concurrency/channels.html#tryRecv,AsyncChannel[T]	proc tryRecv[T](ch: AsyncChannel[T]): Option[T]		209
 nim	send	cps/concurrency/channels.html#send,AsyncChannel[T],sinkT	proc send[T](ch: AsyncChannel[T]; value: sink T): CpsVoidFuture		236
-nim	recv	cps/concurrency/channels.html#recv,AsyncChannel[T]	proc recv[T](ch: AsyncChannel[T]): CpsFuture[T]		274
+nim	recv	cps/concurrency/channels.html#recv,AsyncChannel[T]	proc recv[T](ch: AsyncChannel[T]): CpsFuture[T]		276
 nimgrp	newasyncchannel	cps/concurrency/channels.html#newAsyncChannel-procs-all	proc		70

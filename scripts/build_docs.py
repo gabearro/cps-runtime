@@ -69,7 +69,10 @@ def main() -> None:
         shutil.rmtree(output)
     output.mkdir(parents=True)
 
-    modules = sorted((ROOT / "src").rglob("*.nim"))
+    # darwin_dns is an include fragment. It relies on private declarations
+    # from io/dns and cannot be documented as a standalone module.
+    fragments = {ROOT / "src/cps/private/darwin_dns.nim"}
+    modules = sorted(set((ROOT / "src").rglob("*.nim")) - fragments)
     with tempfile.TemporaryDirectory(prefix="cps-nimdoc-") as temporary:
         temporary_root = Path(temporary)
         metadata = json.loads(subprocess.check_output(

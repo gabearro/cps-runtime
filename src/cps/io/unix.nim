@@ -10,7 +10,11 @@ import std/[nativesockets, os]
 import ../runtime
 import ../eventloop
 import ../private/platform
+import ../private/socket_stream
 import ./streams
+
+when defined(bsd) and not defined(openbsd) and not declared(SO_NOSIGPIPE):
+  var SO_NOSIGPIPE {.importc, header: "<sys/socket.h>".}: cint
 
 const AF_UNIX_C = 1.cint  ## AF_UNIX / AF_LOCAL — same value on Linux and macOS
 
@@ -24,165 +28,22 @@ type
 # ============================================================
 
 type
-  UnixStream* = ref object of AsyncStream
-    fd*: SocketHandle
-
-proc unixStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
-  let us = UnixStream(s)
-
-  # Fast path: try non-blocking recv immediately
-  var buf = newString(size)
-  let n = recv(us.fd, addr buf[0], size.cint, 0'i32)
-  if n > 0:
-    buf.setLen(n)
-    return completedFuture(buf)
-  elif n == 0:
-    return completedFuture("")  # EOF
-
-  let firstErr = osLastError()
-  if not firstErr.isWouldBlock():
-    return failedFuture[string](newException(streams.AsyncIoError,
-      "Read failed: " & osErrorMsg(firstErr)))
-
-  # Async path: register for readability, reuse buf across retries
-  let fut = newCpsFuture[string]()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-
-  proc tryRecv() =
-    let n = recv(us.fd, addr buf[0], size.cint, 0'i32)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        loop.registerRead(us.fd, proc() =
-          loop.disarm(us.fd)
-          tryRecv()
-        )
-        return
-      else:
-        fut.fail(newException(streams.AsyncIoError, "Read failed: " & osErrorMsg(err)))
-        return
-    elif n == 0:
-      fut.complete("")  # EOF
-      return
-    else:
-      buf.setLen(n)
-      fut.complete(buf)
-
-  loop.registerRead(us.fd, proc() =
-    loop.disarm(us.fd)
-    tryRecv()
-  )
-  result = fut
-
-var gSyncWriteCompleted {.threadvar.}: CpsVoidFuture
-
-proc getSyncWriteCompleted(): CpsVoidFuture {.inline.} =
-  if gSyncWriteCompleted.isNil:
-    gSyncWriteCompleted = newCpsVoidFuture()
-    gSyncWriteCompleted.complete()
-  gSyncWriteCompleted
-
-proc unixStreamWrite(s: AsyncStream, data: string): CpsVoidFuture =
-  let us = UnixStream(s)
-  let totalLen = data.len
-
-  # Fast path: try synchronous send first (common for local IPC)
-  var sent = 0
-  while sent < totalLen:
-    let n = send(us.fd, unsafeAddr data[sent], (totalLen - sent).cint, 0'i32)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        break  # Need async path
-      else:
-        return failedVoidFuture(newException(streams.AsyncIoError,
-          "Write failed: " & osErrorMsg(err)))
-    elif n == 0:
-      return failedVoidFuture(newException(streams.ConnectionClosedError,
-        "Connection closed during write"))
-    else:
-      sent += n
-
-  if sent >= totalLen:
-    return getSyncWriteCompleted()
-
-  # Async path: need to wait for writability
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-
-  proc trySend() =
-    while sent < totalLen:
-      let remaining = totalLen - sent
-      let n = send(us.fd, unsafeAddr data[sent], remaining.cint, 0'i32)
-      if n < 0:
-        let err = osLastError()
-        if err.isWouldBlock():
-          loop.registerWrite(us.fd, proc() =
-            loop.disarm(us.fd)
-            trySend()
-          )
-          return
-        else:
-          fut.fail(newException(streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-          return
-      elif n == 0:
-        fut.fail(newException(streams.ConnectionClosedError, "Connection closed during write"))
-        return
-      else:
-        sent += n
-    fut.complete()
-
-  trySend()
-  result = fut
-
-proc unixStreamReadInto(s: AsyncStream, buf: pointer, size: int): int =
-  ## Zero-copy read: recv directly into caller's buffer.
-  ## Returns >0 = bytes read, 0 = EOF, -1 = EAGAIN, < -1 = error.
-  let us = UnixStream(s)
-  let n = recv(us.fd, buf, size.cint, 0'i32)
-  if n > 0: return n
-  if n == 0: return 0
-  let err = osLastError()
-  if err.isWouldBlock(): return -1
-  return -2
-
-proc unixStreamWaitReadable(s: AsyncStream): CpsVoidFuture =
-  ## Wait until the socket is readable (data available or EOF).
-  let us = UnixStream(s)
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-  when not defined(linux):
-    try: loop.unregister(us.fd)
-    except Exception: discard
-  loop.registerRead(us.fd, proc() =
-    loop.disarm(us.fd)
-    fut.complete()
-  )
-  result = fut
+  UnixStream* = ref object of SocketStream
 
 proc unixStreamClose(s: AsyncStream) =
   let us = UnixStream(s)
-  try:
-    let loop = getEventLoop()
-    loop.unregister(us.fd)
-  except Exception:
-    discard
+  us.closeSocketIo()
   us.fd.close()
 
 proc newUnixStream*(fd: SocketHandle): UnixStream =
   ## Wrap a connected, non-blocking Unix socket fd into a UnixStream.
-  result = UnixStream(
-    fd: fd,
-    closed: false
-  )
-  result.readProc = unixStreamRead
-  result.writeProc = unixStreamWrite
+  when declared(SO_NOSIGPIPE):
+    var nosigpipe: cint = 1
+    discard setsockopt(fd, SOL_SOCKET.cint, SO_NOSIGPIPE,
+                       addr nosigpipe, sizeof(nosigpipe).SockLen)
+  new(result)
+  result.initSocketIo(fd)
   result.closeProc = unixStreamClose
-  result.readIntoProc = unixStreamReadInto
-  result.waitReadableProc = unixStreamWaitReadable
 
 # ============================================================
 # unixConnect - async Unix domain socket client connection
@@ -218,6 +79,7 @@ proc unixSocketIsReachable*(path: string): bool =
 proc unixConnect*(path: string): CpsFuture[UnixStream] =
   ## Connect to a Unix domain socket at `path` asynchronously.
   ## Returns a UnixStream.
+  var addr_un = fillSockaddrUn(path)
   let fut = newCpsFuture[UnixStream]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
@@ -228,11 +90,6 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
     return fut
 
   fd.setBlocking(false)
-  when defined(macosx) or defined(bsd):
-    var nosigpipe: cint = 1
-    const SO_NOSIGPIPE_C {.importc: "SO_NOSIGPIPE", header: "<sys/socket.h>".}: cint = 0
-    discard setsockopt(fd, SOL_SOCKET.cint, SO_NOSIGPIPE_C,
-                       addr nosigpipe, sizeof(nosigpipe).SockLen)
 
   var writeRegistered = false
   var fdClosed = false
@@ -249,8 +106,6 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
     fd.close()
     fdClosed = true
 
-  var addr_un = fillSockaddrUn(path)
-
   let res = connect(fd, cast[ptr SockAddr](addr addr_un), sizeof(addr_un).SockLen)
 
   if res == 0.cint:
@@ -262,6 +117,8 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
   if errCode.isInProgress():
     writeRegistered = true
     loop.registerWrite(fd, proc() =
+      # A queued readiness hint can outlive cancellation or handoff.
+      if not writeRegistered: return
       writeRegistered = false
       try:
         loop.unregister(fd)
@@ -277,9 +134,11 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
       if r != 0 or optVal != 0:
         closePendingFd()
         fut.fail(newException(streams.AsyncIoError, "Connection failed: " & $optVal))
-      else:
+      elif fut.tryClaimHandoff():
         fdClosed = true
-        fut.complete(newUnixStream(fd))
+        fut.completeHandoff(newUnixStream(fd))
+      else:
+        closePendingFd()
     )
   else:
     closePendingFd()
@@ -298,6 +157,7 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
 
 type
   UnixListener* = ref object
+    pendingAccept: CpsFuture[UnixStream]
     fd*: SocketHandle
     path*: string
     closed*: bool
@@ -308,6 +168,7 @@ proc unixListen*(path: string, backlog: int = 128): UnixListener =
   ## ready for accept() calls.
   ## If the socket file already exists it will be unlinked first.
 
+  var addr_un = fillSockaddrUn(path)
   let fd = createNativeSocket(AF_UNIX_C, SOCK_STREAM.cint, 0)
   if fd == osInvalidSocket:
     raise newException(streams.AsyncIoError, "Failed to create Unix socket")
@@ -316,8 +177,6 @@ proc unixListen*(path: string, backlog: int = 128): UnixListener =
 
   # Unlink existing socket file if present
   discard unlink(path.cstring)
-
-  var addr_un = fillSockaddrUn(path)
 
   if bindAddr(fd, cast[ptr SockAddr](addr addr_un),
               sizeof(addr_un).SockLen) != 0:
@@ -334,9 +193,14 @@ proc unixListen*(path: string, backlog: int = 128): UnixListener =
 
 proc accept*(listener: UnixListener): CpsFuture[UnixStream] =
   ## Accept a new connection asynchronously. Returns a UnixStream.
+  if listener.closed:
+    return failedFuture[UnixStream](newException(ConnectionClosedError, "Listener closed"))
+  if (listener.pendingAccept != nil and not listener.pendingAccept.finished):
+    return failedFuture[UnixStream](newException(AsyncIoError, "Accept already pending"))
   let fut = newCpsFuture[UnixStream]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
+  listener.pendingAccept = fut
 
   proc tryAccept() =
     var clientAddr: SockaddrUn
@@ -346,20 +210,32 @@ proc accept*(listener: UnixListener): CpsFuture[UnixStream] =
       let err = osLastError()
       if err.isWouldBlock():
         loop.registerRead(listener.fd, proc() =
-          loop.unregister(listener.fd)
-          tryAccept()
+          if listener.closed or listener.pendingAccept != fut: return
+          loop.disarm(listener.fd)
+          if not fut.finished: tryAccept()
         )
         return
       else:
+        listener.pendingAccept = nil
         fut.fail(newException(streams.AsyncIoError, "Accept failed: " & osErrorMsg(err)))
         return
 
     # Set accepted fd non-blocking
     clientFd.setBlocking(false)
 
-    fut.complete(newUnixStream(clientFd))
+    listener.pendingAccept = nil
+    if fut.tryClaimHandoff():
+      fut.completeHandoff(newUnixStream(clientFd))
+    else:
+      clientFd.close()
 
   tryAccept()
+  if not fut.finished:
+    fut.addCallback(proc() =
+      if fut.isCancelled and listener.pendingAccept == fut:
+        listener.pendingAccept = nil
+        if not listener.closed: loop.unregister(listener.fd)
+    )
   result = fut
 
 proc close*(listener: UnixListener) =
@@ -374,3 +250,6 @@ proc close*(listener: UnixListener) =
     listener.fd.close()
     # Remove the socket file
     discard unlink(listener.path.cstring)
+    let pending = move(listener.pendingAccept)
+    if pending != nil and not pending.finished:
+      pending.fail(newException(ConnectionClosedError, "Listener closed"))

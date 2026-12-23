@@ -108,6 +108,12 @@
     ProxyStream]</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">proxyTunnel
+  <li><a class="reference" href="#proxyTunnel%2CAsyncStream%2CProxyConfig%2Cstring%2Cint" title="proxyTunnel(stream: AsyncStream; proxy: ProxyConfig; targetHost: string;
+            targetPort: int): CpsFuture[ProxyStream]">proxyTunnel(stream: AsyncStream; proxy: ProxyConfig; targetHost: string;
+            targetPort: int): CpsFuture[ProxyStream]</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">socks4aProxy
   <li><a class="reference" href="#socks4aProxy%2Cstring%2Cint%2Cstring" title="socks4aProxy(host: string; port: int; userId: string = &quot;&quot;): ProxyConfig">socks4aProxy(host: string; port: int; userId: string = &quot;&quot;): ProxyConfig</a></li>
 
@@ -246,8 +252,8 @@
   <div id="proxyChainConnect,openArray[ProxyConfig],string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#proxyChainConnect%2CopenArray%5BProxyConfig%5D%2Cstring%2Cint"><span class="Identifier">proxyChainConnect</span></a><span class="Other">(</span><span class="Identifier">proxies</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
                        <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Connect to <tt class="docutils literal"><span class="pre"><span class="Identifier">targetHost</span><span class="Punctuation">:</span><span class="Identifier">targetPort</span></span></tt> through a chain of proxies. Each proxy tunnels through the previous one, building a layered tunnel.</p>
@@ -262,13 +268,24 @@
 <div id="proxyConnect-procs-all">
   <div id="proxyConnect,ProxyConfig,string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#proxyConnect%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyConnect</span></a><span class="Other">(</span><span class="Identifier">proxy</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span>
-                            <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    <p>Connect to <tt class="docutils literal"><span class="pre"><span class="Identifier">targetHost</span><span class="Punctuation">:</span><span class="Identifier">targetPort</span></span></tt> through a proxy. Returns a ProxyStream that can be used as a normal AsyncStream.</p>
-<p>The ProxyStream wraps a TcpStream connected to the proxy server, with the proxy handshake already completed.</p>
+    Connect through one proxy, with the same cancellation and socket ownership rules as a chain of proxies.
 
+  </dd>
+</div>
+
+</div>
+<div id="proxyTunnel-procs-all">
+  <div id="proxyTunnel,AsyncStream,ProxyConfig,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#proxyTunnel%2CAsyncStream%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyTunnel</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a><span class="Other">;</span> <span class="Identifier">proxy</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+                 <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Negotiate a single hop over an already connected transport. This is also the entry point for HTTP CONNECT over a verified TLS connection to an HTTPS proxy. The tunnel takes ownership of the supplied stream.
     
   </dd>
 </div>
@@ -321,7 +338,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:42 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:07 UTC</small>
       </div>
     </div>
   </div>

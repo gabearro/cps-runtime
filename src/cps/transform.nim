@@ -8,7 +8,7 @@
 ## Supports `await` inside try/except blocks: the future's error is
 ## re-raised inside a matching try/except so Nim handles dispatch.
 
-import std/[macros, sets, tables, sequtils, sugar]
+import std/[atomics, macros, sets, tables, sequtils, sugar]
 import ./runtime
 
 ## Expand the CPS future mode operation for the current transform.
@@ -25,6 +25,90 @@ type
     typ: NimNode     # explicit type (may be nnkEmpty)
     defVal: NimNode  # default value expression (may be nnkEmpty)
 
+  DeferredAction = proc(c: Continuation) {.nimcall.}
+  SafeDeferredAction = proc(c: Continuation) {.nimcall, gcsafe.}
+  DeferredState[Action] = object
+    active: Atomic[int]  # Steps using the frame, or -1 after cancellation.
+    watching: bool
+    stack: seq[tuple[id: int, action: Action]]
+
+# Only procedures with defers carry this state. Actions are plain functions
+# taking the frame explicitly, avoiding a frame -> closure -> frame cycle.
+proc armDeferred(env: auto, id: int, action: auto) =
+  env.cpsDeferred.stack.add (id, action)
+
+proc drainDeferred(env: auto, first: int) =
+  var failure: ref CatchableError
+  while env.cpsDeferred.stack.len > 0 and env.cpsDeferred.stack[^1].id >= first:
+    let item = env.cpsDeferred.stack.pop()
+    try:
+      item.action(env)
+    except CatchableError as err:
+      failure = err  # The remaining outer defers must still run.
+  if failure != nil:
+    raise failure
+
+proc failDeferred(env: auto, err: ref CatchableError) =
+  try:
+    drainDeferred(env, 0)
+  except CatchableError as cleanupError:
+    fail(env.fut, cleanupError)
+    return
+  fail(env.fut, err)
+
+template completeDeferred(env, value: untyped) =
+  block:
+    # Evaluate the return expression while its resources are still valid.
+    let answer: typeof(read(env.fut)) = value
+    drainDeferred(env, 0)
+    complete(env.fut, answer)
+
+template completeDeferred(env: untyped) =
+  drainDeferred(env, 0)
+  complete(env.fut)
+
+proc cancelDeferred(env: auto) =
+  # A cancellation may arrive while another worker still uses a resource.
+  # Only an idle frame can be claimed, either here or by the last step out.
+  var idle = 0
+  if env.fut.isCancelled and
+      env.cpsDeferred.active.compareExchange(idle, -1, moAcquireRelease, moAcquire):
+    try:
+      drainDeferred(env, 0)
+    except CatchableError:
+      discard  # Cancellation is already the published outcome.
+
+proc watchDeferredCancellation(env: auto) =
+  # Install once, only when suspending with live cleanup actions.
+  if env.cpsDeferred.watching or env.cpsDeferred.stack.len == 0: return
+  env.cpsDeferred.watching = true
+  env.fut.addCallback(proc() = cancelDeferred(env))
+
+proc enterDeferred[Action](state: var DeferredState[Action]): bool =
+  var active = state.active.load(moAcquire)
+  while active >= 0:
+    if state.active.compareExchange(active, active + 1, moAcquireRelease, moAcquire):
+      return true
+
+template withDeferredFrame(env, body: untyped) =
+  # A step returns its frame by sink. Keep a separate owner until after
+  # the finally block has released this step's claim.
+  let owner = env
+  if enterDeferred(owner.cpsDeferred):
+    try:
+      body
+    except CatchableError as err:
+      failDeferred(owner, err)
+      owner.fn = nil
+      owner.state = csFinished
+    finally:
+      if owner.cpsDeferred.active.fetchSub(1, moAcquireRelease) == 1:
+        cancelDeferred(owner)
+  else:
+    # A cancellation observer may have drained the frame before the
+    # already queued acquisition callback arrived.
+    abandonResumePermit(owner)
+
 # ---- NimNode construction helpers ----
 
 proc newIdentDefs(name: NimNode, typ = newEmptyNode(),
@@ -32,9 +116,18 @@ proc newIdentDefs(name: NimNode, typ = newEmptyNode(),
   ## Shorthand for nnkIdentDefs.newTree(name, typ, defVal).
   nnkIdentDefs.newTree(name, typ, defVal)
 
-proc newIdentDefs(name: string, typ = newEmptyNode(),
-                  defVal = newEmptyNode()): NimNode =
-  newIdentDefs(ident(name), typ, defVal)
+proc frameIdent(): NimNode =
+  ## Shared by a step and the callbacks it emits. The leading underscore
+  ## keeps a user parameter, closure binding or template named env distinct.
+  ident"_cpsFrame"
+
+proc capturedField(name: string, cursorField = false): NimNode =
+  ## Keep user bindings separate from Continuation fields and frame metadata.
+  ## A suffix preserves Nim's distinction between e.g. state and State.
+  let field = ident(name & "_cpsLocal")
+  if cursorField:
+    return nnkPragmaExpr.newTree(field, nnkPragma.newTree(ident"cursor"))
+  field
 
 proc toStmtList(nodes: NimNode): NimNode =
   ## Copy all children of a NimNode into a fresh StmtList.
@@ -48,6 +141,9 @@ iterator identDefNames(def: NimNode): NimNode =
   for j in 0 ..< def.len - 2:
     yield def[j]
 
+proc bindingName(n: NimNode): string =
+  if n.kind == nnkPragmaExpr: $n[0] else: $n
+
 proc newVarDecl(name: NimNode, typ = newEmptyNode(),
                 defVal = newEmptyNode()): NimNode =
   ## Shorthand for `var name: typ = defVal` as a statement.
@@ -56,17 +152,88 @@ proc newVarDecl(name: NimNode, typ = newEmptyNode(),
 proc isAwaitCall(n: NimNode): bool =
   n.kind in {nnkCall, nnkCommand} and n[0].kind == nnkIdent and $n[0] == "await"
 
+proc isFormatLiteral(n: NimNode): bool =
+  if n.kind == nnkCall and n[0].eqIdent("_cpsFormat"): return true
+  if n.kind notin {nnkCallStrLit, nnkCall, nnkCommand, nnkPrefix} or
+      n.len != 2 or n[1].kind notin {nnkStrLit, nnkRStrLit, nnkTripleStrLit}:
+    return false
+  if n.kind == nnkPrefix: return n[0].eqIdent("&")
+  n[0].eqIdent("fmt") or (n[0].kind == nnkDotExpr and
+    n[0][0].eqIdent("strformat") and n[0][1].eqIdent("fmt"))
+
+proc scopedFormat(n: NimNode, names: HashSet[string], inferTypes = false,
+                  aliases = default(Table[string, NimNode])): NimNode =
+  ## strformat parses its expressions after CPS has moved locals into the
+  ## frame. Supply lexical names without parsing the pattern or copying data.
+  let bound = n[0].eqIdent("_cpsFormat")
+  let original = if bound: n[1] else: n
+  if inferTypes:
+    # The frame type is defined before any of the values exist. Resolve
+    # the same literal formatter with no substitutions for typeof only.
+    result = original.copyNimTree()
+    result[1].strVal = ""
+    return
+  if aliases.len > 0:
+    # Block binding passes run inside out, before the final field map exists.
+    result = if bound: n.copyNimTree() else: newCall(ident"_cpsFormat", original)
+    for name in names:
+      result.add nnkExprEqExpr.newTree(ident(name), aliases[name])
+    return
+  if names.len == 0 and not bound: return n
+  var fields: Table[string, NimNode]
+  for name in names:
+    if name[0] != '_': fields[name] = ident(name)
+  if bound:
+    for i in countdown(n.len - 1, 2):
+      fields[$n[i][0]] = n[i][1]
+  let envId = frameIdent()
+  var scope = newStmtList()
+  for name, binding in fields:
+    let local = ident(name)
+    let field = capturedField($binding)
+    scope.add quote do:
+      template `local`: untyped {.used.} = `envId`.`field`
+  scope.add original
+  nnkBlockStmt.newTree(newEmptyNode(), scope)
+
 proc isDirectAwaitStmt(s: NimNode): bool =
   ## Check if a statement is a top-level await pattern (not nested).
   s.isAwaitCall or
     (s.kind in {nnkLetSection, nnkVarSection} and
      s[0].kind == nnkIdentDefs and s[0][^1].isAwaitCall) or
     (s.kind == nnkDiscardStmt and s[0].isAwaitCall) or
-    (s.kind == nnkAsgn and s[1].isAwaitCall)
+    (s.kind == nnkAsgn and s[0].kind == nnkIdent and s[1].isAwaitCall)
 
 proc hasNestedAwait(n: NimNode): bool =
   ## Check if any descendant node is an await call.
   n.isAwaitCall or n.anyIt(hasNestedAwait(it))
+
+proc bindBlockBreaks(n, label: NimNode, id: int, used: var bool,
+                     innermost = true): NimNode =
+  ## Resolve breaks before splitting a block across multiple step procs.
+  ## Nested loops own their unlabelled breaks, but may exit a named block.
+  case n.kind
+  of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo, nnkIteratorDef,
+     nnkTemplateDef, nnkMacroDef:
+    return n
+  of nnkBreakStmt:
+    if (n[0].kind == nnkEmpty and innermost) or
+        (label.kind != nnkEmpty and n[0].eqIdent(label)):
+      used = true
+      return newCall(ident"_cpsBlockJump", newLit(id))
+    return n
+  of nnkBlockStmt:
+    if label.kind == nnkEmpty or n[0].eqIdent(label): return n
+  else: discard
+  let direct = innermost and n.kind notin {nnkWhileStmt, nnkForStmt, nnkBlockStmt}
+  result = n.copyNimNode()
+  for child in n:
+    result.add bindBlockBreaks(child, label, id, used, direct)
+
+proc hasHandlerJump(n: NimNode): bool =
+  n.kind in {nnkBreakStmt, nnkContinueStmt} or
+    (n.kind == nnkCall and n[0].eqIdent("_cpsBlockJump")) or
+    n.anyIt(hasHandlerJump(it))
 
 proc liftAwaitInBody(body: NimNode): NimNode
 var tryFinallyCounter {.compileTime.}: int = 0
@@ -112,9 +279,8 @@ proc findUnsafeTryFinallyProtectedControl(n: NimNode; inLoop = false): NimNode =
   return nil
 
 proc lowerTryFinallyStmt(s: NimNode): NimNode =
-  ## Lower try/except/else/finally into CPS-safe try/except + trailing finally body.
-  ## This keeps finally execution on both success and exception paths while
-  ## preserving await support through existing try/except splitting logic.
+  ## Scope synchronous cleanup across suspension. A finally that itself
+  ## awaits needs the explicit exception and continuation path below.
   expectKind s, nnkTryStmt
 
   var finallyBody: NimNode = nil
@@ -185,11 +351,22 @@ proc lowerTryFinallyStmt(s: NimNode): NimNode =
   # safe when they target loops nested inside the protected body.
   let badTryBody = findUnsafeTryFinallyProtectedControl(protectedBody)
   if badTryBody != nil:
+    if not hasNestedAwait(s):
+      # No suspension here. Keep the native finally around the guarded
+      # return, just as for a lock template expanded after this macro.
+      return newStmtList(s)
     error("Unsupported CPS try/finally control transfer: return or escaping break/continue inside try/except/else body is not supported", badTryBody)
 
-  let liftedFinally = liftAwaitInBody(finallyBody)
   let finallyId = $tryFinallyCounter
   inc tryFinallyCounter
+  if hasNestedAwait(protectedBody) and not hasNestedAwait(finallyBody):
+    # Cancellation can discard the continuation following the protected
+    # body. Arm cleanup on entry so the frame still owns it in that case.
+    # The block drains only this scope before subsequent statements run.
+    protectedBody.insert(0, nnkDefer.newTree(finallyBody.copyNimTree()))
+    return newStmtList(nnkBlockStmt.newTree(newEmptyNode(), protectedBody))
+
+  let liftedFinally = liftAwaitInBody(finallyBody)
   let hadExcSym = ident("_cpsFinallyHadExc_" & finallyId)
   let excSym = ident("_cpsFinallyExc_" & finallyId)
   let caughtSym = ident("_cpsFinallyCaught_" & finallyId)
@@ -241,11 +418,11 @@ proc desugarAwaitTryExprBinding(s: NimNode): seq[NimNode] =
   let def = s[0]
   if def.kind != nnkIdentDefs or def.len < 3:
     return @[]
-  if def.len != 3:
-    error("CPS macro does not support multi-binding let/var with await in try expression; split declarations", s)
   let rhs = def[^1]
   if rhs.kind != nnkTryStmt or not hasNestedAwait(rhs):
     return @[]
+  if def.len != 3:
+    error("CPS macro does not support multi-binding let/var with await in try expression; split declarations", s)
 
   let tryBody = rhs[0]
   if tryBody.kind != nnkStmtList or tryBody.len == 0:
@@ -308,22 +485,124 @@ proc desugarAwaitTryExprBinding(s: NimNode): seq[NimNode] =
 
   result = @[tmpDecl, rewrittenTry, finalBinding]
 
+proc liftAwaitArgs(n: NimNode, lifted: var seq[NimNode]): NimNode
+
+macro needsRightOperand(expression: typed): untyped =
+  ## Resolve the operator after env field types are available. Only Nim's
+  ## built-in boolean operators short-circuit. Integer and user-defined
+  ## operators with the same spelling still evaluate both operands.
+  result = newLit(true)
+  if expression.kind != nnkInfix or expression[0].kind != nnkSym:
+    return
+  let impl = expression[0].getImpl()
+  if impl.kind notin {nnkProcDef, nnkFuncDef}: return
+  for pragma in impl.pragma:
+    if pragma.kind == nnkExprColonExpr and pragma[0].eqIdent("magic"):
+      case pragma[1].strVal
+      of "And": return expression[1]
+      of "Or": return newCall(bindSym"not", expression[1])
+      else: discard
+
+proc liftConditionalExpr(n: NimNode, lifted: var seq[NimNode]): NimNode =
+  ## Evaluate the selector once, then run each branch's lifts only on that
+  ## path. Keep the final values in an expression so Nim still infers their
+  ## common type, including for mixed synchronous and asynchronous arms.
+  let selected = ident("_cpsBranch_" & $liftAwaitCounter)
+  inc liftAwaitCounter
+  let isCase = n.kind == nnkCaseStmt
+  var selector = if isCase: nnkCaseStmt.newTree(liftAwaitArgs(n[0], lifted))
+                 else: nnkIfExpr.newTree()
+  var dispatch = nnkIfStmt.newTree()
+  result = nnkIfExpr.newTree()
+  for i in ord(isCase) ..< n.len:
+    let branch = n[i]
+    var body = branch[^1]
+    let index = newLit(i)
+    let arm = newStmtList(index)
+    if branch.kind == nnkOfBranch:
+      var pattern = branch.copyNimTree()
+      pattern[^1] = arm
+      selector.add pattern
+    elif branch.kind in {nnkElse, nnkElseExpr}:
+      selector.add (if isCase: nnkElse else: nnkElseExpr).newTree(arm)
+    elif i > 0 and hasNestedAwait(branch[0]):
+      # An awaited elif guard must itself be conditional on previous guards.
+      # Evaluate the remaining chain inside the fallback branch.
+      selector.add (if isCase: nnkElse else: nnkElseExpr).newTree(arm)
+      body = nnkIfExpr.newTree()
+      for j in i ..< n.len:
+        body.add n[j]
+    else:
+      selector.add (if isCase: nnkElifBranch else: nnkElifExpr).newTree(
+        liftAwaitArgs(branch[0], lifted), arm)
+
+    var pre = newStmtList()
+    if body.kind in {nnkStmtList, nnkStmtListExpr} and body.len > 0:
+      for j in 0 ..< body.len - 1:
+        pre.add body[j]
+      pre = liftAwaitInBody(pre)
+      body = body[^1]
+    var localLifts: seq[NimNode]
+    let value = liftAwaitArgs(body, localLifts)
+    for stmt in localLifts:
+      pre.add stmt
+    if isCase and n.len == 2:
+      # A single exhaustive pattern still evaluates its selector.
+      lifted.add nnkDiscardStmt.newTree(selector)
+      for stmt in pre:
+        lifted.add stmt
+      return value
+    if pre.len == 0:
+      pre.add nnkDiscardStmt.newTree(newEmptyNode())
+    if i == n.len - 1 or selector[^1].kind in {nnkElse, nnkElseExpr}:
+      dispatch.add nnkElse.newTree(pre)
+      result.add nnkElseExpr.newTree(newStmtList(value))
+      break
+    let matches = nnkInfix.newTree(ident"==", selected, index)
+    dispatch.add nnkElifBranch.newTree(matches, pre)
+    result.add nnkElifExpr.newTree(matches.copyNimTree(), newStmtList(value))
+
+  lifted.add nnkLetSection.newTree(newIdentDefs(selected, defVal = selector))
+  lifted.add dispatch
+
 proc liftAwaitArgs(n: NimNode, lifted: var seq[NimNode]): NimNode =
   ## Recursively walk an expression and lift any `await` calls that appear
   ## as arguments to other calls into preceding `let` statements.
   ## Returns the rewritten expression with awaits replaced by temp idents.
   ## Does NOT lift top-level awaits (those are handled by splitStmtForAwait).
   if n.isAwaitCall:
-    # This is an await nested inside something else — lift it
+    # Finish any nested arguments before starting their enclosing future.
+    let awaited = n.copyNimTree()
+    if hasNestedAwait(n[1]):
+      awaited[1] = liftAwaitArgs(n[1], lifted)
     let tmpName = ident("_cpsAwaitArg_" & $liftAwaitCounter)
     inc liftAwaitCounter
     lifted.add nnkLetSection.newTree(
-      newIdentDefs(tmpName, defVal = n.copyNimTree())
+      newIdentDefs(tmpName, defVal = awaited)
     )
     return tmpName
+  if n.kind == nnkInfix and n.len == 3 and
+      (n[0].eqIdent("and") or n[0].eqIdent("or")) and hasNestedAwait(n[2]):
+    # Snapshot the left operand once, before the right side can suspend.
+    let left = ident("_cpsLeft_" & $liftAwaitCounter)
+    inc liftAwaitCounter
+    let leftValue = liftAwaitArgs(n[1], lifted)
+    lifted.add nnkLetSection.newTree(newIdentDefs(left, defVal = leftValue))
+    var pending: seq[NimNode]
+    let right = liftAwaitArgs(n[2], pending)
+    result = nnkInfix.newTree(n[0].copyNimTree(), left, right)
+    if pending.len > 0:
+      let condition = newCall(bindSym"needsRightOperand", result.copyNimTree())
+      lifted.add nnkIfStmt.newTree(
+        nnkElifBranch.newTree(condition, newStmtList(pending)))
+    return
   case n.kind
   of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo:
     return n.copyNimTree()  # Don't descend into nested procs
+  of nnkIfExpr, nnkIfStmt, nnkCaseStmt:
+    if hasNestedAwait(n):
+      return liftConditionalExpr(n, lifted)
+    return n.copyNimTree()
   else:
     result = n.copyNimNode()
     for child in n:
@@ -334,12 +613,52 @@ proc liftAwaitInStmt(s: NimNode): seq[NimNode] =
   ## the top level), hoist them into preceding let statements.
   ## Returns one or more statements (the lifts + the rewritten original).
 
+  if s.kind in {nnkLetSection, nnkVarSection}:
+    # Each initializer runs in source order. The splitter consumes one
+    # declaration at a time, including those after the first suspension.
+    if s.len > 1 and hasNestedAwait(s):
+      for definition in s:
+        result.add liftAwaitInStmt(s.kind.newTree(definition))
+      return
+    if s.len == 1 and s[0].kind == nnkIdentDefs and s[0].len > 3 and
+        hasNestedAwait(s):
+      # Nim evaluates a shared initializer separately for every name.
+      for name in s[0].identDefNames:
+        result.add liftAwaitInStmt(s.kind.newTree(
+          newIdentDefs(name, s[0][^2], s[0][^1].copyNimTree())))
+      return
+    if s.len == 1 and s[0].kind == nnkVarTuple and hasNestedAwait(s):
+      # Evaluate the future once, then give each binding its own env field.
+      let tupleValue = ident("_cpsTuple_" & $liftAwaitCounter)
+      inc liftAwaitCounter
+      let source = nnkLetSection.newTree(newIdentDefs(tupleValue, defVal = s[0][^1]))
+      result = liftAwaitInStmt(source)
+      proc unpack(binding, value: NimNode, output: var seq[NimNode]) =
+        if binding.kind == nnkVarTuple:
+          for i in 0 ..< binding.len - 2:
+            unpack(binding[i], nnkBracketExpr.newTree(value, newLit(i)), output)
+        elif not binding.eqIdent("_"):
+          output.add s.kind.newTree(newIdentDefs(binding, defVal = value))
+      unpack(s[0], tupleValue, result)
+      return
+
   let desugaredTryBinding = desugarAwaitTryExprBinding(s)
   if desugaredTryBinding.len > 0:
     return desugaredTryBinding
 
-  # Top-level patterns already handled by splitStmtForAwait — skip them
+  # Leave the outer await in place for splitStmtForAwait, lifting only
+  # its arguments. The outer future may be void or have an explicit type.
   if isDirectAwaitStmt(s) or (s.kind == nnkReturnStmt and s[0].isAwaitCall):
+    template directAwait(stmt: NimNode): NimNode =
+      (if stmt.isAwaitCall: stmt
+       elif stmt.kind in {nnkLetSection, nnkVarSection}: stmt[0][^1]
+       else: stmt[^1])
+    let operand = directAwait(s)[1]
+    if hasNestedAwait(operand):
+      let updated = s.copyNimTree()
+      directAwait(updated)[1] = liftAwaitArgs(operand, result)
+      result.add updated
+      return
     return @[s]
 
   # Check if there's a nested await that needs lifting
@@ -360,12 +679,26 @@ proc liftAwaitInBody(body: NimNode): NimNode =
   result = newStmtList()
   for s in body:
     case s.kind
+    of nnkDefer:
+      if hasNestedAwait(s):
+        error("CPS defer bodies must be synchronous", s)
+      result.add s
     of nnkIfStmt:
       var newIf = nnkIfStmt.newTree()
-      for branch in s:
+      for i, branch in s.pairs:
         if branch.kind == nnkElifBranch:
+          if i > 0 and hasNestedAwait(branch[0]):
+            var tail = nnkIfStmt.newTree()
+            for j in i ..< s.len:
+              tail.add s[j]
+            newIf.add nnkElse.newTree(liftAwaitInBody(newStmtList(tail)))
+            break
+          var guards: seq[NimNode]
+          let condition = liftAwaitArgs(branch[0], guards)
+          for guard in guards:
+            result.add guard
           newIf.add nnkElifBranch.newTree(
-            branch[0].copyNimTree(),
+            condition,
             liftAwaitInBody(branch[1])
           )
         elif branch.kind == nnkElse:
@@ -374,10 +707,17 @@ proc liftAwaitInBody(body: NimNode): NimNode =
           newIf.add branch.copyNimTree()
       result.add newIf
     of nnkWhileStmt:
-      result.add nnkWhileStmt.newTree(
-        s[0].copyNimTree(),
-        liftAwaitInBody(s[1])
-      )
+      if hasNestedAwait(s[0]):
+        # A guard with an await must be re-evaluated at each loop entry,
+        # including after a continue.
+        let stop = nnkIfStmt.newTree(nnkElifBranch.newTree(
+          newCall(bindSym"not", s[0]), newStmtList(nnkBreakStmt.newTree(newEmptyNode()))))
+        var loopBody = newStmtList(stop)
+        for stmt in s[1]:
+          loopBody.add stmt
+        result.add nnkWhileStmt.newTree(newLit(true), liftAwaitInBody(loopBody))
+      else:
+        result.add nnkWhileStmt.newTree(s[0].copyNimTree(), liftAwaitInBody(s[1]))
     of nnkForStmt:
       var newFor = nnkForStmt.newTree()
       for i in 0 ..< s.len - 1:
@@ -413,7 +753,18 @@ proc liftAwaitInBody(body: NimNode): NimNode =
         liftAwaitInBody(s[1])
       )
     of nnkCaseStmt:
-      var newCase = nnkCaseStmt.newTree(s[0].copyNimTree())
+      var key = s[0].copyNimTree()
+      if key.kind notin {nnkIdent, nnkSym} and hasNestedAwait(s):
+        # The splitter expands case into comparisons. Do not re-evaluate
+        # a selector with side effects for every candidate pattern.
+        var guards: seq[NimNode]
+        let value = liftAwaitArgs(key, guards)
+        for guard in guards:
+          result.add guard
+        key = ident("_cpsCaseKey_" & $liftAwaitCounter)
+        inc liftAwaitCounter
+        result.add nnkLetSection.newTree(newIdentDefs(key, defVal = value))
+      var newCase = nnkCaseStmt.newTree(key)
       for i in 1 ..< s.len:
         let branch = s[i]
         if branch.kind == nnkOfBranch:
@@ -545,51 +896,23 @@ proc extractExceptBranches(tryStmt: NimNode): seq[ExceptBranch] =
           eb.types.add expr
       result.add eb
 
-proc rebuildTryExcept(stmts: seq[NimNode], branches: seq[ExceptBranch]): NimNode =
-  ## Wrap statements in a try/except with the given except branches.
-  ## Used for synchronous code inside a try body (between/after awaits).
-  ## For except handlers with await, generates a _cpsHandlerJump marker
-  ## instead of copying the handler body (which contains await calls that
-  ## can't be processed in Phase 3).
-  if stmts.len == 0: return newStmtList()
-  var tryNode = nnkTryStmt.newTree()
-  var body = newStmtList()
-  for s in stmts: body.add s
-  tryNode.add body
-  for branch in branches:
-    var eb = nnkExceptBranch.newTree()
-
-    if branch.hasAwait and branch.handlerContStartIdx >= 0:
-      # Handler has await — generate transition code instead of handler body.
-      # Use a local binding to capture the exception, store it in the env via
-      # the asVar name (rewrite() will transform it to env.asVar), then use
-      # _cpsHandlerJump(stepIdx) as a marker for rewrite() to generate
-      # the actual step transition.
-      let excLocal = ident"_cpsExcLocal"
-      if branch.types.len > 0:
-        for t in branch.types:
-          eb.add nnkInfix.newTree(ident"as", t.copyNimTree(), excLocal)
-      else:
-        eb.add nnkInfix.newTree(ident"as", ident"CatchableError", excLocal)
-
-      var handlerBody = newStmtList()
-      if branch.asVar != "":
-        handlerBody.add newAssignment(ident(branch.asVar), excLocal)
-      handlerBody.add nnkCall.newTree(
-        ident"_cpsHandlerJump",
-        newLit(branch.handlerContStartIdx))
-      eb.add handlerBody
-    else:
-      # Normal handler (no await) — copy the handler body
-      if branch.types.len > 0:
-        for t in branch.types:
-          if branch.asVar != "":
-            eb.add nnkInfix.newTree(ident"as", t.copyNimTree(), ident(branch.asVar))
-          else:
-            eb.add t.copyNimTree()
-      eb.add branch.body.copyNimTree()
-    tryNode.add eb
-  return tryNode
+proc preserveReraise(n: NimNode, binding: var string): NimNode =
+  ## A continuation does not inherit the original exception stack. Retain
+  ## the caught error only if this handler will need it for a bare raise.
+  case n.kind
+  of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo, nnkIteratorDef,
+     nnkTemplateDef, nnkMacroDef, nnkExceptBranch:
+    return n
+  of nnkRaiseStmt:
+    if n[0].kind != nnkEmpty: return n
+    if binding.len == 0:
+      binding = "_cpsReraise_" & $liftAwaitCounter
+      inc liftAwaitCounter
+    return nnkRaiseStmt.newTree(ident(binding))
+  else:
+    result = n.copyNimNode()
+    for child in n:
+      result.add preserveReraise(child, binding)
 
 proc collectLocals(body: NimNode, vars: var seq[VarInfo]) =
   for n in body:
@@ -606,9 +929,9 @@ proc collectLocals(body: NimNode, vars: var seq[VarInfo]) =
             # instead of typeof (which may not work in generic contexts).
             if defVal.isAwaitCall:
               if typ.kind != nnkEmpty:
-                vars.add VarInfo(name: $nameNode, typ: typ, defVal: newEmptyNode())
+                vars.add VarInfo(name: bindingName(nameNode), typ: typ, defVal: newEmptyNode())
               continue
-            vars.add VarInfo(name: $nameNode, typ: typ, defVal: defVal)
+            vars.add VarInfo(name: bindingName(nameNode), typ: typ, defVal: defVal)
     of nnkForStmt:
       # If the for loop has nested await, it will be desugared to var+while+inc.
       # Collect the loop variable(s) so they get env fields.
@@ -659,7 +982,10 @@ type
     awaitTarget: string
     contStartIdx: int           # First continuation segment index (-1 if no await)
     contCount: int              # Number of continuation segments for this branch
-    exceptBranches: seq[ExceptBranch]  # If await is inside try within branch
+
+  ExceptScope = object
+    branches: seq[ExceptBranch]
+    afterTry: int
 
   Segment = object
     kind: SegmentKind
@@ -668,8 +994,7 @@ type
     hasAwait: bool
     awaitExpr: NimNode       # the future expression (e.g., makeValue())
     awaitTarget: string      # variable name for result ("" if none)
-    exceptBranches: seq[ExceptBranch]  # non-empty = await is inside try/except
-    afterTryIdx: int         # step index to jump to from except handler (-1 = N/A)
+    handlers: seq[ExceptScope]  # Innermost first, resolved by splitTryBlock
     overrideNextIdx: int     # -1 = default (i+1), >= 0 = explicit target
     breakTargetIdx: int      # -1 = not in loop, else step for break
     continueTargetIdx: int   # -1 = not in loop, else step for continue
@@ -684,7 +1009,6 @@ type
 
 proc addAwaitSegment(segments: var seq[Segment], currentPre: var seq[NimNode],
                      awaitExpr: NimNode, awaitTarget: string,
-                     exceptBranches: seq[ExceptBranch] = @[],
                      breakTargetIdx: int = -1,
                      continueTargetIdx: int = -1) =
   ## Helper to add an await segment and reset currentPre.
@@ -694,8 +1018,6 @@ proc addAwaitSegment(segments: var seq[Segment], currentPre: var seq[NimNode],
     hasAwait: true,
     awaitExpr: awaitExpr,
     awaitTarget: awaitTarget,
-    exceptBranches: exceptBranches,
-    afterTryIdx: -1,
     overrideNextIdx: -1,
     breakTargetIdx: breakTargetIdx,
     continueTargetIdx: continueTargetIdx,
@@ -719,20 +1041,16 @@ proc collectAwaitTargets(segments: seq[Segment]): seq[(string, NimNode)] =
         result.add (seg.whileBodyBranch.awaitTarget, seg.whileBodyBranch.awaitExpr)
 
 proc splitStmtForAwait(s: NimNode, segments: var seq[Segment],
-                       currentPre: var seq[NimNode],
-                       exceptBranches: seq[ExceptBranch] = @[],
-                       trySegIndices: var seq[int]): bool =
+                       currentPre: var seq[NimNode]): bool =
   ## Try to split a statement at an await point. Returns true if handled.
   template emitAwait(futExpr, target: untyped) =
-    addAwaitSegment(segments, currentPre, futExpr, target, exceptBranches)
-    if exceptBranches.len > 0:
-      trySegIndices.add segments.len - 1
+    addAwaitSegment(segments, currentPre, futExpr, target)
     return true
 
   if s.kind in {nnkLetSection, nnkVarSection}:
     let def = s[0]
     if def.kind == nnkIdentDefs and def[^1].isAwaitCall:
-      emitAwait(def[^1][1], $def[0])
+      emitAwait(def[^1][1], bindingName(def[0]))
   if s.isAwaitCall:
     emitAwait(s[1], "")
   if s.kind == nnkDiscardStmt and s[0].isAwaitCall:
@@ -741,13 +1059,61 @@ proc splitStmtForAwait(s: NimNode, segments: var seq[Segment],
     emitAwait(s[1][1], $s[0])
   return false
 
+proc isBuildCondition(n: NimNode): bool =
+  ## Only move conditions whose meaning is independent of procedure scope.
+  case n.kind
+  of nnkCall: n.len == 2 and n[0].eqIdent("defined")
+  of nnkPrefix: n[0].eqIdent("not") and isBuildCondition(n[1])
+  of nnkInfix:
+    (n[0].eqIdent("and") or n[0].eqIdent("or")) and
+      isBuildCondition(n[1]) and isBuildCondition(n[2])
+  of nnkPar: n.len == 1 and isBuildCondition(n[0])
+  else: false
+
+proc specializeBuildFlags(prc, n, transform: NimNode, path: var seq[int]): NimNode =
+  ## A disabled branch may reference unavailable symbols. Let Nim select
+  ## the branch before we lift its awaits or infer continuation field types.
+  if n.kind in {nnkProcDef, nnkFuncDef, nnkLambda, nnkDo, nnkIteratorDef,
+                nnkTemplateDef, nnkMacroDef}: return
+  for i, child in n:
+    if n.kind == nnkStmtList and child.kind == nnkWhenStmt and
+        child.allIt(it.kind == nnkElse or isBuildCondition(it[0])) and
+        hasNestedAwait(child):
+      # Splice just this arm into a copy. Only the selected copy expands
+      # the macro again, including any remaining build-time choices.
+      let indices = path
+      proc specialize(body: NimNode): NimNode =
+        let selected = prc.copyNimTree()
+        var parent = selected[6]
+        for j in indices: parent = parent[j]
+        parent.del(i)
+        for j, stmt in body: parent.insert(i + j, stmt)
+        newStmtList(newCall(transform, selected))
+
+      result = nnkWhenStmt.newTree()
+      for branch in child:
+        let arm = branch.copyNimTree()
+        arm[^1] = specialize(arm[^1])
+        result.add arm
+      if child[^1].kind != nnkElse:
+        result.add nnkElse.newTree(specialize(newStmtList()))
+      return
+    path.add i
+    result = specializeBuildFlags(prc, child, transform, path)
+    path.setLen(path.len - 1)
+    if result != nil: return
+
 macro cps*(prc: untyped): untyped =
   ## Transform the CPS syntax at compile time.
   expectKind prc, nnkProcDef
 
+  var path: seq[int]
+  let specialized = specializeBuildFlags(prc, prc[6], bindSym"cps", path)
+  if specialized != nil: return specialized
+
   let procName = prc[0]
   let params = prc[3]
-  let body = liftAwaitInBody(prc[6])
+  var body = liftAwaitInBody(prc[6])
   let returnType = params[0]
   let procPragmas = prc[4]
 
@@ -980,13 +1346,143 @@ macro cps*(prc: untyped): untyped =
     applyGenericParams(fastProc)
     return newStmtList(fastProc)
 
+  # Keep procedure-local compile-time declarations in scope for the
+  # environment types and every step, without leaking names to the caller.
+  var localDecls = newStmtList()
+  var executable = newStmtList()
+  for stmt in body:
+    if stmt.kind in {nnkConstSection, nnkTypeSection}:
+      localDecls.add stmt
+    else:
+      executable.add stmt
+  body = executable
+
   # Collect proc parameters
   let procParams = collect:
     for i in 1 ..< params.len:
       let identDef = params[i]
-      let typ = identDef[^2]
       for nameNode in identDef.identDefNames:
-        ($nameNode, typ)
+        let name = bindingName(nameNode)
+        var typ = identDef[^2]
+        if typ.kind == nnkEmpty and identDef[^1].kind != nnkEmpty:
+          # Nim infers the type in the wrapper, where earlier parameters
+          # are in scope. Keep that type for the frame without copying or
+          # evaluating the default expression a second time.
+          let formal = ident(name)
+          typ = genSym(nskType, "cpsParamType")
+          localDecls.add quote do:
+            type `typ` = typeof(`formal`)
+        (name, typ)
+
+  # The environment is flat. Give block bindings distinct names before
+  # collecting fields, resolving each initializer in the preceding scope.
+  var typeMap = procParams.toTable()
+  proc rewriteCapturedRefs(n: NimNode, names: HashSet[string],
+                           inferTypes: bool, aliases = default(Table[string, NimNode])): NimNode
+
+  var repeatedDefaults: HashSet[string]
+  proc isolateBlockLocals(n: NimNode, repeated = false, blockBody = false) =
+    if n.kind in {nnkProcDef, nnkFuncDef, nnkLambda, nnkDo, nnkIteratorDef,
+                  nnkTemplateDef, nnkMacroDef}: return
+    let inLoop = repeated or n.kind in {nnkWhileStmt, nnkForStmt}
+    let splitBlock = n.kind == nnkBlockStmt and hasNestedAwait(n)
+    for child in n:
+      isolateBlockLocals(child, inLoop, splitBlock)
+    if n.kind != nnkStmtList or not (blockBody or repeated): return
+    var names: HashSet[string]
+    var aliases: Table[string, NimNode]
+    for i, stmt in n.pairs:
+      if stmt.kind in {nnkLetSection, nnkVarSection}:
+        for j, definition in stmt.pairs:
+          if definition.kind != nnkIdentDefs: continue
+          # A declaration reached on each turn is a fresh binding even if
+          # its storage survives a suspension. Keep shadowed fields distinct.
+          let needsDefault = repeated and stmt.kind == nnkVarSection and
+                             definition[^1].kind == nnkEmpty
+          if not blockBody and not needsDefault and names.len == 0: continue
+          let updated = rewriteCapturedRefs(definition, names, false, aliases)
+          for k in 0 ..< definition.len - 2:
+            let binding = definition[k]
+            let name = bindingName(binding)
+            if not (blockBody or needsDefault or name in names): continue
+            let field = ident("_cpsBlock_" & $liftAwaitCounter & "_" & name)
+            inc liftAwaitCounter
+            names.incl name
+            aliases[name] = field
+            if binding.kind == nnkPragmaExpr:
+              updated[k][0] = field
+            else:
+              updated[k] = field
+            if needsDefault and not (binding.kind == nnkPragmaExpr and
+                binding[1].anyIt(it.eqIdent("noinit"))):
+              repeatedDefaults.incl $field
+          stmt[j] = updated
+      elif names.len > 0:
+        n[i] = rewriteCapturedRefs(stmt, names, false, aliases)
+
+  isolateBlockLocals(body)
+
+  # A native defer would run when a step suspends. Record it at its
+  # original execution point, and drain on lexical or procedure exit.
+  var deferredBodies: seq[NimNode]
+  var deferTargets: seq[tuple[label: NimNode, first: int, loop: bool]]
+
+  proc drainMarker(first: int): NimNode =
+    newCall(ident"_cpsDrain", newLit(first))
+
+  proc lowerDefers(n: NimNode, root = false): NimNode =
+    let first = deferredBodies.len
+    case n.kind
+    of nnkStmtList:
+      result = newStmtList()
+      var armedHere = false
+      for stmt in n:
+        if stmt.kind == nnkDefer:
+          result.add newCall(ident"_cpsArm", newLit(deferredBodies.len))
+          deferredBodies.add stmt[0]
+          armedHere = true
+        else:
+          result.add lowerDefers(stmt)
+      if armedHere and not root:
+        result.add drainMarker(first)
+    of nnkForStmt, nnkWhileStmt, nnkBlockStmt:
+      let loop = n.kind != nnkBlockStmt
+      deferTargets.add ((if loop: newEmptyNode() else: n[0]), first, loop)
+      result = n.copyNimNode()
+      for i in 0 ..< n.len - 1: result.add n[i]
+      result.add lowerDefers(n[^1])
+      discard deferTargets.pop()
+    of nnkBreakStmt, nnkContinueStmt:
+      for i in countdown(deferTargets.high, 0):
+        let target = deferTargets[i]
+        if n.kind == nnkContinueStmt and not target.loop: continue
+        if n.kind == nnkBreakStmt and n[0].kind != nnkEmpty and
+            not target.label.eqIdent(n[0]): continue
+        if target.first < deferredBodies.len:
+          return newStmtList(drainMarker(target.first), n)
+        break
+      return n
+    of nnkTryStmt:
+      # A preserved blocking scope must drain its own native defers before
+      # its finally runs. The outer CPS frame drains only after that exit.
+      if n[^1].kind == nnkFinally and not hasNestedAwait(n): return n
+      result = nnkTryStmt.newTree(lowerDefers(n[0]))
+      let protectedDefers = first < deferredBodies.len
+      for i in 1 ..< n.len:
+        let handler = lowerDefers(n[i])
+        if protectedDefers and handler.kind == nnkExceptBranch:
+          handler[^1].insert(0, drainMarker(first))
+        result.add handler
+    of nnkIfStmt, nnkWhenStmt, nnkElifBranch, nnkElse, nnkCaseStmt,
+       nnkOfBranch, nnkExceptBranch:
+      result = n.copyNimNode()
+      for child in n:
+        result.add lowerDefers(child)
+    else:
+      return n
+
+  body = lowerDefers(body, root = true)
+  let hasDefers = deferredBodies.len > 0
 
   # Collect local variables with explicit types
   var localVars: seq[VarInfo]
@@ -1008,16 +1504,17 @@ macro cps*(prc: untyped): untyped =
                         breakTargetIdx: int = -1,
                         continueTargetIdx: int = -1): Segment =
     Segment(kind: skNormal, preStmts: preStmts, hasAwait: hasAwait,
-            afterTryIdx: -1, overrideNextIdx: -1,
+            overrideNextIdx: -1,
             breakTargetIdx: breakTargetIdx, continueTargetIdx: continueTargetIdx,
             afterIfIdx: -1, afterWhileIdx: -1)
+
+  var blockExits: seq[int]
 
   # Forward declarations needed for mutual recursion
   proc splitBody(stmts: NimNode, segments: var seq[Segment],
                  currentPre: var seq[NimNode],
                  loopBreakTarget: int = -1,
-                 loopContinueTarget: int = -1,
-                 exceptCtx: seq[ExceptBranch] = @[])
+                 loopContinueTarget: int = -1)
 
   proc splitTryBlock(s: NimNode, segments: var seq[Segment],
                      currentPre: var seq[NimNode],
@@ -1026,8 +1523,7 @@ macro cps*(prc: untyped): untyped =
 
   proc splitBranchBody(branchBody: NimNode, segments: var seq[Segment],
                        loopBreakTarget: int = -1,
-                       loopContinueTarget: int = -1,
-                       exceptCtx: seq[ExceptBranch] = @[]): IfBranchInfo =
+                       loopContinueTarget: int = -1): IfBranchInfo =
     ## Process a branch body (if/elif/else/while body) that may contain awaits.
     ## Returns IfBranchInfo describing the first await and any continuation segments.
     ## The branch body is scanned linearly: statements before the first await go
@@ -1049,11 +1545,8 @@ macro cps*(prc: untyped): untyped =
 
     if not foundAwait:
       # No await in this branch - all statements are sync
-      var wrappedPre = pre
-      if exceptCtx.len > 0 and wrappedPre.len > 0:
-        wrappedPre = @[rebuildTryExcept(wrappedPre, exceptCtx)]
       return IfBranchInfo(
-        preStmts: wrappedPre,
+        preStmts: pre,
         hasAwait: false,
         contStartIdx: -1,
         contCount: 0
@@ -1070,20 +1563,14 @@ macro cps*(prc: untyped): untyped =
     # We need to create continuation segments for these remaining statements.
     # Use splitBody recursively, which appends to segments.
     splitBody(remainingNode, segments, contPre,
-              loopBreakTarget, loopContinueTarget, exceptCtx)
+              loopBreakTarget, loopContinueTarget)
     # Flush any trailing non-await stmts as a final continuation segment
     if contPre.len > 0:
-      if exceptCtx.len > 0:
-        contPre = @[rebuildTryExcept(contPre, exceptCtx)]
       segments.add newNormalSegment(contPre,
                                    breakTargetIdx = loopBreakTarget,
                                    continueTargetIdx = loopContinueTarget)
 
     let contCount = segments.len - contStartIdx
-
-    # Wrap pre stmts in try/except if in except context
-    if exceptCtx.len > 0 and pre.len > 0:
-      pre = @[rebuildTryExcept(pre, exceptCtx)]
 
     # The first continuation segment has the await info we need
     if contCount > 0 and segments[contStartIdx].hasAwait:
@@ -1093,8 +1580,7 @@ macro cps*(prc: untyped): untyped =
         awaitExpr: segments[contStartIdx].awaitExpr,
         awaitTarget: segments[contStartIdx].awaitTarget,
         contStartIdx: contStartIdx,
-        contCount: contCount,
-        exceptBranches: segments[contStartIdx].exceptBranches
+        contCount: contCount
       )
     else:
       # The "remaining" had nested await (e.g. inside try, nested if)
@@ -1112,20 +1598,34 @@ macro cps*(prc: untyped): untyped =
   proc splitBody(stmts: NimNode, segments: var seq[Segment],
                  currentPre: var seq[NimNode],
                  loopBreakTarget: int = -1,
-                 loopContinueTarget: int = -1,
-                 exceptCtx: seq[ExceptBranch] = @[]) =
+                 loopContinueTarget: int = -1) =
     ## Recursively split a statement list at await points.
-    var dummyTryIndices: seq[int]
     for stmtIdx in 0 ..< stmts.len:
       var s = stmts[stmtIdx]
       var handled = false
+
+      if s.kind == nnkBlockStmt and hasNestedAwait(s):
+        let id = blockExits.len
+        blockExits.add -1
+        var exits = false
+        let inner = bindBlockBreaks(s[1], s[0], id, exits)
+        splitBody(inner, segments, currentPre, loopBreakTarget,
+                  loopContinueTarget)
+        if exits:
+          if currentPre.len > 0:
+            segments.add newNormalSegment(currentPre, false, loopBreakTarget,
+                                          loopContinueTarget)
+            currentPre = @[]
+          # A dedicated merge step also handles blocks at the end of a
+          # branch, loop or try body with out-of-line exception handlers.
+          blockExits[id] = segments.len
+          segments.add newNormalSegment(@[])
+        continue
 
       # Handle try/except containing await
       if not handled and s.kind == nnkTryStmt and hasNestedAwait(s):
         # Flush currentPre as a normal segment before processing try block
         if currentPre.len > 0:
-          if exceptCtx.len > 0:
-            currentPre = @[rebuildTryExcept(currentPre, exceptCtx)]
           segments.add newNormalSegment(currentPre,
                                        breakTargetIdx = loopBreakTarget,
                                        continueTargetIdx = loopContinueTarget)
@@ -1136,10 +1636,7 @@ macro cps*(prc: untyped): untyped =
       # Handle return await expr → desugar to await + return
       if not handled and s.kind == nnkReturnStmt and s[0].isAwaitCall:
         let tmpName = "_cpsRetAwait_" & $segments.len
-        if exceptCtx.len > 0 and currentPre.len > 0:
-          let wrapped = rebuildTryExcept(currentPre, exceptCtx)
-          currentPre = @[wrapped]
-        addAwaitSegment(segments, currentPre, s[0][1], tmpName, exceptCtx,
+        addAwaitSegment(segments, currentPre, s[0][1], tmpName,
                         loopBreakTarget, loopContinueTarget)
         # Push return to next segment's pre-statements
         currentPre.add nnkReturnStmt.newTree(ident(tmpName))
@@ -1185,16 +1682,12 @@ macro cps*(prc: untyped): untyped =
 
       # Handle if/elif/else containing await
       if not handled and s.kind == nnkIfStmt and hasNestedAwait(s):
-        # Wrap currentPre in try/except if in except context
-        if exceptCtx.len > 0 and currentPre.len > 0:
-          currentPre = @[rebuildTryExcept(currentPre, exceptCtx)]
         # Reserve a slot for the dispatch segment FIRST, so it comes before
         # continuation segments in the step function list
         let dispatchIdx = segments.len
         segments.add Segment(
           kind: skIfDispatch,
           preStmts: currentPre,
-          afterTryIdx: -1,
           overrideNextIdx: -1,
           breakTargetIdx: loopBreakTarget,
           continueTargetIdx: loopContinueTarget,
@@ -1218,7 +1711,7 @@ macro cps*(prc: untyped): untyped =
             continue
 
           var info = splitBranchBody(branchBodyNode, segments,
-                                      loopBreakTarget, loopContinueTarget, exceptCtx)
+                                      loopBreakTarget, loopContinueTarget)
           info.condition = cond
 
           # Add a merge-jump segment after each branch with await,
@@ -1252,8 +1745,6 @@ macro cps*(prc: untyped): untyped =
       if not handled and s.kind == nnkWhileStmt and hasNestedAwait(s):
         # Flush currentPre as a normal segment that transitions to condition step
         if currentPre.len > 0:
-          if exceptCtx.len > 0:
-            currentPre = @[rebuildTryExcept(currentPre, exceptCtx)]
           segments.add newNormalSegment(currentPre,
                                        breakTargetIdx = loopBreakTarget,
                                        continueTargetIdx = loopContinueTarget)
@@ -1263,7 +1754,6 @@ macro cps*(prc: untyped): untyped =
         let condIdx = segments.len
         segments.add Segment(
           kind: skWhileEntry,
-          afterTryIdx: -1,
           overrideNextIdx: -1,
           breakTargetIdx: -1,
           continueTargetIdx: -1,
@@ -1274,7 +1764,7 @@ macro cps*(prc: untyped): untyped =
         )
 
         # Process while body — break goes to afterWhile, continue goes to condIdx
-        let bodyInfo = splitBranchBody(s[1], segments, -1, condIdx, exceptCtx)
+        let bodyInfo = splitBranchBody(s[1], segments, -1, condIdx)
 
         # Always add a loop-back segment that transitions back to condition.
         # This avoids overwriting nested loops' overrideNextIdx.
@@ -1309,18 +1799,14 @@ macro cps*(prc: untyped): untyped =
         if desugared != nil:
           # Feed the desugared statements back into splitBody
           splitBody(desugared, segments, currentPre,
-                    loopBreakTarget, loopContinueTarget, exceptCtx)
+                    loopBreakTarget, loopContinueTarget)
           handled = true
         else:
           error("Unsupported for-loop pattern with await. Supported: range-based (a..<b, a..b, countdown) and indexable containers (seq, array, string).", s)
 
       # Normal (non-try) await patterns
       if not handled:
-        if exceptCtx.len > 0 and currentPre.len > 0:
-          if isDirectAwaitStmt(s):
-            currentPre = @[rebuildTryExcept(currentPre, exceptCtx)]
-        handled = splitStmtForAwait(s, segments, currentPre, exceptCtx,
-                                    dummyTryIndices)
+        handled = splitStmtForAwait(s, segments, currentPre)
 
       if not handled:
         currentPre.add s
@@ -1329,44 +1815,34 @@ macro cps*(prc: untyped): untyped =
                      currentPre: var seq[NimNode],
                      loopBreakTarget: int = -1,
                      loopContinueTarget: int = -1) =
-    ## Split a nnkTryStmt containing await(s) into segments.
-    ## Delegates to splitBody with the except branches as context,
-    ## enabling nested control flow (while/if/for) inside try blocks.
-    ## Also handles await inside except handler bodies by creating
-    ## continuation segments for each handler with await.
-    ##
-    ## Processing order: try body first, then handlers. After handlers
-    ## are processed, try-body segments containing rebuildTryExcept output
-    ## are re-wrapped with updated branches (which now have handlerContStartIdx),
-    ## replacing handler bodies with _cpsHandlerJump transition markers.
+    ## Emit the protected region first, then any out-of-line handlers.
+    ## The completed scopes are attached to steps once their targets exist.
     var branches = extractExceptBranches(s)
     let tryBody = s[0]
     let segsBefore = segments.len
 
-    # Phase A: Process try body with splitBody. rebuildTryExcept wraps
-    # sync code using the original branches (handler bodies copied as-is,
-    # including those with await). We'll fix these up after Phase B.
     var tryPre: seq[NimNode]
     splitBody(tryBody, segments, tryPre,
-              loopBreakTarget, loopContinueTarget, branches)
+              loopBreakTarget, loopContinueTarget)
 
     # Flush trailing sync stmts from the try body as a SEPARATE segment
     if tryPre.len > 0:
       segments.add newNormalSegment(
-        @[rebuildTryExcept(tryPre, branches)],
+        tryPre,
         breakTargetIdx = loopBreakTarget,
         continueTargetIdx = loopContinueTarget)
 
     let tryBodyEnd = segments.len
 
-    # Phase B: Process except handler bodies that contain await.
+    # A callback cannot directly jump to a block or loop in the caller.
     for branchIdx in 0 ..< branches.len:
-      if hasNestedAwait(branches[branchIdx].body):
+      if hasNestedAwait(branches[branchIdx].body) or hasHandlerJump(branches[branchIdx].body):
         branches[branchIdx].hasAwait = true
 
         let handlerStart = segments.len
         var handlerPre: seq[NimNode]
-        splitBody(branches[branchIdx].body, segments, handlerPre,
+        let handlerBody = preserveReraise(branches[branchIdx].body, branches[branchIdx].asVar)
+        splitBody(handlerBody, segments, handlerPre,
                   loopBreakTarget, loopContinueTarget)
         if handlerPre.len > 0:
           segments.add newNormalSegment(handlerPre,
@@ -1376,48 +1852,12 @@ macro cps*(prc: untyped): untyped =
         branches[branchIdx].handlerContStartIdx = handlerStart
         branches[branchIdx].handlerContCount = segments.len - handlerStart
 
-    # Phase C: Re-wrap try-body segments that contain rebuildTryExcept output.
-    # Now that branches have handlerContStartIdx, rebuildTryExcept will generate
-    # _cpsHandlerJump markers for handlers with await instead of copying their
-    # bodies (which contain await calls that can't be processed in Phase 3).
-    let hasAwaitHandlers = branches.anyIt(it.hasAwait)
-    if hasAwaitHandlers:
-      proc rewrapPreStmts(preStmts: var seq[NimNode], branches: seq[ExceptBranch]) =
-        ## Re-wrap any nnkTryStmt nodes in preStmts with updated branches.
-        var newPreStmts: seq[NimNode]
-        var changed = false
-        for s in preStmts:
-          if s.kind == nnkTryStmt:
-            var syncStmts: seq[NimNode]
-            for child in s[0]:
-              syncStmts.add child
-            newPreStmts.add rebuildTryExcept(syncStmts, branches)
-            changed = true
-          else:
-            newPreStmts.add s
-        if changed:
-          preStmts = newPreStmts
-
-      for idx in segsBefore ..< tryBodyEnd:
-        rewrapPreStmts(segments[idx].preStmts, branches)
-
-        # Also re-wrap nnkTryStmt in IfBranchInfo preStmts (for sync branches
-        # inside if-with-await that were wrapped before Phase B set hasAwait).
-        if segments[idx].kind == skIfDispatch:
-          for brIdx in 0 ..< segments[idx].ifBranches.len:
-            rewrapPreStmts(segments[idx].ifBranches[brIdx].preStmts, branches)
-
-        # Same for while body branch preStmts.
-        if segments[idx].kind == skWhileEntry:
-          rewrapPreStmts(segments[idx].whileBodyBranch.preStmts, branches)
-
-    # afterTryIdx = after ALL segments (including handler continuations)
     let afterIdx = segments.len
 
     # Ensure successful completion of the final try-body segment continues
     # after the try/except, not into handler continuation segments.
     #
-    # Do not clobber an explicit control-flow override (for example a while
+    # Preserve an explicit control-flow override (for example a while
     # loop-back segment that already points to its condition step).
     if tryBodyEnd > segsBefore and segments[tryBodyEnd - 1].overrideNextIdx < 0:
       segments[tryBodyEnd - 1].overrideNextIdx = afterIdx
@@ -1427,6 +1867,8 @@ macro cps*(prc: untyped): untyped =
     # to the real after-try index.
     if afterIdx > tryBodyEnd:
       for idx in segsBefore ..< tryBodyEnd:
+        for scope in segments[idx].handlers.mitems:
+          if scope.afterTry == tryBodyEnd: scope.afterTry = afterIdx
         if segments[idx].overrideNextIdx == tryBodyEnd:
           segments[idx].overrideNextIdx = afterIdx
         if segments[idx].breakTargetIdx == tryBodyEnd:
@@ -1438,14 +1880,12 @@ macro cps*(prc: untyped): untyped =
         elif segments[idx].kind == skWhileEntry and segments[idx].afterWhileIdx == tryBodyEnd:
           segments[idx].afterWhileIdx = afterIdx
 
-    # Update all try-body segments with the updated branches and afterTryIdx.
+    # Preserve inner handlers. A non-match or rethrow must reach the next
+    # lexical scope, and each matching handler has its own resume step.
     for idx in segsBefore ..< tryBodyEnd:
-      if segments[idx].exceptBranches.len > 0:
-        segments[idx].exceptBranches = branches
-        if segments[idx].afterTryIdx < 0:
-          segments[idx].afterTryIdx = afterIdx
+      segments[idx].handlers.add ExceptScope(branches: branches, afterTry: afterIdx)
 
-    # Set the last handler continuation segment to jump to afterTryIdx
+    # Jump over sibling handlers on success.
     for branch in branches:
       if branch.hasAwait and branch.handlerContCount > 0:
         let lastIdx = branch.handlerContStartIdx + branch.handlerContCount - 1
@@ -1467,11 +1907,11 @@ macro cps*(prc: untyped): untyped =
   for v in localVars:
     knownNames.incl v.name
 
-  # Collect 'as' variables from except handler bodies that contain await.
+  # Collect bindings needed by handler continuation steps.
   # These need to be in the env so they persist across await points in the handler.
   for seg in segments:
-    if seg.exceptBranches.len > 0:
-      for branch in seg.exceptBranches:
+    for scope in seg.handlers:
+      for branch in scope.branches:
         if branch.hasAwait and branch.asVar != "" and branch.asVar notin seenNames:
           let excType = if branch.types.len == 1:
             nnkRefTy.newTree(branch.types[0].copyNimTree())
@@ -1488,12 +1928,14 @@ macro cps*(prc: untyped): untyped =
   let envTypeName = ident(procBaseName & "Env")
   var envFields = nnkRecList.newTree()
   envFields.add newIdentDefs(ident"fut", futureType)
+  if hasDefers:
+    let actionType = if "gcsafe" in seenStepPragmas: bindSym"SafeDeferredAction"
+                     else: bindSym"DeferredAction"
+    envFields.add newIdentDefs(ident"cpsDeferred",
+      nnkBracketExpr.newTree(bindSym"DeferredState", actionType))
 
   for (name, typ) in procParams:
-    envFields.add newIdentDefs(name, typ)
-
-  # Map of name -> type expression for typeof rewriting in field definitions.
-  var typeMap = procParams.toTable()
+    envFields.add newIdentDefs(capturedField(name), typ)
 
   let readSym = ident"read"
 
@@ -1542,52 +1984,107 @@ macro cps*(prc: untyped): untyped =
     )
     return makeGenericInst(aliasName)
 
-  proc rewriteForTypeof(n: NimNode, typeMap: Table[string, NimNode]): NimNode =
-    ## Rewrite identifiers to `default(Type)` so typeof() works in type def scope.
-    ## For unknown identifiers (local vars not yet in typeMap), substitute with
-    ## `default(int)` since they're value arguments that don't affect return types
-    ## and we're inside typeof() so the expression is never executed.
+  proc excludeLoopBinding(known: var HashSet[string], binding: NimNode) =
+    ## Loop bindings shadow captured names only inside the loop body.
+    case binding.kind
+    of nnkIdent, nnkSym:
+      known.excl $binding
+    of nnkVarTuple:
+      for child in binding:
+        excludeLoopBinding(known, child)
+    of nnkPragmaExpr:
+      excludeLoopBinding(known, binding[0])
+    else:
+      discard
+
+  proc excludeProcLocals(known: var HashSet[string], procNode: NimNode) =
+    ## Exclude formal parameter names and local variable names from `known`.
+    ## Used when descending into nested procs/lambdas to avoid rewriting
+    ## shadowed names.
+    let formalParams = procNode[3]
+    if formalParams.kind == nnkFormalParams:
+      for i in 1 ..< formalParams.len:
+        for nameNode in formalParams[i].identDefNames:
+          known.excl $nameNode
+    if procNode[6].kind != nnkEmpty:
+      var innerLocals: seq[VarInfo]
+      collectLocals(procNode[6], innerLocals)
+      for v in innerLocals:
+        known.excl v.name
+
+  proc rewriteCapturedRefs(n: NimNode, names: HashSet[string],
+                           inferTypes: bool, aliases: Table[string, NimNode]): NimNode =
+    ## Apply the same identifier rules to block aliases, inferred types
+    ## and callback captures. Preserve labels, bindings and member names.
+    template visit(child: NimNode): NimNode =
+      rewriteCapturedRefs(child, names, inferTypes, aliases)
+
+    if isFormatLiteral(n):
+      return scopedFormat(n, names, inferTypes, aliases)
     case n.kind
     of nnkIdent:
       let name = $n
-      if name in typeMap:
-        return nnkCall.newTree(ident"default", typeMap[name].copyNimTree())
+      if name in names:
+        if name in aliases: return aliases[name]
+        if not inferTypes:
+          return newDotExpr(frameIdent(), capturedField(name))
+        if name in typeMap:
+          return nnkCall.newTree(ident"default", typeMap[name].copyNimTree())
       return n.copyNimTree()
+    of nnkBreakStmt:
+      return n.copyNimTree()
+    of nnkBlockStmt:
+      result = nnkBlockStmt.newTree(n[0].copyNimTree(), visit(n[1]))
     of nnkDotExpr:
-      # Only rewrite the object (left), not the field name (right)
       result = n.copyNimNode()
-      result.add rewriteForTypeof(n[0], typeMap)
+      result.add visit(n[0])
       result.add n[1].copyNimTree()
     of nnkExprColonExpr, nnkExprEqExpr:
-      # Only rewrite the value (right), not the field name (left)
       result = n.copyNimNode()
       result.add n[0].copyNimTree()
-      result.add rewriteForTypeof(n[1], typeMap)
-    of nnkCommand:
-      # `addr expr` in untyped context is nnkCommand(ident"addr", operand).
-      # Since identifiers get rewritten to default(Type) — rvalues that have
-      # no address — `addr rvalue[0]` would fail. Replace with
-      # `default(ptr typeof(operand))` which preserves the type correctly.
-      if n.len == 2 and n[0].kind == nnkIdent and $n[0] == "addr":
-        let operand = rewriteForTypeof(n[1], typeMap)
+      result.add visit(n[1])
+    of nnkForStmt:
+      var bodyNames = names
+      result = n.copyNimNode()
+      for i in 0 ..< n.len - 2:
+        excludeLoopBinding(bodyNames, n[i])
+        result.add n[i].copyNimTree()
+      result.add visit(n[^2])
+      result.add rewriteCapturedRefs(n[^1], bodyNames, inferTypes, aliases)
+    of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo:
+      var innerNames = names
+      excludeProcLocals(innerNames, n)
+      result = n.copyNimNode()
+      for i, child in n.pairs:
+        if i == 6 and child.kind != nnkEmpty:
+          result.add rewriteCapturedRefs(child, innerNames, inferTypes, aliases)
+        else:
+          result.add child.copyNimTree()
+    of nnkIdentDefs:
+      result = n.copyNimNode()
+      for nameNode in n.identDefNames:
+        result.add nameNode.copyNimTree()
+      result.add n[^2].copyNimTree()
+      result.add visit(n[^1])
+    else:
+      # default(Type) has no address. Only during type inference, substitute
+      # the corresponding pointer type instead of taking an rvalue's address.
+      if inferTypes and n.kind == nnkCommand and n.len == 2 and
+         n[0].kind == nnkIdent and $n[0] == "addr":
         return nnkCall.newTree(
           ident"default",
-          nnkPtrTy.newTree(nnkCall.newTree(ident"typeof", operand))
+          nnkPtrTy.newTree(nnkCall.newTree(ident"typeof", visit(n[1])))
         )
       result = n.copyNimNode()
       for child in n:
-        result.add rewriteForTypeof(child, typeMap)
-    else:
-      result = n.copyNimNode()
-      for child in n:
-        result.add rewriteForTypeof(child, typeMap)
+        result.add visit(child)
 
   # Pre-populate typeMap with await target types so both local vars and
   # other await targets can reference them in typeof expressions.
   # This avoids ordering issues where a local var's typeof references an
   # await target that hasn't been added to typeMap yet (or vice versa).
   proc awaitTargetTypeExpr(awaitExpr: NimNode): NimNode =
-    let rewrittenFutExpr = rewriteForTypeof(awaitExpr, typeMap)
+    let rewrittenFutExpr = rewriteCapturedRefs(awaitExpr, knownNames, inferTypes = true)
     nnkCall.newTree(
       ident"typeof",
       nnkCall.newTree(readSym, rewrittenFutExpr)
@@ -1602,7 +2099,7 @@ macro cps*(prc: untyped): untyped =
   # Then: create aliases for all typeof entries
   proc buildTypeofExpr(defVal: NimNode): NimNode =
     ## Build the type expression for a local variable's default value.
-    let rewritten = rewriteForTypeof(defVal, typeMap)
+    let rewritten = rewriteCapturedRefs(defVal, knownNames, inferTypes = true)
     return nnkCall.newTree(ident"typeof", rewritten)
 
   for v in localVars:
@@ -1677,27 +2174,19 @@ macro cps*(prc: untyped): untyped =
         return true
     return false
 
-  proc envFieldIdent(name: string, cursorField: bool): NimNode =
-    if cursorField:
-      return nnkPragmaExpr.newTree(
-        ident(name),
-        nnkPragma.newTree(ident"cursor")
-      )
-    ident(name)
-
   for v in localVars:
     if v.typ.kind != nnkEmpty:
       let useCursor = hasClosureProcPragma(v.typ)
-      envFields.add newIdentDefs(envFieldIdent(v.name, useCursor), v.typ)
+      envFields.add newIdentDefs(capturedField(v.name, useCursor), v.typ)
     elif v.defVal.kind in {nnkLambda, nnkDo}:
       # Lambda values: build explicit proc type with {.closure.} pragma
       # to avoid nimcall/closure mismatch after rewriting captures env.
       # Marking those fields as `.cursor` breaks env->closure->env ARC cycles.
       let closureType = nnkProcTy.newTree(
         v.defVal[3].copyNimTree(), nnkPragma.newTree(ident"closure"))
-      envFields.add newIdentDefs(envFieldIdent(v.name, true), closureType)
+      envFields.add newIdentDefs(capturedField(v.name, true), closureType)
     elif v.defVal.kind != nnkEmpty:
-      envFields.add newIdentDefs(v.name, typeMap[v.name])
+      envFields.add newIdentDefs(capturedField(v.name), typeMap[v.name])
 
   let localVarNames = localVars.mapIt(it.name).toHashSet()
 
@@ -1710,7 +2199,7 @@ macro cps*(prc: untyped): untyped =
       emittedAwaitFields.incl awaitTarget
       # Type was already pre-populated in typeMap above
       let typeofExpr = typeMap[awaitTarget]
-      envFields.add newIdentDefs(awaitTarget, typeofExpr)
+      envFields.add newIdentDefs(capturedField(awaitTarget), typeofExpr)
 
   for (target, expr) in collectAwaitTargets(segments):
     addAwaitTargetField(target, expr)
@@ -1747,8 +2236,9 @@ macro cps*(prc: untyped): untyped =
   let getErrorSym = ident"getError"
   let addCallbackSym = ident"addCallback"
   let finishedSym = ident"finished"
-  let failSym = bindSym"fail"
-  let completeSym = bindSym"complete"
+  let failSym = if hasDefers: bindSym"failDeferred" else: bindSym"fail"
+  let completeSym = if hasDefers: bindSym"completeDeferred" else: bindSym"complete"
+  let completionTarget = if hasDefers: frameIdent() else: newDotExpr(frameIdent(), ident"fut")
   let runSym = bindSym"run"
   let currentRuntimePointerSym = bindSym"currentRuntimePointer"
   let cpsRuntimeTypeSym = bindSym"CpsRuntime"
@@ -1760,80 +2250,37 @@ macro cps*(prc: untyped): untyped =
       `envId`.state = csFinished
       `envId`.fn = nil
 
-  proc excludeProcLocals(known: var HashSet[string], procNode: NimNode) =
-    ## Exclude formal parameter names and local variable names from `known`.
-    ## Used when descending into nested procs/lambdas to avoid rewriting
-    ## shadowed names.
-    let formalParams = procNode[3]
-    if formalParams.kind == nnkFormalParams:
-      for i in 1 ..< formalParams.len:
-        for nameNode in formalParams[i].identDefNames:
-          known.excl $nameNode
-    if procNode[6].kind != nnkEmpty:
-      var innerLocals: seq[VarInfo]
-      collectLocals(procNode[6], innerLocals)
-      for v in innerLocals:
-        known.excl v.name
-
-  proc rewriteLambdaBody(n: NimNode, knownNames: HashSet[string]): NimNode =
-    ## Rewrite identifiers in a nested proc/lambda body to env.varName,
-    ## but do NOT apply CPS-specific transforms (return/raise stay as-is).
-    let envId = ident"env"
-    case n.kind
-    of nnkIdent:
-      if $n in knownNames:
-        return newDotExpr(envId, ident($n))
-      return n
-    of nnkLetSection, nnkVarSection:
-      # Local vars inside the lambda shadow env vars
-      var shadowed = knownNames
-      for def in n:
-        if def.kind == nnkIdentDefs:
-          for nameNode in def.identDefNames:
-            shadowed.excl $nameNode
-      result = n.copyNimNode()
-      for def in n:
-        if def.kind == nnkIdentDefs:
-          var newDef = def.copyNimNode()
-          for nameNode in def.identDefNames:
-            newDef.add nameNode.copyNimTree()
-          newDef.add def[^2].copyNimTree()  # type
-          if def[^1].kind != nnkEmpty:
-            newDef.add rewriteLambdaBody(def[^1], knownNames)  # value uses outer scope
-          else:
-            newDef.add def[^1].copyNimTree()
-          result.add newDef
-        else:
-          result.add def.copyNimTree()
-    of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo:
-      var innerKnown = knownNames
-      excludeProcLocals(innerKnown, n)
-      result = n.copyNimNode()
-      for i, child in n.pairs:
-        if i == 6 and child.kind != nnkEmpty:
-          result.add rewriteLambdaBody(child, innerKnown)
-        else:
-          result.add child.copyNimTree()
-    of nnkSym:
-      return n
-    else:
-      result = n.copyNimNode()
-      for child in n:
-        result.add rewriteLambdaBody(child, knownNames)
-
   # Forward-declare stepNames so rewrite() can reference it for
-  # _cpsHandlerJump resolution. Populated after Phase 1.
+  # block exit resolution. Populated after Phase 1.
   var stepNames: seq[NimNode]
+
+  # Native try/finally blocks, including those introduced by statement
+  # templates, can still refer to the current frame while unwinding. Stage
+  # their returns until cleanup has run, before moving the frame or waking
+  # another task that could immediately try to acquire the same lock.
+  var cleanupDepth = -1  # -1 outside a statement, 0 outside native cleanup
+  var returnLabel, returnValue, jumpLabel: NimNode
+
+  proc jumpTo(target: NimNode): NimNode =
+    let env = frameIdent()
+    result = newStmtList(newAssignment(newDotExpr(env, ident"fn"), target))
+    if cleanupDepth > 0:
+      if jumpLabel == nil: jumpLabel = genSym(nskLabel, "earlyJump")
+      result.add nnkBreakStmt.newTree(jumpLabel)
+    else:
+      result.add nnkReturnStmt.newTree(env)
 
   proc rewrite(n: NimNode, knownNames: HashSet[string],
                breakTarget: NimNode = nil,
                continueTarget: NimNode = nil,
                inTryScope: bool = false): NimNode =
-    let envId = ident"env"
+    let envId = frameIdent()
+    if isFormatLiteral(n):
+      return scopedFormat(n, knownNames)
     case n.kind
     of nnkIdent:
       if $n in knownNames:
-        return newDotExpr(envId, ident($n))
+        return newDotExpr(envId, capturedField($n))
       return n
     of nnkLetSection, nnkVarSection:
       result = newStmtList()
@@ -1842,17 +2289,23 @@ macro cps*(prc: untyped): untyped =
           let defVal = def[^1]
           var allKnown = true
           for nameNode in def.identDefNames:
-            if $nameNode notin knownNames:
+            if bindingName(nameNode) notin knownNames:
               allKnown = false
               break
 
           if allKnown:
             for nameNode in def.identDefNames:
+              let name = bindingName(nameNode)
+              let field = newDotExpr(envId, capturedField(name))
               if defVal.kind != nnkEmpty:
                 result.add newAssignment(
-                  newDotExpr(envId, ident($nameNode)),
+                  field,
                   rewrite(defVal, knownNames, breakTarget, continueTarget, inTryScope)
                 )
+              elif name in repeatedDefaults:
+                # reset() can zero nonzero object field defaults under ARC.
+                result.add newAssignment(field, newCall(bindSym"default",
+                  newCall(bindSym"typeof", field.copyNimTree())))
           else:
             var section = n.copyNimNode()
             var defCopy = def.copyNimNode()
@@ -1867,16 +2320,26 @@ macro cps*(prc: untyped): untyped =
             result.add section
       return result
     of nnkReturnStmt:
+      if cleanupDepth > 0:
+        if returnLabel == nil:
+          returnLabel = genSym(nskLabel, "earlyReturn")
+          if not isVoid: returnValue = genSym(nskVar, "savedResult")
+        result = newStmtList()
+        if not isVoid:
+          result.add newAssignment(returnValue, rewrite(n[0], knownNames,
+            breakTarget, continueTarget, inTryScope))
+        result.add nnkBreakStmt.newTree(returnLabel)
+        return
       let halt = genHalt(envId)
       if n[0].kind == nnkEmpty or isVoid:
         return quote do:
-          `completeSym`(`envId`.fut)
+          `completeSym`(`completionTarget`)
           `halt`
           return `envId`
       else:
         let retVal = rewrite(n[0], knownNames, breakTarget, continueTarget, inTryScope)
         return quote do:
-          `completeSym`(`envId`.fut, `retVal`)
+          `completeSym`(`completionTarget`, `retVal`)
           `halt`
           return `envId`
     of nnkRaiseStmt:
@@ -1889,27 +2352,25 @@ macro cps*(prc: untyped): untyped =
       if n[0].kind == nnkEmpty:
         let getCurExc = ident"getCurrentException"
         return quote do:
-          `failSym`(`envId`.fut, cast[ref CatchableError](`getCurExc`()))
+          `failSym`(`completionTarget`, cast[ref CatchableError](`getCurExc`()))
           `halt`
           return `envId`
       else:
         let errExpr = rewrite(n[0], knownNames, breakTarget, continueTarget, inTryScope)
         return quote do:
-          `failSym`(`envId`.fut, `errExpr`)
+          `failSym`(`completionTarget`, `errExpr`)
           `halt`
           return `envId`
     of nnkBreakStmt:
-      if breakTarget != nil:
-        return quote do:
-          `envId`.fn = `breakTarget`
-          return `envId`
+      if breakTarget != nil: return jumpTo(breakTarget)
       return n
     of nnkContinueStmt:
-      if continueTarget != nil:
-        return quote do:
-          `envId`.fn = `continueTarget`
-          return `envId`
+      if continueTarget != nil: return jumpTo(continueTarget)
       return n
+    of nnkBlockStmt:
+      # An unsplit block owns break, while continue still targets its loop.
+      result = nnkBlockStmt.newTree(n[0], rewrite(n[1], knownNames, nil,
+                                                 continueTarget, inTryScope))
     of nnkForStmt:
       # Non-split for loop (no await inside — still in the same step function).
       # Clear break/continue targets so that break/continue inside this loop
@@ -1919,16 +2380,12 @@ macro cps*(prc: untyped): untyped =
       # `env.fn = outerBreakTarget; return env`, which bypasses any
       # enclosing try/finally blocks (e.g. withLock's release).
       result = n.copyNimNode()
-      for i, child in n.pairs:
-        if i < n.len - 2:
-          # Loop variables: binding positions, don't rewrite to env.varName
-          result.add child.copyNimTree()
-        elif i == n.len - 2:
-          # Iterator expression: rewrite normally
-          result.add rewrite(child, knownNames, breakTarget, continueTarget, inTryScope)
-        else:
-          # Loop body: clear break/continue targets
-          result.add rewrite(child, knownNames, nil, nil, inTryScope)
+      var bodyNames = knownNames
+      for i in 0 ..< n.len - 2:
+        excludeLoopBinding(bodyNames, n[i])
+        result.add n[i].copyNimTree()
+      result.add rewrite(n[^2], knownNames, breakTarget, continueTarget, inTryScope)
+      result.add rewrite(n[^1], bodyNames, nil, nil, inTryScope)
     of nnkWhileStmt:
       # Same as nnkForStmt: non-split while loops should use normal
       # break/continue, not CPS step transitions.
@@ -1951,8 +2408,11 @@ macro cps*(prc: untyped): untyped =
       # Preserve raise semantics within try/except/finally regions so local
       # handlers can intercept before we fail the root future.
       result = n.copyNimNode()
+      let outerDepth = cleanupDepth
+      if cleanupDepth >= 0 and n[^1].kind == nnkFinally: inc cleanupDepth
       for child in n:
         result.add rewrite(child, knownNames, breakTarget, continueTarget, true)
+      cleanupDepth = outerDepth
     of nnkExceptBranch:
       # Don't rewrite the `as` variable binding in `except Type as e:`.
       # Also exclude the `as` variable from knownNames when rewriting the body.
@@ -1976,32 +2436,77 @@ macro cps*(prc: untyped): untyped =
     of nnkSym:
       return n
     of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo:
-      var innerKnown = knownNames
-      excludeProcLocals(innerKnown, n)
-      result = n.copyNimNode()
-      for i, child in n.pairs:
-        if i == 6 and child.kind != nnkEmpty:
-          result.add rewriteLambdaBody(child, innerKnown)
-        else:
-          result.add child.copyNimTree()
-    of nnkCall:
-      # Check for _cpsHandlerJump(stepIdx) marker from rebuildTryExcept.
-      # These are generated for except handlers with await to transition
-      # to the handler's continuation chain.
-      if n.len == 2 and n[0].kind == nnkIdent and $n[0] == "_cpsHandlerJump":
-        let stepIdx = n[1].intVal.int
-        let stepIdent = stepNames[stepIdx]
+      result = rewriteCapturedRefs(n, knownNames, inferTypes = false)
+    of nnkCall, nnkCommand:
+      if n.len == 2 and n[0].eqIdent("_cpsArm"):
+        let id = n[1]
+        let action = genSym(nskProc, "deferredAction")
+        let frame = genSym(nskParam, "frame")
+        let frameType = makeGenericInst(envTypeName)
+        let deferred = deferredBodies[id.intVal.int]
+        var localNames = knownNames
+        var locals: seq[VarInfo]
+        collectLocals(deferred, locals)
+        for local in locals:
+          localNames.excl local.name
+        let cleanup = rewriteCapturedRefs(deferred, localNames, inferTypes = false)
         return quote do:
-          `envId`.fn = `stepIdent`
-          return `envId`
+          proc `action`(`frame`: Continuation) {.nimcall.} =
+            let `envId` {.used.} = `frameType`(`frame`)
+            `cleanup`
+          armDeferred(`envId`, `id`, `action`)
+      if n.len == 2 and n[0].eqIdent("_cpsDrain"):
+        return newCall(bindSym"drainDeferred", envId, n[1])
+      if n.len == 2 and n[0].eqIdent("_cpsBlockJump"):
+        return jumpTo(stepNames[blockExits[n[1].intVal.int]])
       # Normal call — rewrite children
       result = n.copyNimNode()
       for child in n:
-        result.add rewrite(child, knownNames, breakTarget, continueTarget, inTryScope)
+        let suite = child.kind == nnkStmtList
+        let outerDepth = cleanupDepth
+        if cleanupDepth >= 0 and suite: inc cleanupDepth
+        result.add rewrite(child, knownNames, breakTarget, continueTarget, inTryScope or suite)
+        cleanupDepth = outerDepth
     else:
       result = n.copyNimNode()
       for child in n:
         result.add rewrite(child, knownNames, breakTarget, continueTarget, inTryScope)
+
+  proc rewriteStatement(n: NimNode, names: HashSet[string],
+                        breakTarget: NimNode = nil, continueTarget: NimNode = nil,
+                        inTryScope = false): NimNode =
+    cleanupDepth = 0
+    var body = rewrite(n, names, breakTarget, continueTarget, inTryScope)
+    cleanupDepth = -1
+    if returnLabel == nil and jumpLabel == nil: return body
+    # A labelled break unwinds native finally clauses first. Normal
+    # fallthrough skips the exit actions, including when a finalizer raised
+    # and a local handler caught the error instead of returning.
+    let normal = genSym(nskLabel, "fallthrough")
+    body = newStmtList(body, nnkBreakStmt.newTree(normal))
+    if returnLabel != nil:
+      let early = returnLabel
+      let value = returnValue
+      returnLabel = nil
+      returnValue = nil
+      let storage = if isVoid: newStmtList()
+                    else: nnkVarSection.newTree(newIdentDefs(value, innerResultType.copyNimTree()))
+      let finish = rewrite(nnkReturnStmt.newTree(
+        if isVoid: newEmptyNode() else: value), names)
+      body = quote do:
+        `storage`
+        block `early`:
+          `body`
+        `finish`
+    if jumpLabel != nil:
+      let jump = jumpLabel
+      let env = frameIdent()
+      jumpLabel = nil
+      body = quote do:
+        block `jump`:
+          `body`
+        return `env`
+    result = nnkBlockStmt.newTree(normal, body)
 
   # Helper: in callback context, `return env` is invalid (callback returns void).
   # Replace `return <expr>` with bare `return`.
@@ -2027,51 +2532,42 @@ macro cps*(prc: untyped): untyped =
       stepNames[i] = makeGenericInst(stepBareNames[i])
   let envTypeInst = makeGenericInst(envTypeName)
 
-  # Helper: build a try/except that re-raises the await error and catches
-  # it with the user's except branches. Used for await-inside-try.
-  proc buildExceptReraise(af, envId: NimNode, seg: Segment,
-                          transitionBody: NimNode,
-                          forCallback: bool = false): NimNode =
-    ## Generate:
-    ##   try:
-    ##     raise getError(af)
-    ##   except Type1 as e:
-    ##     <rewritten handler>
-    ##     <transition to afterTryStep>
-    ##   except:
-    ##     fail(env.fut, getCurrentException())
-    ##     <halt or nothing>
-    ##
-    ## For except branches with await in their handler bodies:
-    ##   except Type1 as _cpsExcLocal:
-    ##     env.e = _cpsExcLocal  # store in env for continuation access
-    ##     env.fn = handlerStep  # transition to handler continuation chain
-    ##     env.state = csRunning
-    ##     return env / discard run(env)
-    var tryBody = newStmtList()
-    tryBody.add nnkRaiseStmt.newTree(nnkCall.newTree(getErrorSym, af))
-
-    var tryNode = nnkTryStmt.newTree(tryBody)
-
-    for branch in seg.exceptBranches:
+  proc wrapExceptScope(body, envId: NimNode, scope: ExceptScope,
+                       forCallback: bool): NimNode =
+    ## Generate the same lexical handler for a step and for its suspended callback.
+    let afterStep = stepNames[scope.afterTry]
+    let transitionBody = if forCallback:
+      quote do:
+        `envId`.fn = `afterStep`
+        discard `runSym`(`envId`)
+    else:
+      quote do:
+        `envId`.fn = `afterStep`
+        return `envId`
+    var tryNode = nnkTryStmt.newTree(newStmtList(body))
+    for branch in scope.branches:
       var eb = nnkExceptBranch.newTree()
 
       if branch.hasAwait and branch.handlerContCount > 0:
-        # Handler has await — transition to handler continuation segments.
+        # A handler that suspends or exits a loop needs its own step.
         let handlerStep = stepNames[branch.handlerContStartIdx]
-        let excLocal = ident"_cpsExcLocal"
-
-        if branch.types.len > 0:
-          for t in branch.types:
-            eb.add nnkInfix.newTree(ident"as", t.copyNimTree(), excLocal)
+        var exception: NimNode
+        if branch.types.len <= 1 and branch.asVar != "":
+          let kind = if branch.types.len == 1: branch.types[0] else: ident"CatchableError"
+          exception = ident"_cpsExcLocal"
+          eb.add nnkInfix.newTree(ident"as", kind.copyNimTree(), exception)
         else:
-          eb.add nnkInfix.newTree(ident"as", ident"CatchableError", excLocal)
+          for t in branch.types:
+            eb.add t.copyNimTree()
+          if branch.asVar != "":
+            # Nim does not allow "as" on a multi-type except list.
+            exception = quote do: cast[ref CatchableError](getCurrentException())
 
         var handlerBody = newStmtList()
         if branch.asVar != "":
-          let asId = ident(branch.asVar)
+          let asId = capturedField(branch.asVar)
           handlerBody.add quote do:
-            `envId`.`asId` = `excLocal`
+            `envId`.`asId` = `exception`
         if forCallback:
           handlerBody.add quote do:
             `envId`.fn = `handlerStep`
@@ -2097,7 +2593,7 @@ macro cps*(prc: untyped): untyped =
         if branch.asVar != "":
           handlerKnown.excl branch.asVar
         for s in branch.body:
-          handlerBody.add rewrite(s, handlerKnown)
+          handlerBody.add rewriteStatement(s, handlerKnown, inTryScope = true)
 
         # After handler: transition to afterTryStep
         handlerBody.add transitionBody.copyNimTree()
@@ -2107,44 +2603,43 @@ macro cps*(prc: untyped): untyped =
 
       tryNode.add eb
 
-    # Catch-all for unmatched exceptions -> fail the future
-    proc coversCatchAll(branches: seq[ExceptBranch]): bool =
-      for b in branches:
-        if b.types.len == 0: return true
-        for t in b.types:
-          if $t in ["CatchableError", "Exception"]: return true
-    let hasBareExcept = coversCatchAll(seg.exceptBranches)
-
-    if not hasBareExcept:
-      var catchAll = nnkExceptBranch.newTree()
-      let catchVar = ident"_cpsUnmatched"
-      catchAll.add nnkInfix.newTree(ident"as", ident"CatchableError", catchVar)
-      let halt = genHalt(envId)
-      var catchBody = newStmtList()
-      catchBody.add quote do:
-        `failSym`(`envId`.fut, `catchVar`)
-        `halt`
-      catchAll.add catchBody
-      tryNode.add catchAll
-
     return tryNode
+
+  proc wrapExceptScopes(body, envId: NimNode, seg: Segment, forCallback = false): NimNode =
+    result = body
+    for scope in seg.handlers:
+      result = wrapExceptScope(result, envId, scope, forCallback)
 
   var stepProcs: seq[NimNode]
 
   proc contractFailReturn(envId: NimNode): NimNode =
     let halt = genHalt(envId)
     quote do:
-      `failSym`(`envId`.fut, newException(`cpsContractErrorSym`, `missingReturnMsg`))
+      `failSym`(`completionTarget`, newException(`cpsContractErrorSym`, `missingReturnMsg`))
       `halt`
       return `envId`
 
   proc contractFailInCallback(envId: NimNode): NimNode =
     let halt = genHalt(envId)
     quote do:
-      `failSym`(`envId`.fut, newException(`cpsContractErrorSym`, `missingReturnMsg`))
+      `failSym`(`completionTarget`, newException(`cpsContractErrorSym`, `missingReturnMsg`))
       `halt`
 
   # ---- Await code generation helpers ----
+
+  proc guardFrame(envId, code: NimNode): NimNode =
+    # Keep errors inside the CPS boundary even when there is no user
+    # handler. An exception escaping a resume callback would otherwise
+    # leave the caller's future pending. Deferred frames guard their own body.
+    if hasDefers:
+      return newCall(bindSym"withDeferredFrame", envId, code)
+    let halt = genHalt(envId)
+    result = quote do:
+      try:
+        `code`
+      except CatchableError as err:
+        `failSym`(`completionTarget`, err)
+        `halt`
 
   proc buildAfterReadActions(envId: NimNode, nextIdx: int):
       tuple[inline, callback: NimNode] =
@@ -2162,105 +2657,76 @@ macro cps*(prc: untyped): untyped =
       if isVoid:
         let halt = genHalt(envId)
         result.inline = quote do:
-          `completeSym`(`envId`.fut)
+          `completeSym`(`completionTarget`)
           `halt`
           return `envId`
         result.callback = quote do:
-          `completeSym`(`envId`.fut)
+          `completeSym`(`completionTarget`)
       else:
         result.inline = contractFailReturn(envId)
         result.callback = contractFailInCallback(envId)
 
-  proc genSimpleAwaitDispatch(envId, af: NimNode,
-                              awaitTarget: string,
-                              inlineAfterRead: NimNode,
-                              callbackAfterRead: NimNode): NimNode =
-    ## Generate if-finished/else-callback dispatch for simple (no try-context) awaits.
-    ## Checks hasError on both inline and callback paths.
+  proc genAwaitDispatch(envId, af: NimNode, awaitTarget: string,
+                        inlineAfterRead, callbackAfterRead: NimNode,
+                        seg = Segment()): NimNode =
+    ## Allocate the resume closure only if this await actually suspends.
+    ## A closure declared directly in the step captures its locals at entry,
+    ## even for futures that are already complete.
     let halt = genHalt(envId)
-    var inlineBody = newStmtList()
-    inlineBody.add quote do:
-      if `hasErrorSym`(`af`):
-        `failSym`(`envId`.fut, `getErrorSym`(`af`))
+    let pending = ident"_cpsPending"
+    let attach = genSym(nskProc, "attachResume")
+    var inlineError, callbackError: NimNode
+    if seg.handlers.len > 0:
+      inlineError = nnkRaiseStmt.newTree(newCall(getErrorSym, af))
+      let failure = nnkRaiseStmt.newTree(newCall(getErrorSym, pending))
+      callbackError = wrapExceptScopes(failure, envId, seg, forCallback = true)
+    else:
+      inlineError = quote do:
+        `failSym`(`completionTarget`, `getErrorSym`(`af`))
         `halt`
-        return `envId`
-    if awaitTarget != "":
-      let tf = ident(awaitTarget)
-      inlineBody.add quote do:
-        `envId`.`tf` = `readSym`(`af`)
-    inlineBody.add inlineAfterRead
-
-    var callbackElse = newStmtList()
-    if awaitTarget != "":
-      let tf = ident(awaitTarget)
-      callbackElse.add quote do:
-        `envId`.`tf` = `readSym`(`af`)
-    callbackElse.add callbackAfterRead
-
-    quote do:
-      if `af`.finished:
-        `inlineBody`
-      else:
-        `addCallbackSym`(`af`, proc() =
-          if `finishedSym`(`envId`.fut):
-            `halt`
-          elif `hasErrorSym`(`af`):
-            `failSym`(`envId`.fut, `getErrorSym`(`af`))
-          else:
-            `callbackElse`
-        )
-        `envId`.fn = nil
-        `envId`.state = csSuspended
-        return `envId`
-
-  proc genTryContextAwaitDispatch(envId, af: NimNode,
-                                  seg: Segment,
-                                  awaitTarget: string,
-                                  inlineAfterRead: NimNode,
-                                  callbackAfterRead: NimNode): NimNode =
-    ## Generate if-finished/else-callback dispatch for awaits inside try/except.
-    ## Error handling routes through buildExceptReraise for proper exception dispatch.
-    let halt = genHalt(envId)
-    let afterStep = stepNames[seg.afterTryIdx]
-    let inlineTransition = quote do:
-      `envId`.fn = `afterStep`
-      return `envId`
-    let callbackTransition = quote do:
-      `envId`.fn = `afterStep`
-      discard `runSym`(`envId`)
-    let inlineTry = buildExceptReraise(af, envId, seg, inlineTransition)
-    let callbackTry = buildExceptReraise(af, envId, seg, callbackTransition, forCallback = true)
+      callbackError = quote do:
+        `failSym`(`completionTarget`, `getErrorSym`(`pending`))
 
     var inlineBody = newStmtList()
-    inlineBody.add quote do:
-      if `hasErrorSym`(`af`):
-        `inlineTry`
-        return `envId`
+    var callbackBody = newStmtList()
     if awaitTarget != "":
-      let tf = ident(awaitTarget)
+      let tf = capturedField(awaitTarget)
       inlineBody.add quote do:
         `envId`.`tf` = `readSym`(`af`)
+      callbackBody.add quote do:
+        `envId`.`tf` = `readSym`(`pending`)
     inlineBody.add inlineAfterRead
+    callbackBody.add callbackAfterRead
 
-    var callbackElse = newStmtList()
-    if awaitTarget != "":
-      let tf = ident(awaitTarget)
-      callbackElse.add quote do:
-        `envId`.`tf` = `readSym`(`af`)
-    callbackElse.add callbackAfterRead
-
+    let resume = quote do:
+      if `finishedSym`(`envId`.fut):
+        abandonResumePermit(`envId`)
+        `halt`
+      elif `hasErrorSym`(`pending`):
+        `callbackError`
+      else:
+        `callbackBody`
+    let guardedResume = guardFrame(envId, resume)
+    let watch = if hasDefers: newCall(bindSym"watchDeferredCancellation", envId)
+                else: newStmtList()
     quote do:
       if `af`.finished:
+        if `hasErrorSym`(`af`):
+          `inlineError`
+          return `envId`
+        when `af` is CpsVoidFuture:
+          preparePermitResume(`envId`, `af`)
         `inlineBody`
       else:
-        `addCallbackSym`(`af`, proc() =
-          if `finishedSym`(`envId`.fut):
-            `halt`
-          elif `hasErrorSym`(`af`):
-            `callbackTry`
-          else:
-            `callbackElse`
-        )
+        proc `attach`(`envId`: `envTypeInst`, `pending`: typeof(`af`)) {.nimcall.} =
+          `addCallbackSym`(`pending`, proc() =
+            when `pending` is CpsVoidFuture:
+              if not `hasErrorSym`(`pending`):
+                preparePermitResume(`envId`, `pending`)
+            `guardedResume`
+          )
+        `watch`
+        `attach`(`envId`, `af`)
         `envId`.fn = nil
         `envId`.state = csSuspended
         return `envId`
@@ -2294,19 +2760,16 @@ macro cps*(prc: untyped): untyped =
     let nextIdx = if seg.overrideNextIdx >= 0: seg.overrideNextIdx else: i + 1
     let (inlineAfterRead, callbackAfterRead) = buildAfterReadActions(envId, nextIdx)
 
-    if seg.exceptBranches.len > 0:
-      stepBody.add genTryContextAwaitDispatch(envId, af, seg, seg.awaitTarget,
-                                              inlineAfterRead, callbackAfterRead)
-    else:
-      stepBody.add genSimpleAwaitDispatch(envId, af, seg.awaitTarget,
-                                          inlineAfterRead, callbackAfterRead)
+    stepBody.add genAwaitDispatch(envId, af, seg.awaitTarget,
+                                  inlineAfterRead, callbackAfterRead, seg)
 
   proc genBranchAwaitOrTransition(br: IfBranchInfo, body: var NimNode,
                                     envId: NimNode) =
     ## Generate await dispatch or step transition for a branch with continuations.
     ## Used by both skIfDispatch and skWhileEntry code generation.
     let firstCont = segments[br.contStartIdx]
-    if firstCont.hasAwait and firstCont.exceptBranches.len == 0:
+    if firstCont.hasAwait and firstCont.preStmts.len == 0 and
+        firstCont.handlers.len == 0:
       let futExpr = rewrite(firstCont.awaitExpr, knownNames)
       let af = genSym(nskLet, "awaitFut")
       body.add quote do:
@@ -2316,7 +2779,7 @@ macro cps*(prc: untyped): untyped =
       elif br.contStartIdx + 1 < numSteps: br.contStartIdx + 1
       else: numSteps
       let (inl, cb) = buildAfterReadActions(envId, contNextIdx)
-      body.add genSimpleAwaitDispatch(envId, af, firstCont.awaitTarget, inl, cb)
+      body.add genAwaitDispatch(envId, af, firstCont.awaitTarget, inl, cb)
     else:
       let firstContStep = stepNames[br.contStartIdx]
       body.add quote do:
@@ -2325,16 +2788,17 @@ macro cps*(prc: untyped): untyped =
 
   for i in 0 ..< numSteps:
     let seg = segments[i]
-    let envId = ident"env"
+    let envId = frameIdent()
     let cParam = ident"c"
     var stepBody = newStmtList()
 
     let preambleHalt = genHalt(envId)
     stepBody.add quote do:
-      let `envId` = `envTypeInst`(`cParam`)
       if `finishedSym`(`envId`.fut):
+        abandonResumePermit(`envId`)
         `preambleHalt`
         return `envId`
+      acceptResumePermit(`envId`)
 
     # Resolve break/continue targets for this segment
     let brTarget = if seg.breakTargetIdx >= 0 and seg.breakTargetIdx < numSteps:
@@ -2349,7 +2813,7 @@ macro cps*(prc: untyped): untyped =
     case seg.kind
     of skNormal:
       for s in seg.preStmts:
-        stepBody.add rewrite(s, knownNames, brTarget, ctTarget)
+        stepBody.add rewriteStatement(s, knownNames, brTarget, ctTarget, seg.handlers.len > 0)
 
       if seg.hasAwait:
         generateNormalAwaitStep(seg, i, stepBody, envId, envTypeName)
@@ -2358,7 +2822,7 @@ macro cps*(prc: untyped): untyped =
 
     of skIfDispatch:
       for s in seg.preStmts:
-        stepBody.add rewrite(s, knownNames, brTarget, ctTarget)
+        stepBody.add rewriteStatement(s, knownNames, brTarget, ctTarget, seg.handlers.len > 0)
 
       let afterIfStep = if seg.afterIfIdx < numSteps:
         stepNames[seg.afterIfIdx]
@@ -2369,7 +2833,7 @@ macro cps*(prc: untyped): untyped =
       for br in seg.ifBranches:
         var branchBody = newStmtList()
         for s in br.preStmts:
-          branchBody.add rewrite(s, knownNames, brTarget, ctTarget)
+          branchBody.add rewriteStatement(s, knownNames, brTarget, ctTarget, seg.handlers.len > 0)
 
         if br.hasAwait and br.contCount > 0:
           genBranchAwaitOrTransition(br, branchBody, envId)
@@ -2395,14 +2859,14 @@ macro cps*(prc: untyped): untyped =
       let whCtTarget = stepNames[seg.whileCondStepIdx]
 
       for s in seg.preStmts:
-        stepBody.add rewrite(s, knownNames, afterWhileStep, whCtTarget)
+        stepBody.add rewriteStatement(s, knownNames, afterWhileStep, whCtTarget, seg.handlers.len > 0)
 
       let whileCond = rewrite(seg.whileCond, knownNames, afterWhileStep, whCtTarget)
       let br = seg.whileBodyBranch
 
       var trueBody = newStmtList()
       for s in br.preStmts:
-        trueBody.add rewrite(s, knownNames, afterWhileStep, whCtTarget)
+        trueBody.add rewriteStatement(s, knownNames, afterWhileStep, whCtTarget, seg.handlers.len > 0)
 
       if br.hasAwait and br.contCount > 0:
         genBranchAwaitOrTransition(br, trueBody, envId)
@@ -2421,9 +2885,11 @@ macro cps*(prc: untyped): untyped =
       )
 
     let stepBareName = stepBareNames[i]
+    let guardedStep = guardFrame(envId, wrapExceptScopes(stepBody, envId, seg))
     let stepProc = quote do:
       proc `stepBareName`(`cParam`: sink Continuation): Continuation {.nimcall.} =
-        `stepBody`
+        let `envId` = `envTypeInst`(`cParam`)
+        `guardedStep`
     appendPragmas(stepProc, stepPragmas)
     addUnreachableWarningPragma(stepProc)
     applyGenericParams(stepProc)
@@ -2434,7 +2900,7 @@ macro cps*(prc: untyped): untyped =
   # ============================================================
 
   let firstStep = stepNames[0]
-  let envLocal = ident"env"
+  let envLocal = genSym(nskVar, "env")
   var wrapperBody = newStmtList()
 
   wrapperBody.add quote do:
@@ -2453,15 +2919,21 @@ macro cps*(prc: untyped): untyped =
 
   for (name, _) in procParams:
     let nameId = ident(name)
+    let field = capturedField(name)
     wrapperBody.add quote do:
-      `envLocal`.`nameId` = `nameId`
+      `envLocal`.`field` = `nameId`
 
   wrapperBody.add quote do:
     `setFutureRootContinuationSym`(`envLocal`.fut, `envLocal`)
 
+  # Dispatch can run the continuation on another worker immediately.
+  # Retain the result first and transfer the environment without a caller
+  # alias that ORC would otherwise release on the submitting thread.
+  let wrapperFuture = genSym(nskLet, "cpsResult")
   wrapperBody.add quote do:
-    discard `runSym`(`envLocal`)
-    return `envLocal`.fut
+    let `wrapperFuture` = `envLocal`.fut
+    discard `runSym`(move(`envLocal`))
+    return `wrapperFuture`
 
   let wrapperProc = newProc(name = procName, params = buildWrapperParams(), body = wrapperBody)
   appendPragmas(wrapperProc, wrapperPragmas)
@@ -2483,7 +2955,10 @@ macro cps*(prc: untyped): untyped =
       fwd
 
   result = newStmtList()
-  result.add wrapperFwd  # Before aliases: needed for recursive typeof refs
+  if localDecls.len == 0:
+    result.add wrapperFwd  # Before aliases: needed for recursive typeof refs
+  else:
+    result.add localDecls
   for ta in typeAliases:
     result.add ta
   result.add typeSection
@@ -2491,4 +2966,8 @@ macro cps*(prc: untyped): untyped =
     result.add fd
   for sp in stepProcs:
     result.add sp
+  if localDecls.len > 0:
+    result.add wrapperBody
+    wrapperProc[6] = result
+    result = newStmtList()
   result.add wrapperProc

@@ -311,5 +311,23 @@ block testEventClear:
     "Waiter should wake after set: " & $eventClearOrder
   echo "PASS: Event clear resets, new wait blocks"
 
+block testClosedPrimitives:
+  let sem = newAsyncSemaphore(1)
+  let mutex = newAsyncMutex()
+  doAssert sem.tryAcquire() and mutex.tryLock()
+  let waitingPermit = sem.acquire()
+  let waitingLock = mutex.lock()
+  sem.close()
+  mutex.close()
+  doAssert waitingPermit.getError() of SyncClosed
+  doAssert waitingLock.getError() of SyncClosed
+  # Existing owners can release, but shutdown must prevent new work.
+  sem.release()
+  mutex.unlock()
+  doAssert not sem.tryAcquire() and not mutex.tryLock()
+  doAssert sem.acquire().getError() of SyncClosed
+  doAssert mutex.lock().getError() of SyncClosed
+  echo "PASS: closed mutexes and semaphores reject all new acquisitions"
+
 echo ""
 echo "All sync primitive tests passed!"

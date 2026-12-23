@@ -101,6 +101,8 @@
   ownerRuntime* {.cursor.}: CpsRuntime">CpsVoidFuture</a></li>
 <li><a class="reference" href="#FuturePerfMode" title="FuturePerfMode = enum
   fpSharedSafe, fpLocalFast">FuturePerfMode</a></li>
+<li><a class="reference" href="#PermitSource" title="PermitSource = ref object of RootObj
+  returnPermit*: proc (source: PermitSource) {.nimcall.}">PermitSource</a></li>
 <li><a class="reference" href="#RuntimeAffinityError" title="RuntimeAffinityError = object of CatchableError">RuntimeAffinityError</a></li>
 <li><a class="reference" href="#RuntimeConfig" title="RuntimeConfig = object
   flavor*: RuntimeFlavor
@@ -139,8 +141,6 @@
       <li><a class="reference" href="#currentEventLoopPtr" title="currentEventLoopPtr {.threadvar.}: pointer">currentEventLoopPtr</a></li>
 <li><a class="reference" href="#currentEventLoopRuntimePtr" title="currentEventLoopRuntimePtr {.threadvar.}: pointer">currentEventLoopRuntimePtr</a></li>
 <li><a class="reference" href="#currentIoShardId" title="currentIoShardId {.threadvar.}: int">currentIoShardId</a></li>
-<li><a class="reference" href="#currentReactorCpuId" title="currentReactorCpuId {.threadvar.}: int">currentReactorCpuId</a></li>
-<li><a class="reference" href="#currentReactorPinned" title="currentReactorPinned {.threadvar.}: bool">currentReactorPinned</a></li>
 <li><a class="reference" href="#currentSchedulerPtr" title="currentSchedulerPtr {.threadvar.}: pointer">currentSchedulerPtr</a></li>
 <li><a class="reference" href="#currentWorkerId" title="currentWorkerId {.threadvar.}: int">currentWorkerId</a></li>
 <li><a class="reference" href="#isReactorThread" title="isReactorThread {.threadvar.}: bool">isReactorThread</a></li>
@@ -169,7 +169,15 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#12" id="62">Procs</a></summary>
     <ul class="simple simple-toc-section">
-      <ul class="simple nested-toc-section">addCallback
+      <ul class="simple nested-toc-section">abandonResumePermit
+  <li><a class="reference" href="#abandonResumePermit%2CContinuation" title="abandonResumePermit(c: Continuation)">abandonResumePermit(c: Continuation)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">acceptResumePermit
+  <li><a class="reference" href="#acceptResumePermit%2CContinuation" title="acceptResumePermit(c: Continuation)">acceptResumePermit(c: Continuation)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">addCallback
   <li><a class="reference" href="#addCallback%2CCpsVoidFuture%2Csinkproc%29" title="addCallback(fut: CpsVoidFuture; cb: sink proc () {.closure.})">addCallback(fut: CpsVoidFuture; cb: sink proc () {.closure.})</a></li>
 <li><a class="reference" href="#addCallback%2CCpsFuture%5BT%5D%2Csinkproc%29" title="addCallback[T](fut: CpsFuture[T]; cb: sink proc () {.closure.})">addCallback[T](fut: CpsFuture[T]; cb: sink proc () {.closure.})</a></li>
 
@@ -179,6 +187,12 @@
 <li><a class="reference" href="#addCallbackOn%2CCpsFuture%5BT%5D%2CRuntimeHandle%2Csinkproc%29" title="addCallbackOn[T](fut: CpsFuture[T]; rt: RuntimeHandle;
                  cb: sink proc () {.closure.})">addCallbackOn[T](fut: CpsFuture[T]; rt: RuntimeHandle;
                  cb: sink proc () {.closure.})</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">addFailureCallback
+  <li><a class="reference" href="#addFailureCallback%2CF%2Csinkproc%29" title="addFailureCallback[F: CpsFuture | CpsVoidFuture](fut: F;
+    cb: sink proc () {.closure.})">addFailureCallback[F: CpsFuture | CpsVoidFuture](fut: F;
+    cb: sink proc () {.closure.})</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">bindCurrentEventLoop
@@ -228,6 +242,15 @@
   <li><a class="reference" href="#completedVoidFuture" title="completedVoidFuture(): CpsVoidFuture">completedVoidFuture(): CpsVoidFuture</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">completeFrom
+  <li><a class="reference" href="#completeFrom%2CCpsFuture%5BT%5D%2CCpsFuture%5BT%5D" title="completeFrom[T](dest, source: CpsFuture[T])">completeFrom[T](dest, source: CpsFuture[T])</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">completeHandoff
+  <li><a class="reference" href="#completeHandoff%2CCpsVoidFuture" title="completeHandoff(fut: CpsVoidFuture)">completeHandoff(fut: CpsVoidFuture)</a></li>
+<li><a class="reference" href="#completeHandoff%2CCpsFuture%5BT%5D%2CsinkT" title="completeHandoff[T](fut: CpsFuture[T]; val: sink T)">completeHandoff[T](fut: CpsFuture[T]; val: sink T)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">completeTransferred
   <li><a class="reference" href="#completeTransferred%2CCpsFuture%5BT%5D%2CsinkT" title="completeTransferred[T](fut: CpsFuture[T]; valArg: sink T)">completeTransferred[T](fut: CpsFuture[T]; valArg: sink T)</a></li>
 
@@ -250,6 +273,10 @@
 </ul>
 <ul class="simple nested-toc-section">deferCurrentWorker
   <li><a class="reference" href="#deferCurrentWorker%2Csinkproc%29" title="deferCurrentWorker(cbArg: sink proc () {.closure.}): bool">deferCurrentWorker(cbArg: sink proc () {.closure.}): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">detachSignalCallback
+  <li><a class="reference" href="#detachSignalCallback%2CCpsVoidFuture%2Cproc%29" title="detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})">detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">ensureShared
@@ -311,6 +338,10 @@
   <li><a class="reference" href="#getRuntimeStats" title="getRuntimeStats(): RuntimeStats">getRuntimeStats(): RuntimeStats</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">grantPermit
+  <li><a class="reference" href="#grantPermit%2CCpsVoidFuture%2CPermitSource" title="grantPermit(fut: CpsVoidFuture; source: PermitSource)">grantPermit(fut: CpsVoidFuture; source: PermitSource)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">halt
   <li><a class="reference" href="#halt%2CsinkContinuation" title="halt(c: sink Continuation): Continuation">halt(c: sink Continuation): Continuation</a></li>
 
@@ -362,6 +393,10 @@
 </ul>
 <ul class="simple nested-toc-section">leave
   <li><a class="reference" href="#leave%2CRuntimeGuard" title="leave(guard: var RuntimeGuard)">leave(guard: var RuntimeGuard)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">linkCancellationSource
+  <li><a class="reference" href="#linkCancellationSource%2CF%2CF" title="linkCancellationSource[F: CpsFuture | CpsVoidFuture](wrapper, source: F)">linkCancellationSource[F: CpsFuture | CpsVoidFuture](wrapper, source: F)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">localFutureDefaultEnabled
@@ -435,6 +470,10 @@
 <li><a class="reference" href="#pinFutureWaitWorker%2CCpsFuture%5BT%5D" title="pinFutureWaitWorker[T](fut: CpsFuture[T])">pinFutureWaitWorker[T](fut: CpsFuture[T])</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">preparePermitResume
+  <li><a class="reference" href="#preparePermitResume%2CContinuation%2CCpsVoidFuture" title="preparePermitResume(c: Continuation; fut: CpsVoidFuture)">preparePermitResume(c: Continuation; fut: CpsVoidFuture)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">race
   <li><a class="reference" href="#race%2Cvarargs%5BCpsVoidFuture%5D" title="race(futures: varargs[CpsVoidFuture]): CpsVoidFuture">race(futures: varargs[CpsVoidFuture]): CpsVoidFuture</a></li>
 <li><a class="reference" href="#race%2Cvarargs%5BCpsFuture%5BT%5D%5D" title="race[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]">race[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]</a></li>
@@ -448,6 +487,10 @@
 <ul class="simple nested-toc-section">read
   <li><a class="reference" href="#read%2CCpsVoidFuture" title="read(fut: CpsVoidFuture)">read(fut: CpsVoidFuture)</a></li>
 <li><a class="reference" href="#read%2CCpsFuture%5BT%5D" title="read[T](fut: CpsFuture[T]): T">read[T](fut: CpsFuture[T]): T</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">readBorrowed
+  <li><a class="reference" href="#readBorrowed%2CCpsFuture%5BT%5D" title="readBorrowed[T](fut: CpsFuture[T]): lent T">readBorrowed[T](fut: CpsFuture[T]): lent T</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">registerMtRuntimeFactory
@@ -515,6 +558,10 @@
 </ul>
 <ul class="simple nested-toc-section">toHandle
   <li><a class="reference" href="#toHandle%2CCpsRuntime" title="toHandle(rt: CpsRuntime): RuntimeHandle">toHandle(rt: CpsRuntime): RuntimeHandle</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">tryClaimHandoff
+  <li><a class="reference" href="#tryClaimHandoff%2CF" title="tryClaimHandoff[F: CpsFuture | CpsVoidFuture](fut: F): bool">tryClaimHandoff[F: CpsFuture | CpsVoidFuture](fut: F): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">tryCurrentRuntime
@@ -688,6 +735,15 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
   </dd>
 </div>
+<div id="PermitSource">
+  <dt><pre><a href="runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">RootObj</span>
+  <span class="Identifier">returnPermit</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">source</span><span class="Other">:</span> <a href="runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a><span class="Other">)</span> {.<span class="Identifier">nimcall</span>.}</pre></dt>
+  <dd>
+
+    Source of an exclusive grant that a cancelled CPS resume must return. The release function is shared by all grants from a given source.
+
+  </dd>
+</div>
 <div id="RuntimeAffinityError">
   <dt><pre><a href="runtime.html#RuntimeAffinityError"><span class="Identifier">RuntimeAffinityError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
   <dd>
@@ -794,22 +850,6 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
   </dd>
 </div>
-<div id="currentReactorCpuId">
-  <dt><pre><a href="runtime.html#currentReactorCpuId"><span class="Identifier">currentReactorCpuId</span></a> {.<span class="Identifier">threadvar</span>.}<span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
-  <dd>
-    
-    
-    
-  </dd>
-</div>
-<div id="currentReactorPinned">
-  <dt><pre><a href="runtime.html#currentReactorPinned"><span class="Identifier">currentReactorPinned</span></a> {.<span class="Identifier">threadvar</span>.}<span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
-  <dd>
-    
-    
-    
-  </dd>
-</div>
 <div id="currentSchedulerPtr">
   <dt><pre><a href="runtime.html#currentSchedulerPtr"><span class="Identifier">currentSchedulerPtr</span></a> {.<span class="Identifier">threadvar</span>.}<span class="Other">:</span> <span class="Identifier">pointer</span></pre></dt>
   <dd>
@@ -904,7 +944,31 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 <div class="section" id="12">
   <h1><a class="toc-backref" href="#12">Procs</a></h1>
   <dl class="item">
-    <div id="addCallback-procs-all">
+    <div id="abandonResumePermit-procs-all">
+  <div id="abandonResumePermit,Continuation">
+  <dt><pre><span class="Keyword">proc</span> <a href="#abandonResumePermit%2CContinuation"><span class="Identifier">abandonResumePermit</span></a><span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Restore a grant if cancellation skipped the step which would own it.
+
+  </dd>
+</div>
+
+</div>
+<div id="acceptResumePermit-procs-all">
+  <div id="acceptResumePermit,Continuation">
+  <dt><pre><span class="Keyword">proc</span> <a href="#acceptResumePermit%2CContinuation"><span class="Identifier">acceptResumePermit</span></a><span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Transfer release responsibility to the resumed task.
+
+  </dd>
+</div>
+
+</div>
+<div id="addCallback-procs-all">
   <div id="addCallback,CpsVoidFuture,sinkproc)">
   <dt><pre><span class="Keyword">proc</span> <a href="#addCallback%2CCpsVoidFuture%2Csinkproc%29"><span class="Identifier">addCallback</span></a><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -942,6 +1006,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
     Register a callback on the future's owning runtime.
     
+  </dd>
+</div>
+
+</div>
+<div id="addFailureCallback-procs-all">
+  <div id="addFailureCallback,F,sinkproc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#addFailureCallback%2CF%2Csinkproc%29"><span class="Identifier">addFailureCallback</span></a><span class="Other">[</span><span class="Identifier">F</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a> <span class="Operator">|</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <span class="Identifier">F</span><span class="Other">;</span>
+    <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span></pre></dt>
+  <dd>
+
+    Run a callback only on failure or cancellation. When setting up a pinned local operation, leave the inline callback slot for its waiter.
+
   </dd>
 </div>
 
@@ -1008,7 +1084,7 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
                                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Cancel runtime and notify its waiters.
+    Cancel a pending void operation and notify its waiters.
     
   </dd>
 </div>
@@ -1016,7 +1092,7 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
   <dt><pre><span class="Keyword">proc</span> <a href="#cancel%2CCpsFuture%5BT%5D"><span class="Identifier">cancel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
     
-    Cancel runtime and notify its waiters.
+    Cancel a pending operation and notify its waiters.
     
   </dd>
 </div>
@@ -1099,6 +1175,37 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="completeFrom-procs-all">
+  <div id="completeFrom,CpsFuture[T],CpsFuture[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeFrom%2CCpsFuture%5BT%5D%2CCpsFuture%5BT%5D"><span class="Identifier">completeFrom</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">dest</span><span class="Other">,</span> <span class="Identifier">source</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dd>
+
+    Forward an already finished future. The original failure or cancellation is preserved. Local results may share immutable storage until the last reader releases it. read() still gives the same independent value as on the original future. Both inputs must be valid on this thread.
+
+  </dd>
+</div>
+
+</div>
+<div id="completeHandoff-procs-all">
+  <div id="completeHandoff,CpsVoidFuture">
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeHandoff%2CCpsVoidFuture"><span class="Identifier">completeHandoff</span></a><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Complete a permit or send waiter reserved with tryClaimHandoff.
+
+  </dd>
+</div>
+<div id="completeHandoff,CpsFuture[T],sinkT">
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeHandoff%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeHandoff</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Deliver a value to a receiver reserved with tryClaimHandoff.
+
+  </dd>
+</div>
+
+</div>
 <div id="completeTransferred-procs-all">
   <div id="completeTransferred,CpsFuture[T],sinkT">
   <dt><pre><span class="Keyword">proc</span> <a href="#completeTransferred%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeTransferred</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">valArg</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
@@ -1166,6 +1273,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 <p>This is the allocation-light primitive for batching owner-local work: the callback stays on the worker that owns its ARC/ORC graph and enters that worker's bounded pinned inbox. Callers can provide their event-loop fallback when no multithreaded worker is active.</p>
 
     
+  </dd>
+</div>
+
+</div>
+<div id="detachSignalCallback-procs-all">
+  <div id="detachSignalCallback,CpsVoidFuture,proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#detachSignalCallback%2CCpsVoidFuture%2Cproc%29"><span class="Identifier">detachSignalCallback</span></a><span class="Other">(</span><span class="Identifier">signal</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Withdraw an exact pending callback on a shared signal. If completion already claimed the callback stack it remains responsible for it.
+
   </dd>
 </div>
 
@@ -1379,6 +1498,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="grantPermit-procs-all">
+  <div id="grantPermit,CpsVoidFuture,PermitSource">
+  <dt><pre><span class="Keyword">proc</span> <a href="#grantPermit%2CCpsVoidFuture%2CPermitSource"><span class="Identifier">grantPermit</span></a><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span> <span class="Identifier">source</span><span class="Other">:</span> <a href="runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Attach the grant before publishing a queued waiter, or before returning a fresh, already completed acquisition. Never retain a source while its waiter is still in the source's queue.
+
+  </dd>
+</div>
+
+</div>
 <div id="halt-procs-all">
   <div id="halt,sinkContinuation">
   <dt><pre><span class="Keyword">proc</span> <a href="#halt%2CsinkContinuation"><span class="Identifier">halt</span></a><span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <span class="Identifier">sink</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -1557,6 +1688,17 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
     Restore the runtime binding retained by the guard.
     
+  </dd>
+</div>
+
+</div>
+<div id="linkCancellationSource-procs-all">
+  <div id="linkCancellationSource,F,F">
+  <dt><pre><span class="Keyword">proc</span> <a href="#linkCancellationSource%2CF%2CF"><span class="Identifier">linkCancellationSource</span></a><span class="Other">[</span><span class="Identifier">F</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a> <span class="Operator">|</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">(</span><span class="Identifier">wrapper</span><span class="Other">,</span> <span class="Identifier">source</span><span class="Other">:</span> <span class="Identifier">F</span><span class="Other">)</span></pre></dt>
+  <dd>
+
+    Link a fresh timeout wrapper to its operation before publishing it. The immutable reference keeps the operation alive during cancellation.
+
   </dd>
 </div>
 
@@ -1762,6 +1904,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="preparePermitResume-procs-all">
+  <div id="preparePermitResume,Continuation,CpsVoidFuture">
+  <dt><pre><span class="Keyword">proc</span> <a href="#preparePermitResume%2CContinuation%2CCpsVoidFuture"><span class="Identifier">preparePermitResume</span></a><span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">;</span> <span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Only a successful acquisition needs a permit. An unclaimed grant stays on the frame until the first step of the critical section actually runs.
+
+  </dd>
+</div>
+
+</div>
 <div id="race-procs-all">
   <div id="race,varargs[CpsVoidFuture]">
   <dt><pre><span class="Keyword">proc</span> <a href="#race%2Cvarargs%5BCpsVoidFuture%5D"><span class="Identifier">race</span></a><span class="Other">(</span><span class="Identifier">futures</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
@@ -1817,6 +1971,17 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
     Return the completed future's value or raise its terminal error.
     
+  </dd>
+</div>
+
+</div>
+<div id="readBorrowed-procs-all">
+  <div id="readBorrowed,CpsFuture[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#readBorrowed%2CCpsFuture%5BT%5D"><span class="Identifier">readBorrowed</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">lent</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Inspect a completed value without copying its strings or sequences. Keep the future alive while using the result. Like read(), this raises the original error on failure or cancellation.
+
   </dd>
 </div>
 
@@ -2032,6 +2197,17 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="tryClaimHandoff-procs-all">
+  <div id="tryClaimHandoff,F">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tryClaimHandoff%2CF"><span class="Identifier">tryClaimHandoff</span></a><span class="Other">[</span><span class="Identifier">F</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a> <span class="Operator">|</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <span class="Identifier">F</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Claim a queued waiter before transferring a permit or a value to it. This competes with cancellation without running any callbacks. On success call completeHandoff exactly once, after releasing the queue lock.
+
+  </dd>
+</div>
+
+</div>
 <div id="tryCurrentRuntime-procs-all">
   <div id="tryCurrentRuntime">
   <dt><pre><span class="Keyword">proc</span> <a href="#tryCurrentRuntime"><span class="Identifier">tryCurrentRuntime</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#RuntimeHandle"><span class="Identifier">RuntimeHandle</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -2144,7 +2320,7 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:49 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:15 UTC</small>
       </div>
     </div>
   </div>

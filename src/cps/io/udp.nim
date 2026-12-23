@@ -13,6 +13,9 @@ import ../eventloop
 import ../private/platform
 import ./streams
 
+when defined(bsd) and not defined(openbsd) and not declared(SO_NOSIGPIPE):
+  var SO_NOSIGPIPE {.importc, header: "<sys/socket.h>".}: cint
+
 when defined(linux):
   import std/posix
 
@@ -54,10 +57,9 @@ proc newUdpSocket*(domain: Domain = AF_INET): UdpSocket =
   if fd == osInvalidSocket:
     raise newException(streams.AsyncIoError, "Failed to create UDP socket")
   fd.setBlocking(false)
-  when defined(macosx) or defined(bsd):
+  when declared(SO_NOSIGPIPE):
     var yes: cint = 1
-    const SO_NOSIGPIPE_C {.importc: "SO_NOSIGPIPE", header: "<sys/socket.h>".}: cint = 0
-    discard setsockopt(fd, SOL_SOCKET.cint, SO_NOSIGPIPE_C,
+    discard setsockopt(fd, SOL_SOCKET.cint, SO_NOSIGPIPE,
                        addr yes, sizeof(yes).SockLen)
   result = UdpSocket(fd: fd, domain: domain, closed: false)
 
@@ -433,11 +435,15 @@ proc trySendToAddrBatchBytes*(sock: UdpSocket,
 # Persistent read callback (for multiplexed protocols like DNS)
 # ============================================================
 
-proc onRecv*(sock: UdpSocket, maxSize: int, callback: UdpRecvCallback) =
-  ## Register a persistent read callback on the socket.
-  ## When data arrives, all available datagrams are drained and the callback
-  ## is invoked for each. The socket is then re-registered for more reads.
-  ## Uses the unregister-drain-reregister pattern required by kqueue.
+proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
+                  callback: UdpRecvCallback, onBurstEnd: proc() {.closure.}) =
+  ## Invoke callback for up to maxDatagrams packets per readiness notification.
+  ## Rearm the socket even if more packets are queued so a busy receiver
+  ## yields to other descriptors and ready tasks. The limit counts packets,
+  ## including callbacks that raise, and does not limit callback duration.
+  ## If supplied, onBurstEnd runs once after each nonempty batch before
+  ## rearming, even if a callback closed the socket. Like a packet callback,
+  ## it runs synchronously on the reactor and should do bounded work.
   let loop = getEventLoop()
   var buf = newString(maxSize)
 
@@ -448,8 +454,8 @@ proc onRecv*(sock: UdpSocket, maxSize: int, callback: UdpRecvCallback) =
     except Exception:
       discard
 
-    # Drain all available datagrams
-    while not sock.closed:
+    var remaining: int = maxDatagrams
+    while not sock.closed and remaining > 0:
       var srcAddr: Sockaddr_storage
       var addrLen: SockLen = sizeof(srcAddr).SockLen
 
@@ -457,10 +463,17 @@ proc onRecv*(sock: UdpSocket, maxSize: int, callback: UdpRecvCallback) =
                        cast[ptr SockAddr](addr srcAddr), addr addrLen)
       if n <= 0:
         break
+      dec remaining
       # Copy data out so the shared buffer can be reused
-      let data = buf[0 ..< n]
+      let data = buf.substr(0, n.int - 1)
       try:
         callback(data, srcAddr, addrLen)
+      except Exception:
+        discard
+
+    if onBurstEnd != nil and remaining < maxDatagrams:
+      try:
+        onBurstEnd()
       except Exception:
         discard
 
@@ -469,6 +482,16 @@ proc onRecv*(sock: UdpSocket, maxSize: int, callback: UdpRecvCallback) =
       loop.registerRead(sock.fd, readHandler)
 
   loop.registerRead(sock.fd, readHandler)
+
+proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
+                  callback: UdpRecvCallback) =
+  ## Invoke callback for up to maxDatagrams packets per readiness notification.
+  sock.onRecvBurst(maxSize, maxDatagrams, callback, nil)
+
+proc onRecv*(sock: UdpSocket, maxSize: int, callback: UdpRecvCallback) =
+  ## Invoke callback for every available datagram before rearming the socket.
+  ## Use onRecvBurst to bound work under sustained input.
+  sock.onRecvBurst(maxSize, high(int), callback)
 
 proc onRecvBorrowed*(sock: UdpSocket, maxSize: int,
                      callback: UdpRecvBorrowedCallback) =

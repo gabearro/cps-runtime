@@ -6,6 +6,7 @@ import cps/eventloop
 import cps/io/streams
 import cps/io/unix
 import cps/io/buffered
+import cps/io/timeouts
 import std/posix
 
 const TestSocket = "/tmp/cps_test_unix.sock"
@@ -277,5 +278,25 @@ block testReachabilityProbe:
   assert not unixSocketIsReachable(TestSocket8), "Stale socket entry must not be reported live"
   discard posix.unlink(TestSocket8.cstring)
   echo "PASS: Unix socket live/stale reachability probe"
+
+block testDuplexBackpressure:
+  # The reader must still receive commands while a large replay is blocked.
+  let listener = unixListen(TestSocket5)
+  let accepting = listener.accept()
+  let client = runCps(unixConnect(TestSocket5))
+  let server = runCps(accepting)
+  let pending = newBufferedReader(server).readLine("\n")
+  let payload = newString(2 * 1024 * 1024)
+  let writing = server.AsyncStream.write(payload)
+  doAssert not writing.finished
+  runCps(client.AsyncStream.write("next command\n"))
+  doAssert runCps(withTimeout(pending, 2000)) == "next command"
+  let drain = newBufferedReader(client).readExact(payload.len)
+  doAssert runCps(withTimeout(drain, 3000)) == payload
+  runCps(withTimeout(writing, 2000))
+  server.AsyncStream.close()
+  client.AsyncStream.close()
+  listener.close()
+  echo "PASS: Unix socket read survives blocked write"
 
 echo "All Unix socket tests passed!"

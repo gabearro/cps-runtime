@@ -1,0 +1,2 @@
+nimTitle	darwin_gateway	cps/private/darwin_gateway.html	module cps/private/darwin_gateway		0
+nim	darwinDefaultRouter	cps/private/darwin_gateway.html#darwinDefaultRouter	proc darwinDefaultRouter(): string		26

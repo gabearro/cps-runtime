@@ -6,17 +6,18 @@
 import std/[nativesockets, net, os]
 when defined(linux):
   from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY,
-    accept4, SOCK_CLOEXEC, O_NONBLOCK, IOVec, writev
+    accept4, SOCK_CLOEXEC, O_NONBLOCK
 elif defined(posix):
-  from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY,
-    IOVec, writev
+  from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY
 else:
   from std/winlean import shutdown
   const WindowsShutdownWrite = 1.cint
 import ../runtime
-import ../transform
+when not defined(posix):
+  import ../transform
 import ../eventloop
 import ../private/platform
+import ../private/socket_stream
 import ./streams
 import ./dns
 import ./timeouts
@@ -53,293 +54,36 @@ when defined(posix):
 # ============================================================
 
 type
-  TcpStream* = ref object of AsyncStream
-    fd*: SocketHandle
+  TcpStream* = ref object of SocketStream
     domain: Domain
 
-proc tcpStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
-  let ts = TcpStream(s)
-
-  # Fast path: try non-blocking recv immediately
-  var buf = newString(size)
-  let n = recv(ts.fd, addr buf[0], size.cint, 0'i32)
-  if n > 0:
-    buf.setLen(n)
-    return completedFuture(buf)
-  elif n == 0:
-    return completedFuture("")  # EOF
-
-  # n < 0: check if it's EAGAIN (need to wait) or real error
-  let firstErr = osLastError()
-  if not firstErr.isWouldBlock():
-    let fut = newCpsFuture[string]()
-    fut.fail(newException(streams.AsyncIoError, "Read failed: " & osErrorMsg(firstErr)))
-    return fut
-
-  # Async path: register for readability
-  let fut = newCpsFuture[string]()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-
-  proc tryRecv() =
-    let n = recv(ts.fd, addr buf[0], size.cint, 0'i32)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        loop.registerRead(ts.fd, proc() =
-          loop.disarm(ts.fd)
-          tryRecv()
-        )
-        return
-      else:
-        fut.fail(newException(streams.AsyncIoError, "Read failed: " & osErrorMsg(err)))
-        return
-    elif n == 0:
-      fut.complete("")  # EOF
-      return
-    else:
-      buf.setLen(n)
-      fut.complete(buf)
-
-  loop.registerRead(ts.fd, proc() =
-    loop.disarm(ts.fd)
-    tryRecv()
-  )
-
-  fut.addCallback(proc() =
-    if fut.isCancelled():
-      try: loop.unregister(ts.fd)
-      except Exception: discard
-  )
-  result = fut
-
-proc tcpStreamWrite(s: AsyncStream, data: string): CpsVoidFuture =
-  let ts = TcpStream(s)
-  let totalLen = data.len
-
-  # Fast path: try synchronous send first (common for small writes)
-  var sent = 0
-  while sent < totalLen:
-    let n = send(ts.fd, unsafeAddr data[sent], (totalLen - sent).cint, 0'i32)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        break  # Need async path
-      else:
-        let fut = newCpsVoidFuture()
-        fut.fail(newException(streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-        return fut
-    elif n == 0:
-      let fut = newCpsVoidFuture()
-      fut.fail(newException(streams.ConnectionClosedError, "Connection closed during write"))
-      return fut
-    else:
-      sent += n
-
-  if sent >= totalLen:
-    return cachedCompletedVoidFuture()
-
-  # Async path: need to wait for writability
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-
-  proc trySend() =
-    while sent < totalLen:
-      let remaining = totalLen - sent
-      let n = send(ts.fd, unsafeAddr data[sent], remaining.cint, 0'i32)
-      if n < 0:
-        let err = osLastError()
-        if err.isWouldBlock():
-          loop.registerWrite(ts.fd, proc() =
-            loop.disarm(ts.fd)
-            trySend()
-          )
-          return
-        else:
-          fut.fail(newException(streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-          return
-      elif n == 0:
-        fut.fail(newException(streams.ConnectionClosedError, "Connection closed during write"))
-        return
-      else:
-        sent += n
-    fut.complete()
-
-  trySend()
-
-  fut.addCallback(proc() =
-    if fut.isCancelled():
-      try: loop.unregister(ts.fd)
-      except Exception: discard
-  )
-  result = fut
-
-proc tcpStreamWriteBorrowed(s: AsyncStream, data: pointer,
-                            totalLen: int): CpsVoidFuture =
-  let ts = TcpStream(s)
-  var sent = 0
-  template currentData(): pointer =
-    cast[pointer](cast[uint](data) + uint(sent))
-
-  while sent < totalLen:
-    let n = send(ts.fd, currentData(), (totalLen - sent).cint, 0'i32)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock(): break
-      return failedVoidFuture(newException(
-        streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-    if n == 0:
-      return failedVoidFuture(newException(
-        streams.ConnectionClosedError, "Connection closed during write"))
-    sent += n
-
-  if sent >= totalLen:
-    return cachedCompletedVoidFuture()
-
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-  proc trySend() =
-    while sent < totalLen:
-      let n = send(ts.fd, currentData(), (totalLen - sent).cint, 0'i32)
-      if n < 0:
-        let err = osLastError()
-        if err.isWouldBlock():
-          loop.registerWrite(ts.fd, proc() =
-            loop.disarm(ts.fd)
-            trySend())
-          return
-        fut.fail(newException(
-          streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-        return
-      if n == 0:
-        fut.fail(newException(
-          streams.ConnectionClosedError, "Connection closed during write"))
-        return
-      sent += n
-    fut.complete()
-  trySend()
-  fut.addCallback(proc() =
-    if fut.isCancelled():
-      try: loop.unregister(ts.fd)
-      except Exception: discard)
-  fut
-
 when defined(posix):
-  proc tcpStreamWritevBorrowed(s: AsyncStream, first: pointer, firstLen: int,
-                               second: pointer,
-                               secondLen: int): CpsVoidFuture =
-    let ts = TcpStream(s)
-    let totalLen = firstLen + secondLen
-    var sent = 0
+  proc writeWaitHandle*(s: TcpStream): SocketHandle =
+    ## Borrow the stream's separate selector handle for write-side waits.
+    ## TLS may wait for either readability or writability here while a read
+    ## is pending on s.fd. The handle is allocated lazily and closed by the
+    ## stream. Raises AsyncIoError if the socket is closed or duplication fails.
+    s.socketWriteHandle()
 
-    template tryWritev(): int =
-      block:
-        var spans: array[2, IOVec]
-        var count = 0
-        if sent < firstLen:
-          spans[count] = IOVec(
-            iov_base: cast[pointer](cast[uint](first) + uint(sent)),
-            iov_len: csize_t(firstLen - sent))
-          inc count
-          spans[count] = IOVec(iov_base: second, iov_len: csize_t(secondLen))
-          inc count
-        else:
-          let secondOffset = sent - firstLen
-          spans[count] = IOVec(
-            iov_base: cast[pointer](cast[uint](second) + uint(secondOffset)),
-            iov_len: csize_t(secondLen - secondOffset))
-          inc count
-        writev(cint(ts.fd), addr spans[0], cint(count))
+proc waitReadable*(s: TcpStream, timeoutMs: int = 0): CpsVoidFuture =
+  ## Wait for input or EOF without consuming bytes. Positive deadlines fail
+  ## with TimeoutError. Only one read or read wait may be pending per socket.
+  ## Keep the stream on its reactor and close it through the stream API.
+  s.waitSocketReadable(timeoutMs)
 
-    while sent < totalLen:
-      let n = tryWritev()
-      if n < 0:
-        let err = osLastError()
-        if err.isWouldBlock(): break
-        return failedVoidFuture(newException(
-          streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-      if n == 0:
-        return failedVoidFuture(newException(
-          streams.ConnectionClosedError, "Connection closed during write"))
-      sent += n
-
-    if sent >= totalLen: return cachedCompletedVoidFuture()
-
-    let fut = newCpsVoidFuture()
-    fut.pinFutureRuntime()
-    let loop = getEventLoop()
-    proc resumeWrite() =
-      while sent < totalLen:
-        let n = tryWritev()
-        if n < 0:
-          let err = osLastError()
-          if err.isWouldBlock():
-            loop.registerWrite(ts.fd, proc() =
-              loop.disarm(ts.fd)
-              resumeWrite())
-            return
-          fut.fail(newException(
-            streams.AsyncIoError, "Write failed: " & osErrorMsg(err)))
-          return
-        if n == 0:
-          fut.fail(newException(
-            streams.ConnectionClosedError, "Connection closed during write"))
-          return
-        sent += n
-      fut.complete()
-    resumeWrite()
-    fut.addCallback(proc() =
-      if fut.isCancelled():
-        try: loop.unregister(ts.fd)
-        except Exception: discard)
-    fut
-else:
+when not defined(posix):
   proc tcpStreamWritevBorrowed(s: AsyncStream, first: pointer, firstLen: int,
                                second: pointer,
                                secondLen: int): CpsVoidFuture {.cps.} =
     ## Windows has no writev; retain borrowed storage and issue both sends.
     if firstLen > 0:
-      await tcpStreamWriteBorrowed(s, first, firstLen)
+      await s.writeBorrowed(first, firstLen)
     if secondLen > 0:
-      await tcpStreamWriteBorrowed(s, second, secondLen)
-
-proc tcpStreamReadInto(s: AsyncStream, buf: pointer, size: int): int =
-  ## Zero-copy read: recv directly into caller's buffer.
-  ## Returns >0 = bytes read, 0 = EOF, -1 = EAGAIN, < -1 = error.
-  let ts = TcpStream(s)
-  let n = recv(ts.fd, buf, size.cint, 0'i32)
-  if n > 0: return n
-  if n == 0: return 0
-  let err = osLastError()
-  if err.isWouldBlock(): return -1
-  return -2
-
-proc tcpStreamWaitReadable(s: AsyncStream): CpsVoidFuture =
-  ## Wait until the socket is readable (data available or EOF).
-  ## Safety: clears any orphaned registration from a prior timed-out read
-  ## (withTimeout can fire without unregistering the fd from the selector).
-  let ts = TcpStream(s)
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
-  when not defined(linux):
-    try: loop.unregister(ts.fd)
-    except Exception: discard
-  loop.registerRead(ts.fd, proc() =
-    loop.disarm(ts.fd)
-    fut.complete()
-  )
-  result = fut
+      await s.writeBorrowed(second, secondLen)
 
 proc tcpStreamClose(s: AsyncStream) =
   let ts = TcpStream(s)
-  try:
-    let loop = getEventLoop()
-    loop.unregister(ts.fd)
-  except Exception:
-    discard
+  ts.closeSocketIo()
   # Half-close write side first: the kernel sends FIN *after* all pending
   # send-buffer data has been transmitted. Without this, close() on a socket
   # with unread receive-buffer data sends TCP RST, which causes the peer
@@ -367,34 +111,27 @@ proc closeImmediately*(ts: TcpStream) =
   if ts.isNil or ts.closed:
     return
   ts.closed = true
-  try:
-    getEventLoop().unregister(ts.fd)
-  except Exception:
-    discard
+  ts.closeSocketIo()
   ts.fd.close()
 
 proc newTcpStream*(fd: SocketHandle, domain: Domain = AF_INET): TcpStream =
   ## Wrap a connected, non-blocking socket fd into a TcpStream.
-  result = TcpStream(
-    fd: fd,
-    domain: domain,
-    closed: false
-  )
-  result.readProc = tcpStreamRead
-  result.writeProc = tcpStreamWrite
-  result.writeBorrowedProc = tcpStreamWriteBorrowed
-  result.writevBorrowedProc = tcpStreamWritevBorrowed
+  result = TcpStream(domain: domain)
+  result.initSocketIo(fd)
+  when not defined(posix):
+    result.writevBorrowedProc = tcpStreamWritevBorrowed
   result.closeProc = tcpStreamClose
-  result.readIntoProc = tcpStreamReadInto
-  result.waitReadableProc = tcpStreamWaitReadable
 
 # ============================================================
 # tcpConnectIp - async TCP connection to a pre-resolved IP
 # ============================================================
 
-proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET): CpsFuture[TcpStream] =
+proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
+                   configureSocket: proc(fd: SocketHandle) {.closure.} = nil): CpsFuture[TcpStream] =
   ## Connect to a pre-resolved IP:port asynchronously. Returns a TcpStream.
   ## Use this when you already have the IP address and want to skip DNS.
+  ## An optional source binding runs before connect(). A failed binding
+  ## closes the new socket and fails this dial without sending a SYN.
   let fut = newCpsFuture[TcpStream]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
@@ -431,10 +168,11 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET): CpsFuture[T
   var sa: Sockaddr_storage
   var saLen: SockLen
   try:
+    if configureSocket != nil: configureSocket(fd)
     saLen = fillSockaddrIp(ip, port, domain, sa)
-  except OSError as e:
+  except CatchableError:
     closePendingFd()
-    fut.fail(newException(streams.AsyncIoError, e.msg))
+    fut.fail(newException(streams.AsyncIoError, getCurrentExceptionMsg()))
     return fut
 
   let res = connect(fd, cast[ptr SockAddr](addr sa), saLen)
@@ -448,6 +186,9 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET): CpsFuture[T
   if errCode.isInProgress():
     writeRegistered = true
     loop.registerWrite(fd, proc() =
+      # A queued readiness hint can outlive cancellation or handoff. Never
+      # unregister a descriptor that now belongs to another operation.
+      if not writeRegistered: return
       writeRegistered = false
       try:
         loop.unregister(fd)
@@ -464,9 +205,11 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET): CpsFuture[T
         closePendingFd()
         fut.fail(newException(streams.AsyncIoError,
           "Connection failed: " & osErrorMsg(OSErrorCode(optVal))))
-      else:
+      elif fut.tryClaimHandoff():
         fdClosed = true
-        fut.complete(newTcpStream(fd, domain))
+        fut.completeHandoff(newTcpStream(fd, domain))
+      else:
+        closePendingFd()
     )
   else:
     closePendingFd()
@@ -483,9 +226,13 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET): CpsFuture[T
 # tcpConnect - async TCP client connection with async DNS
 # ============================================================
 
-proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET): CpsFuture[TcpStream] =
+proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
+                 resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[TcpStream] =
   ## Connect to a remote host:port asynchronously. Resolves the hostname
   ## via the async DNS resolver (with caching), then connects to the IP.
+  ## Each address returned by DNS gets up to `resolvedAddressTimeoutMs`
+  ## before the next address is tried. Literal IPs skip this retry policy.
+  ## Use an outer deadline to limit DNS and all connection attempts together.
   # Short-circuit for IP addresses — skip DNS entirely.
   # Auto-detect IPv6 from the address string so callers don't need to pass AF_INET6.
   if dns.isIpAddress(host):
@@ -496,10 +243,17 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET): CpsFuture[T
   fut.pinFutureRuntime()
 
   let dnsFut = resolve(host, Port(port), domain)
+  var activeConnect: CpsFuture[TcpStream]
+  fut.addCallback(proc() =
+    if fut.isCancelled:
+      if activeConnect != nil: activeConnect.cancel()
+      elif not dnsFut.finished: dnsFut.cancel()
+  )
 
   proc makeDnsCb(df: CpsFuture[seq[string]], rf: CpsFuture[TcpStream],
                  h: string, p: int, d: Domain): proc() {.closure.} =
     result = proc() =
+      if rf.finished: return
       if df.hasError():
         rf.fail(df.getError())
         return
@@ -519,18 +273,21 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET): CpsFuture[T
 
         let ip = ips[idx]
         let connectFut = withTimeout(
-          tcpConnectIp(ip, p, d), TcpConnectPerAddressTimeoutMs)
+          tcpConnectIp(ip, p, d), resolvedAddressTimeoutMs)
+        activeConnect = connectFut
         connectFut.addCallback(proc() =
-          if rf.finished:
-            return
           if connectFut.hasError():
+            if rf.finished: return
             let e = connectFut.getError()
             let msg =
               if e != nil and e.msg.len > 0: e.msg
               else: "connect failed"
             tryIp(idx + 1, ip & " (" & msg & ")")
+          elif rf.tryClaimHandoff():
+            rf.completeHandoff(connectFut.read())
           else:
-            rf.complete(connectFut.read())
+            # The connect succeeded but cancellation won the handoff.
+            connectFut.read().closeImmediately()
         )
 
       tryIp(0, "")
@@ -544,10 +301,12 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET): CpsFuture[T
 
 type
   TcpListener* = ref object
+    pendingAccept: CpsFuture[TcpStream]
     fd*: SocketHandle
     domain: Domain
     closed*: bool
     noDelay: bool
+    persistentAccept: bool
 
   TcpAcceptHandler* = proc(client: TcpStream) {.closure.}
   TcpAcceptErrorHandler* = proc(err: ref CatchableError) {.closure.}
@@ -677,9 +436,15 @@ proc prepareAccepted(listener: TcpListener,
 
 proc accept*(listener: TcpListener): CpsFuture[TcpStream] =
   ## Accept a new connection asynchronously. Returns a TcpStream.
+  if listener.closed:
+    return failedFuture[TcpStream](newException(ConnectionClosedError, "Listener closed"))
+  if listener.persistentAccept or
+      (listener.pendingAccept != nil and not listener.pendingAccept.finished):
+    return failedFuture[TcpStream](newException(AsyncIoError, "Accept already pending"))
   let fut = newCpsFuture[TcpStream]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
+  listener.pendingAccept = fut
 
   proc tryAccept() =
     let clientFd = listener.acceptNative()
@@ -687,15 +452,28 @@ proc accept*(listener: TcpListener): CpsFuture[TcpStream] =
       let err = osLastError()
       if err.isWouldBlock():
         loop.registerRead(listener.fd, proc() =
+          if listener.closed or listener.pendingAccept != fut: return
           loop.disarm(listener.fd)
-          tryAccept()
+          if not fut.finished: tryAccept()
         )
       else:
+        listener.pendingAccept = nil
         fut.fail(newException(streams.AsyncIoError, "Accept failed: " & osErrorMsg(err)))
       return
-    fut.complete(listener.prepareAccepted(clientFd))
+    listener.pendingAccept = nil
+    let client = listener.prepareAccepted(clientFd)
+    if fut.tryClaimHandoff():
+      fut.completeHandoff(client)
+    else:
+      client.closeImmediately()
 
   tryAccept()
+  if not fut.finished:
+    fut.addCallback(proc() =
+      if fut.isCancelled and listener.pendingAccept == fut:
+        listener.pendingAccept = nil
+        if not listener.closed: loop.unregister(listener.fd)
+    )
   result = fut
 
 proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
@@ -712,6 +490,9 @@ proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
   ## `acceptEach`) at a time.
   if listener.isNil or listener.closed:
     raise newException(streams.AsyncIoError, "Cannot accept on a closed listener")
+  if listener.persistentAccept or
+      (listener.pendingAccept != nil and not listener.pendingAccept.finished):
+    raise newException(AsyncIoError, "Accept already pending")
   if onAccept.isNil:
     raise newException(ValueError, "acceptEach requires an accept callback")
 
@@ -749,6 +530,7 @@ proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
           onError(err)
       inc accepted
 
+  listener.persistentAccept = true
   loop.registerRead(listener.fd, queueAccept)
 
 proc close*(listener: TcpListener) =
@@ -761,3 +543,6 @@ proc close*(listener: TcpListener) =
     except Exception:
       discard
     listener.fd.close()
+    let pending = move(listener.pendingAccept)
+    if pending != nil and not pending.finished:
+      pending.fail(newException(ConnectionClosedError, "Listener closed"))

@@ -284,6 +284,91 @@ proc testLockFreeFutures() =
   echo "PASS: Lock-free futures - " & $FutureTestCount & " futures × " &
     $FutureCallbackThreads & " callback threads = " & $actualCallbacks & " callbacks"
 
+proc testSignalWaitRace() =
+  # A local wait may be promoted before a different thread cancels it.
+  # Its original stop signal must be safe to detach on that thread.
+  proc cancelWait(wait: ptr CpsVoidFuture) {.thread.} =
+    {.cast(gcsafe).}: wait[].cancel()
+  let previous = localFutureDefaultEnabled()
+  setLocalFutureDefault(true)
+  let stop = newCpsVoidFuture()
+  var local = sleepOrSignal(60_000, stop)
+  setLocalFutureDefault(previous)
+  local.ensureShared()
+  var canceller: Thread[ptr CpsVoidFuture]
+  createThread(canceller, cancelWait, addr local)
+  joinThread(canceller)
+  doAssert local.isCancelled and not stop.finished
+  stop.complete()
+
+  const count = 2048
+  var signals = newSeq[CpsVoidFuture](count)
+  var waits = newSeq[CpsVoidFuture](count)
+  futCallbacksFired.store(0, moRelaxed)
+  when defined(cpsRuntimeStats):
+    let before = getRuntimeStats()
+  for i in 0 ..< count:
+    signals[i] = newCpsVoidFuture()
+    waits[i] = sleepOrSignal(60_000, signals[i])
+    if i mod 2 == 0:
+      signals[i].addCallback(proc() =
+        discard futCallbacksFired.fetchAdd(1, moRelaxed))
+
+  # Cancellation may detach its own callback while another thread adds
+  # a listener or claims the stack. Every other listener must survive.
+  let arg = FutureTestArg(
+    futures: cast[ptr UncheckedArray[CpsVoidFuture]](addr signals[0]),
+    count: count)
+  var adder, evens, odds: Thread[FutureTestArg]
+  createThread(adder, futureCallbackAdder, arg)
+  createThread(evens, futureCompleter, arg)
+  createThread(odds, futureCompleter2, arg)
+  for wait in waits: wait.cancel()
+  joinThread(adder)
+  joinThread(evens)
+  joinThread(odds)
+  for wait in waits:
+    doAssert wait.finished and (wait.isCancelled or not wait.hasError)
+  doAssert futCallbacksFired.load(moAcquire) == count + count div 2
+  let loop = getEventLoop()
+  discard loop.poll()
+  doAssert loop.pendingTimerCount() == 0
+  when defined(cpsRuntimeStats):
+    let stats = getRuntimeStats()
+    doAssert stats.callbackNodesAllocated - before.callbackNodesAllocated ==
+      stats.callbackNodesFreed - before.callbackNodesFreed
+  echo "PASS: Signal wait cancellation preserves racing listeners"
+
+proc testCallbackProducerExit() =
+  # Drain on a fresh thread after the registering thread has exited. The OS
+  # may reuse its thread-local allocator address. Keep the futures themselves
+  # on the main thread and use callbacks without captured environments.
+  const count = 512
+  var futures = newSeq[CpsVoidFuture](count)
+  for fut in futures.mitems:
+    fut = newCpsVoidFuture()
+  let arg = FutureTestArg(
+    futures: cast[ptr UncheckedArray[CpsVoidFuture]](addr futures[0]),
+    count: count)
+  proc register(arg: FutureTestArg) {.thread.} =
+    {.cast(gcsafe).}:
+      for i in 0 ..< arg.count:
+        for _ in 1 .. FutureCallbackThreads:
+          arg.futures[i].addCallback(proc() =
+            discard futCallbacksFired.fetchAdd(1, moRelaxed))
+  proc drain(arg: FutureTestArg) {.thread.} =
+    {.cast(gcsafe).}:
+      for i in 0 ..< arg.count:
+        arg.futures[i].complete()
+  futCallbacksFired.store(0, moRelaxed)
+  var worker: Thread[FutureTestArg]
+  createThread(worker, register, arg)
+  joinThread(worker)
+  createThread(worker, drain, arg)
+  joinThread(worker)
+  doAssert futCallbacksFired.load(moAcquire) == count * FutureCallbackThreads
+  echo "PASS: callback storage outlives the registering thread"
+
 # ============================================================
 # Lock-free futures: typed CpsFuture[int]
 # ============================================================
@@ -519,6 +604,8 @@ testMpscQueue()
 testMpscRing()
 testChaseLevDeque()
 testLockFreeFutures()
+testSignalWaitRace()
+testCallbackProducerExit()
 testTypedFutures()
 testCancelRace()
 testTerminalMixRace()

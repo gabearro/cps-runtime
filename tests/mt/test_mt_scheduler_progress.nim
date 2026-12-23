@@ -1,0 +1,153 @@
+## Progress guarantees for stealing, bounded injection and blocking shutdown.
+## All gates use unmanaged atomics to keep the fixtures valid under ARC/ORC.
+import std/[atomics, os, monotimes, times]
+import cps/mt
+
+template waitFor(condition: untyped) =
+  block:
+    let deadline = getMonoTime() + initDuration(seconds = 3)
+    while not (condition) and getMonoTime() < deadline:
+      sleep(1)
+    doAssert condition
+
+var workReady, releaseOwners: Atomic[bool]
+var stolen: Atomic[bool]
+
+proc setupSteal(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  if worker == 0:
+    waitFor releaseOwners.load(moAcquire)
+  elif worker == 1:
+    # First victim of worker 1 is worker 2 with the scheduler's fixed seed.
+    waitFor workReady.load(moAcquire)
+
+proc offerWork(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let sched {.cursor.} = cast[Scheduler](ctx)
+    sched.schedule(proc() {.gcsafe.} =
+      stolen.store(currentWorkerId == 1, moRelease))
+    workReady.store(true, moRelease)
+    waitFor releaseOwners.load(moAcquire)
+
+proc testSteal() =
+  let rt = newCurrentThreadRuntime()
+  let sched = newScheduler(rt, 3, reactorSetup = setupSteal, pinWorkers = false)
+  doAssert sched.schedulePinnedCall(2, offerWork, cast[pointer](sched))
+  waitFor stolen.load(moAcquire)
+  releaseOwners.store(true, moRelease)
+  sched.shutdownScheduler()
+  echo "PASS: an idle worker considers every victim before parking"
+
+var ownersReady, sent, callbacks, localRuns: Atomic[int]
+
+proc rendezvous() {.gcsafe.} =
+  discard callbacks.fetchAdd(1, moAcquireRelease)
+  waitFor callbacks.load(moAcquire) == 2
+
+proc fillAndSend(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let sched {.cursor.} = cast[Scheduler](ctx)
+    # Fill this worker's 16 local slots and both injection ring slots.
+    for i in 0 ..< 18:
+      doAssert sched.schedulePinned(worker, proc() {.gcsafe.} =
+        discard localRuns.fetchAdd(1, moRelease))
+    discard ownersReady.fetchAdd(1, moAcquireRelease)
+    waitFor ownersReady.load(moAcquire) == 2
+    # Each worker invokes a callback from the other worker before draining
+    # either ring. Returning the closure must never wait for the other worker.
+    doAssert sched.schedulePinned(1 - worker, rendezvous)
+    discard sent.fetchAdd(1, moAcquireRelease)
+    waitFor sent.load(moAcquire) == 2
+
+proc testRemoteRelease() =
+  let rt = newCurrentThreadRuntime()
+  let sched = newScheduler(rt, 2, maxGlobalQueue = 4, pinWorkers = false)
+  for worker in 0..1:
+    doAssert sched.schedulePinnedCall(worker, fillAndSend, cast[pointer](sched))
+  waitFor localRuns.load(moAcquire) == 36
+  sched.shutdownScheduler()
+  echo "PASS: remote closure returns progress when both injection rings are full"
+
+var callbacksRun, cpuAt: Atomic[int]
+var schedulerPtr: pointer
+
+proc repeatPinned() {.gcsafe.} =
+  if callbacksRun.fetchAdd(1, moAcquireRelease) < 10_000:
+    {.cast(gcsafe).}:
+      let scheduler {.cursor.} = cast[Scheduler](schedulerPtr)
+      doAssert scheduler.schedulePinned(0, repeatPinned)
+
+proc startPinnedChain() {.gcsafe.} =
+  {.cast(gcsafe).}:
+    let scheduler {.cursor.} = cast[Scheduler](schedulerPtr)
+    scheduler.schedule(proc() {.gcsafe.} =
+      cpuAt.store(callbacksRun.load(moAcquire), moRelease))
+    doAssert scheduler.schedulePinned(0, repeatPinned)
+
+proc testCpuProgress() =
+  let rt = newCurrentThreadRuntime()
+  let sched = newScheduler(rt, 1, pinWorkers = false)
+  schedulerPtr = cast[pointer](sched)
+  cpuAt.store(-1, moRelaxed)
+  sched.schedule(startPinnedChain)
+  waitFor callbacksRun.load(moAcquire) == 10_001
+  sched.shutdownScheduler()
+  doAssert cpuAt.load(moAcquire) in 0 ..< 10_000
+  echo "PASS: a self-rescheduling callback cannot starve the CPU deque"
+
+var started, rejected, stopped: Atomic[bool]
+
+proc submitDuringShutdown() {.gcsafe.} =
+  {.cast(gcsafe).}:
+    let rt {.cursor.} = cast[CpsRuntime](currentRuntimePointer())
+    started.store(true, moRelease)
+    # A rejected callback signals that the scheduler has begun joining us.
+    while rt.pinnedCallbackDispatcher(currentWorkerId, proc() {.closure.} = discard):
+      sleep(1)
+    try:
+      discard spawnBlocking(proc(): int {.gcsafe.} = 42)
+    except ValueError:
+      rejected.store(true, moRelease)
+
+proc shutdownWithSubmission() {.thread.} =
+  {.cast(gcsafe).}:
+    let rt = newMultiThreadRuntime(numWorkers = 1, numBlockingThreads = 1, pinWorkers = false)
+    doAssert rt.pinnedCallbackDispatcher(0, submitDuringShutdown)
+    waitFor started.load(moAcquire)
+    rt.shutdownMtRuntime()
+    stopped.store(true, moRelease)
+
+proc testShutdown() =
+  var owner: Thread[void]
+  createThread(owner, shutdownWithSubmission)
+  waitFor stopped.load(moAcquire)
+  joinThread(owner)
+  doAssert rejected.load(moAcquire)
+  echo "PASS: shutdown rejects late blocking submissions without deadlocking"
+
+var pollStarted, pollStopped: Atomic[bool]
+
+proc alwaysReady(ctx: pointer, worker: int): bool {.nimcall, gcsafe.} =
+  pollStarted.store(true, moRelease)
+  true
+
+proc shutdownWithReadyReactor() {.thread.} =
+  {.cast(gcsafe).}:
+    let rt = newCurrentThreadRuntime()
+    let sched = newScheduler(rt, 1, reactorPollNow = alwaysReady, pinWorkers = false)
+    waitFor pollStarted.load(moAcquire)
+    sched.shutdownScheduler()
+    pollStopped.store(true, moRelease)
+
+proc testReactorShutdown() =
+  var owner: Thread[void]
+  createThread(owner, shutdownWithReadyReactor)
+  waitFor pollStopped.load(moAcquire)
+  joinThread(owner)
+  echo "PASS: an always-ready reactor cannot delay scheduler shutdown forever"
+
+when isMainModule:
+  testSteal()
+  testRemoteRelease()
+  testCpuProgress()
+  testShutdown()
+  testReactorShutdown()

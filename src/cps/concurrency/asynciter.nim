@@ -141,7 +141,7 @@ proc filterProducer[T](sender: Sender[T], iter: AsyncIterator[T],
     let item: Option[T] = await iter.next()
     if item.isNone:
       return
-    let value = item.get()
+    let value: T = item.get()
     if pred(value):
       await sender.emit(move(value))
 

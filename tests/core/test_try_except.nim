@@ -488,5 +488,120 @@ block testNestedIfAwaitInTryWithAwaitHandlerError:
   assert result2 == -1, "Expected -1 (handler), got: " & $result2
   echo "PASS: nested if-with-await in try, error routed to await-handler"
 
+block testSynchronousFailureOutsideHandler:
+  proc parse(reply: string): int =
+    raise newException(ValueError, reply)
+
+  proc readReply(source: CpsFuture[string]): CpsFuture[int] {.cps, nosinks.} =
+    var reply: string
+    try:
+      reply = await source
+    except IOError:
+      return -1
+    # The transport handler no longer applies when the parser runs.
+    return parse(reply)
+
+  proc observe(request: CpsFuture[int]): CpsFuture[string] {.cps.} =
+    try:
+      discard await request
+    except ValueError as err:
+      return err.msg
+    return "unexpected success"
+
+  proc beforeAwait(gate: CpsVoidFuture): CpsVoidFuture {.cps.} =
+    discard parse("early")
+    await gate
+
+  let source = newCpsFuture[string]()
+  let pending = readReply(source)
+  let observed = observe(pending)
+  doAssert not pending.finished and not observed.finished
+  source.complete("refused")
+  doAssert pending.finished and pending.hasError
+  doAssert observed.finished and observed.read() == "refused"
+
+  let immediate = readReply(source)
+  doAssert immediate.finished and immediate.hasError
+  doAssert observe(immediate).read() == "refused"
+  let early = beforeAwait(newCpsVoidFuture())
+  doAssert early.finished and early.hasError
+  doAssert early.getError of ValueError and early.getError.msg == "early"
+  echo "PASS: Synchronous failures settle CPS futures before and after suspension"
+
+block testNestedAwaitHandlers:
+  proc classify(source: CpsVoidFuture): CpsFuture[string] {.cps.} =
+    try:
+      try:
+        await source
+        raise newException(IOError, "after read")
+      except ValueError as inner:
+        if inner.msg == "replace":
+          raise newException(IOError, "replacement")
+        if inner.msg == "rethrow":
+          raise
+        return "inner"
+    except ValueError as outside:
+      return "outer " & outside.msg
+    except IOError as io:
+      return "io " & io.msg
+
+  proc expect(source: CpsVoidFuture, expected: string) =
+    let response = classify(source)
+    if not response.finished:
+      runCps(cpsYield())
+    doAssert response.finished, "exception escaped the resume callback"
+    doAssert response.read() == expected
+
+  expect(failedVoidFuture(newException(ValueError, "match")), "inner")
+  expect(failedVoidFuture(newException(ValueError, "replace")), "io replacement")
+  expect(failedVoidFuture(newException(IOError, "outer")), "io outer")
+  let deferred = newCpsVoidFuture()
+  scheduleCallback(proc() = deferred.fail(newException(ValueError, "rethrow")))
+  expect(deferred, "outer rethrow")
+  expect(cpsYield(), "io after read")
+  echo "PASS: Nested handlers retain their own exception and resume scope"
+
+block testReraiseAcrossSuspendedHandler:
+  proc recover(gate: CpsVoidFuture): CpsFuture[string] {.cps.} =
+    try:
+      try:
+        await failedVoidFuture(newException(ValueError, "original"))
+      except ValueError, IOError:
+        await gate
+        raise
+    except ValueError as original:
+      await cpsYield()
+      return original.msg
+    except IOError as replacement:
+      await cpsYield()
+      return replacement.msg
+    return "unreachable"
+
+  doAssert runCps(recover(cpsYield())) == "original"
+  let deferred = newCpsVoidFuture()
+  let pending = recover(deferred)
+  scheduleCallback(proc() = deferred.fail(newException(IOError, "replacement")))
+  doAssert runCps(pending) == "replacement"
+  echo "PASS: Suspended handlers reraise their own error or propagate a new one"
+
+block testLoopExitFromAwaitHandler:
+  proc poll(source: CpsVoidFuture): CpsFuture[int] {.cps.} =
+    var attempts = 0
+    while attempts < 3:
+      inc attempts
+      try:
+        await source
+      except IOError:
+        if attempts == 1: continue
+        break
+      return -1
+    return attempts
+
+  let failed = newCpsVoidFuture()
+  let pending = poll(failed)
+  scheduleCallback(proc() = failed.fail(newException(IOError, "closed")))
+  doAssert runCps(pending) == 2
+  echo "PASS: Delayed failure handlers can continue and break the enclosing loop"
+
 echo ""
 echo "All try/except tests passed!"

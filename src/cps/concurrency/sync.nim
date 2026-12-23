@@ -31,12 +31,19 @@ template withOptLock(lock: var SpinLock, mt: bool, body: untyped) =
   else:
     body
 
-proc popLiveWaiter(waiters: var Deque[CpsVoidFuture]): CpsVoidFuture {.inline.} =
-  ## Pop and return the first non-finished waiter, or nil if none remain.
+proc claimNextWaiter(waiters: var Deque[CpsVoidFuture]): CpsVoidFuture {.inline.} =
+  ## Reserve the permit for the oldest waiter whose cancellation has not won.
   while waiters.len > 0:
     let candidate = waiters.popFirst()
-    if not candidate.finished:
+    if candidate.tryClaimHandoff():
       return candidate
+
+proc newWaiter(mt: bool): CpsVoidFuture {.inline.} =
+  # A release, close or cancellation check can happen on a different worker
+  # as soon as the waiter is published in the queue.
+  result = newCpsVoidFuture()
+  if mt:
+    result.ensureShared()
 
 type
   SyncClosed* = object of CatchableError
@@ -47,7 +54,7 @@ type
 # ============================================================
 
 type
-  AsyncSemaphore* = ref object
+  AsyncSemaphore* = ref object of PermitSource
     ## A counting semaphore for limiting concurrent access.
     ## Waiters are served in FIFO order.
     permits: int
@@ -57,10 +64,13 @@ type
     lock: SpinLock
     mtEnabled: bool
 
+proc returnSemaphorePermit(source: PermitSource)
+
 proc newAsyncSemaphore*(permits: int): AsyncSemaphore =
   ## Create a new semaphore with the given number of permits.
   assert permits > 0, "Semaphore permits must be positive"
   result = AsyncSemaphore(
+    returnPermit: returnSemaphorePermit,
     permits: permits,
     maxPermits: permits,
     waiters: initDeque[CpsVoidFuture](),
@@ -79,8 +89,10 @@ proc acquire*(sem: AsyncSemaphore): CpsVoidFuture =
       return failedVoidFuture(newException(SyncClosed, "Semaphore is closed"))
     if sem.permits > 0:
       dec sem.permits
-      return completedVoidFuture()
-    result = newCpsVoidFuture()
+      result = completedVoidFuture()
+      result.grantPermit(sem)
+      return
+    result = newWaiter(sem.mtEnabled)
     sem.waiters.addLast(result)
 
 proc release*(sem: AsyncSemaphore) =
@@ -89,20 +101,24 @@ proc release*(sem: AsyncSemaphore) =
   ## Otherwise, the permit count is incremented.
   var waiter: CpsVoidFuture
   withOptLock(sem.lock, sem.mtEnabled):
-    waiter = popLiveWaiter(sem.waiters)
+    waiter = claimNextWaiter(sem.waiters)
     if waiter.isNil:
       inc sem.permits
       assert sem.permits <= sem.maxPermits,
         "Released more permits than maximum (" & $sem.maxPermits & ")"
   # Complete outside lock to avoid callback re-entrancy under spinlock
   if not waiter.isNil:
-    complete(waiter)
+    waiter.grantPermit(sem)
+    completeHandoff(waiter)
+
+proc returnSemaphorePermit(source: PermitSource) =
+  release(AsyncSemaphore(source))
 
 proc tryAcquire*(sem: AsyncSemaphore): bool =
   ## Try to acquire a permit without blocking.
-  ## Returns true if a permit was acquired, false otherwise.
+  ## Returns false if the semaphore is closed or no permit is available.
   withOptLock(sem.lock, sem.mtEnabled):
-    if sem.permits > 0:
+    if not sem.closed and sem.permits > 0:
       dec sem.permits
       return true
     return false
@@ -131,7 +147,7 @@ proc close*(sem: AsyncSemaphore) =
 # ============================================================
 
 type
-  AsyncMutex* = ref object
+  AsyncMutex* = ref object of PermitSource
     ## An async-aware mutual exclusion lock.
     ## Only one task can hold the lock at a time.
     ## Waiters are served in FIFO order.
@@ -141,9 +157,12 @@ type
     lock: SpinLock
     mtEnabled: bool
 
+proc returnMutexPermit(source: PermitSource)
+
 proc newAsyncMutex*(): AsyncMutex =
   ## Create a new unlocked mutex.
   result = AsyncMutex(
+    returnPermit: returnMutexPermit,
     locked: false,
     waiters: initDeque[CpsVoidFuture](),
     closed: false,
@@ -160,8 +179,10 @@ proc lock*(m: AsyncMutex): CpsVoidFuture =
       return failedVoidFuture(newException(SyncClosed, "Mutex is closed"))
     if not m.locked:
       m.locked = true
-      return completedVoidFuture()
-    result = newCpsVoidFuture()
+      result = completedVoidFuture()
+      result.grantPermit(m)
+      return
+    result = newWaiter(m.mtEnabled)
     m.waiters.addLast(result)
 
 proc unlock*(m: AsyncMutex) =
@@ -172,12 +193,16 @@ proc unlock*(m: AsyncMutex) =
   withOptLock(m.lock, m.mtEnabled):
     if not m.locked:
       raise newException(ValueError, "Mutex is not locked")
-    waiter = popLiveWaiter(m.waiters)
+    waiter = claimNextWaiter(m.waiters)
     if waiter.isNil:
       m.locked = false
   # Complete outside lock — lock transfers directly to next waiter
   if not waiter.isNil:
-    complete(waiter)
+    waiter.grantPermit(m)
+    completeHandoff(waiter)
+
+proc returnMutexPermit(source: PermitSource) =
+  unlock(AsyncMutex(source))
 
 proc tryUnlock*(m: AsyncMutex): bool =
   ## Try to release the mutex. Returns true if the mutex was locked and
@@ -187,18 +212,19 @@ proc tryUnlock*(m: AsyncMutex): bool =
   withOptLock(m.lock, m.mtEnabled):
     if not m.locked:
       return false
-    waiter = popLiveWaiter(m.waiters)
+    waiter = claimNextWaiter(m.waiters)
     if waiter.isNil:
       m.locked = false
     result = true
   if not waiter.isNil:
-    complete(waiter)
+    waiter.grantPermit(m)
+    completeHandoff(waiter)
 
 proc tryLock*(m: AsyncMutex): bool =
   ## Try to acquire the mutex without blocking.
-  ## Returns true if the lock was acquired, false otherwise.
+  ## Returns false if the mutex is closed or already locked.
   withOptLock(m.lock, m.mtEnabled):
-    if not m.locked:
+    if not m.closed and not m.locked:
       m.locked = true
       return true
     return false
@@ -255,7 +281,7 @@ proc wait*(ev: AsyncEvent): CpsVoidFuture =
       return failedVoidFuture(newException(SyncClosed, "Event is closed"))
     if ev.flag:
       return completedVoidFuture()
-    result = newCpsVoidFuture()
+    result = newWaiter(ev.mtEnabled)
     ev.waiters.add(result)
 
 proc set*(ev: AsyncEvent) =

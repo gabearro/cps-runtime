@@ -5,6 +5,10 @@ import cps/transform
 import cps/eventloop
 import cps/io/streams
 import cps/io/tcp
+import cps/io/buffered
+when defined(posix):
+  from std/posix import TLinger, SO_LINGER, setsockopt, ECONNRESET
+  from std/os import osErrorMsg, OSErrorCode
 import std/nativesockets
 when defined(linux):
   from std/posix import Sockaddr_in, getsockname, SockLen, fcntl, F_GETFL,
@@ -53,6 +57,29 @@ block testTcpEcho:
   assert clientGot == "hello tcp", "Client should have received echo, got '" & clientGot & "'"
   listener.close()
   echo "PASS: TCP echo server"
+
+when defined(posix):
+  block testBufferedTcpFailure:
+    let listener = tcpListen("127.0.0.1", 0)
+    let accepting = listener.accept()
+    let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+    let server = runCps(accepting)
+    let br = newBufferedReader(client)
+    let pending = br.readExact(68)
+    doAssert not pending.finished
+    let concurrent = newBufferedReader(client).fillBuffer()
+    doAssert concurrent.finished and concurrent.getError().msg == "Read already pending"
+    var linger = TLinger(l_onoff: 1, l_linger: 0)
+    doAssert setsockopt(server.fd, SOL_SOCKET, SO_LINGER, addr linger, sizeof(linger).SockLen) == 0
+    server.closeImmediately()
+    while not pending.finished: getEventLoop().tick()
+    doAssert pending.hasError and pending.getError().msg ==
+      "Read failed: " & osErrorMsg(OSErrorCode(ECONNRESET))
+    client.closeImmediately()
+    let closed = br.fillBuffer()
+    doAssert closed.finished and closed.getError() of ConnectionClosedError
+    listener.close()
+    echo "PASS: overlapping reads, TCP resets and local closure are distinguishable"
 
 when defined(linux):
   block testDeferredAcceptOption:
@@ -237,5 +264,89 @@ block testPersistentAcceptCallback:
     assert fut.finished and not fut.hasError()
   listener.close()
   echo "PASS: persistent TCP accept callback"
+
+block testTimedReadiness:
+  let listener = tcpListen("127.0.0.1", 0)
+  let accepting = listener.accept()
+  let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+  let server = runCps(accepting)
+  let expired = server.waitReadable(30)
+  doAssert server.waitReadable(1000).getError() of AsyncIoError
+  doAssert server.AsyncStream.read(1).getError() of AsyncIoError
+  runCps(expired)
+  doAssert expired.hasError and expired.getError() of streams.TimeoutError
+  let ready = server.waitReadable(1000)
+  runCps(client.AsyncStream.write("after timeout"))
+  runCps(ready)
+  doAssert not ready.hasError
+  doAssert runCps(server.AsyncStream.read(32)) == "after timeout"
+  # A cancelled wait must not disarm its successor when its deadline arrives.
+  let previous = server.waitReadable(15)
+  previous.cancel()
+  let next = server.waitReadable(1000)
+  runCps(cpsSleep(30))
+  doAssert not next.finished
+  runCps(client.AsyncStream.write("again"))
+  runCps(next)
+  doAssert not next.hasError
+  doAssert runCps(server.AsyncStream.read(32)) == "again"
+  # A later request can specify a shorter interval than the previous one.
+  let shorter = server.waitReadable(20)
+  runCps(shorter)
+  doAssert shorter.hasError and shorter.getError() of streams.TimeoutError
+  let eof = server.waitReadable(1000)
+  client.AsyncStream.close()
+  runCps(eof)
+  doAssert not eof.hasError
+  doAssert runCps(server.AsyncStream.read(32)).len == 0
+  server.AsyncStream.close()
+  listener.close()
+  doAssert server.waitReadable(50).hasError()
+  echo "PASS: TCP readiness deadline, cancellation, rearm and EOF"
+
+block testReadinessHookAndClose:
+  let listener = tcpListen("127.0.0.1", 0)
+  let accepting = listener.accept()
+  let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+  let server = runCps(accepting)
+  let builtin = server.waitReadableProc
+  server.waitReadableProc = proc(s: AsyncStream): CpsVoidFuture =
+    completedVoidFuture()
+  let custom = server.waitReadable(50)
+  doAssert custom.finished and not custom.hasError
+  server.waitReadableProc = builtin
+  let blocked = server.waitReadable(1000)
+  doAssert not blocked.finished
+  server.closeImmediately()
+  doAssert blocked.finished and blocked.getError() of ConnectionClosedError
+  client.AsyncStream.close()
+  listener.close()
+  doAssert getEventLoop().userIoHandleCount == 0
+  echo "PASS: TCP readiness honors custom hooks and fails on close"
+
+when defined(nimAllocStats) and defined(posix):
+  block testImmediateWriteAllocations:
+    # Exercise all three APIs. A writable socket needs neither a closure
+    # nor a copy of the input to prepare for possible backpressure.
+    let listener = tcpListen("127.0.0.1", 0)
+    let accepted = listener.accept()
+    let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+    let peer = runCps(accepted)
+    let stream = client.AsyncStream
+    let a = "first"
+    let b = "last"
+    stream.write("!").read()
+    let before = getAllocStats()
+    stream.write(a).read()
+    stream.writeBorrowed(unsafeAddr b[0], b.len).read()
+    stream.writevBorrowed(unsafeAddr a[0], a.len, unsafeAddr b[0], b.len).read()
+    let cost = getAllocStats() - before
+    doAssert cost == default(AllocStats), "synchronous writes allocated " & $cost
+    let buf = newBufferedReader(peer.AsyncStream)
+    doAssert runCps(buf.readExact(19)) == "!firstlastfirstlast"
+    client.closeImmediately()
+    peer.closeImmediately()
+    listener.close()
+    echo "PASS: Immediate owned and borrowed socket writes allocate nothing"
 
 echo "All TCP tests passed!"

@@ -7,7 +7,7 @@ import cps/io/streams
 import cps/io/udp
 import std/nativesockets
 from std/posix import Sockaddr_in, Sockaddr_storage, getsockname, getsockopt,
-                      SockLen, SOL_SOCKET, SO_REUSEPORT
+                      SockLen, SOL_SOCKET, SO_REUSEPORT, pipe, read, write, close
 
 # Helper: get the port assigned to a bound UDP socket
 proc getBoundPort(sock: UdpSocket): int =
@@ -219,6 +219,108 @@ block testOnRecv:
   receiver.close()
   sender.close()
   echo "PASS: onRecv persistent callback"
+
+proc testReceiveFairness(bounded: bool) =
+  # Replenish an initial backlog. The command pipe and a ready task must
+  # both get a turn before the first backlog has been processed.
+  const Limit = 8
+  const Initial = 4 * Limit
+  const Total = 257
+  let loop = getEventLoop()
+  let receiver = newUdpSocket()
+  receiver.bindAddr("127.0.0.1", 0)
+  let port = receiver.getBoundPort()
+  let sender = newUdpSocket()
+  var fds: array[2, cint]
+  doAssert posix.pipe(fds) == 0
+  var received, pipeAt, readyAt: int
+  var ok = true
+  loop.registerRead(fds[0], proc() =
+    var command: char
+    let n = posix.read(fds[0], addr command, 1)
+    if n != 1 or command != 'q': ok = false
+    pipeAt = received
+    loop.unregister(fds[0])
+  )
+  proc receive(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+    if data != $received: ok = false
+    inc received
+    if received == 1:
+      var command = 'q'
+      if posix.write(fds[1], addr command, 1) != 1: ok = false
+      loop.scheduleCallback(proc() = readyAt = received)
+    let next = received + Initial - 1
+    if next < Total and not sender.trySendToAddr($next, "127.0.0.1", port):
+      ok = false
+    if received == 3:
+      raise newException(ValueError, "one failed callback still uses one packet of the budget")
+
+  if bounded:
+    receiver.onRecvBurst(64, Limit, receive)
+  else:
+    receiver.onRecv(64, receive)
+  for i in 0 ..< Initial:
+    doAssert sender.trySendToAddr($i, "127.0.0.1", port)
+  for i in 0 ..< 10000:
+    discard loop.poll()
+    if received == Total and pipeAt > 0 and readyAt > 0: break
+  doAssert ok and received == Total
+  if bounded:
+    doAssert readyAt in 1 .. Limit
+    doAssert pipeAt in 1 .. 2 * Limit
+  else:
+    doAssert readyAt >= Initial and pipeAt >= Initial
+  receiver.close()
+  sender.close()
+  discard posix.close(fds[0])
+  discard posix.close(fds[1])
+
+testReceiveFairness(false)
+testReceiveFairness(true)
+echo "PASS: bounded UDP drains yield to commands while onRecv still drains to empty"
+
+block testBurstEnd:
+  let receiver = newUdpSocket()
+  receiver.bindAddr("127.0.0.1", 0)
+  let sender = newUdpSocket()
+  let port = receiver.getBoundPort()
+  var received = 0
+  var ends: seq[int]
+  proc receive(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+    inc received
+    if received == 2: raise newException(ValueError, "last callback in batch")
+    if received == 4: receiver.close()
+  proc finish() =
+    ends.add(received)
+    if ends.len == 1: raise newException(ValueError, "still rearm the socket")
+  receiver.onRecvBurst(64, 2, receive, finish)
+  for i in 1 .. 3:
+    doAssert sender.trySendToAddr($i, "127.0.0.1", port)
+  for i in 0 ..< 32: discard getEventLoop().poll()
+  doAssert ends == @[2, 3] # budget reached, then socket drained
+  for i in 4 .. 5:
+    doAssert sender.trySendToAddr($i, "127.0.0.1", port)
+  for i in 0 ..< 32: discard getEventLoop().poll()
+  doAssert ends == @[2, 3, 4] and receiver.closed
+  sender.close()
+  echo "PASS: UDP burst completion runs once at the limit, drain and close"
+
+block testCloseDuringBurst:
+  let receiver = newUdpSocket()
+  receiver.bindAddr("127.0.0.1", 0)
+  let port = receiver.getBoundPort()
+  let sender = newUdpSocket()
+  var received = 0
+  receiver.onRecvBurst(64, 4, proc(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+    inc received
+    receiver.close()
+  )
+  doAssert sender.trySendToAddr("a", "127.0.0.1", port)
+  doAssert sender.trySendToAddr("b", "127.0.0.1", port)
+  for i in 0 ..< 32: discard getEventLoop().poll()
+  doAssert received == 1 and receiver.closed
+  sender.close()
+  echo "PASS: closing a UDP receiver during a burst stops callbacks and rearming"
 
 # Borrowed receive and byte-sequence send avoid intermediate string copies.
 block testBorrowedRecvAndByteSend:

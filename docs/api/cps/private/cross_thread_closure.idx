@@ -10,3 +10,6 @@ nim	prepareCrossThreadClosure	cps/private/cross_thread_closure.html#prepareCross
 nim	takeClosureTask	cps/private/cross_thread_closure.html#takeClosureTask,T	proc takeClosureTask[T](cb: var T): OwnedClosureTask		44
 nim	runClosureTask	cps/private/cross_thread_closure.html#runClosureTask,OwnedClosureTask,typedesc[T]	proc runClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		51
 nim	releaseClosureTask	cps/private/cross_thread_closure.html#releaseClosureTask,OwnedClosureTask,typedesc[T]	proc releaseClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		59
+nim	RemoteBorrow	cps/private/cross_thread_closure.html#RemoteBorrow	object RemoteBorrow		68
+nim	withRemoteBorrow	cps/private/cross_thread_closure.html#withRemoteBorrow.t,RemoteBorrow,untyped	template withRemoteBorrow(scope: var RemoteBorrow; body: untyped)		75
+nim	borrowUntilPinnedReturn	cps/private/cross_thread_closure.html#borrowUntilPinnedReturn,int	proc borrowUntilPinnedReturn(owner: int): bool		84

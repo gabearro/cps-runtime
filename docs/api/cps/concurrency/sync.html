@@ -59,8 +59,8 @@
     <summary><a class="reference reference-toplevel" href="#7" id="57">Types</a></summary>
     <ul class="simple simple-toc-section">
       <li><a class="reference" href="#AsyncEvent" title="AsyncEvent = ref object">AsyncEvent</a></li>
-<li><a class="reference" href="#AsyncMutex" title="AsyncMutex = ref object">AsyncMutex</a></li>
-<li><a class="reference" href="#AsyncSemaphore" title="AsyncSemaphore = ref object">AsyncSemaphore</a></li>
+<li><a class="reference" href="#AsyncMutex" title="AsyncMutex = ref object of PermitSource">AsyncMutex</a></li>
+<li><a class="reference" href="#AsyncSemaphore" title="AsyncSemaphore = ref object of PermitSource">AsyncSemaphore</a></li>
 <li><a class="reference" href="#SyncClosed" title="SyncClosed = object of CatchableError">SyncClosed</a></li>
 
     </ul>
@@ -195,7 +195,7 @@
   </dd>
 </div>
 <div id="AsyncMutex">
-  <dt><pre><a href="sync.html#AsyncMutex"><span class="Identifier">AsyncMutex</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="sync.html#AsyncMutex"><span class="Identifier">AsyncMutex</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a></pre></dt>
   <dd>
     
     An async-aware mutual exclusion lock. Only one task can hold the lock at a time. Waiters are served in FIFO order.
@@ -203,7 +203,7 @@
   </dd>
 </div>
 <div id="AsyncSemaphore">
-  <dt><pre><a href="sync.html#AsyncSemaphore"><span class="Identifier">AsyncSemaphore</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="sync.html#AsyncSemaphore"><span class="Identifier">AsyncSemaphore</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a></pre></dt>
   <dd>
     
     A counting semaphore for limiting concurrent access. Waiters are served in FIFO order.
@@ -226,8 +226,8 @@
   <dl class="item">
     <div id="acquire-procs-all">
   <div id="acquire,AsyncSemaphore">
-  <dt><pre><span class="Keyword">proc</span> <a href="#acquire%2CAsyncSemaphore"><span class="Identifier">acquire</span></a><span class="Other">(</span><span class="Identifier">sem</span><span class="Other">:</span> <a href="sync.html#AsyncSemaphore"><span class="Identifier">AsyncSemaphore</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#acquire%2CAsyncSemaphore"><span class="Identifier">acquire</span></a><span class="Other">(</span><span class="Identifier">sem</span><span class="Other">:</span> <a href="sync.html#AsyncSemaphore"><span class="Identifier">AsyncSemaphore</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Acquire a permit from the semaphore. If a permit is available, returns a pre-completed future (zero overhead). Otherwise, the returned future blocks until a permit is released.
@@ -312,7 +312,8 @@
 </div>
 <div id="lock-procs-all">
   <div id="lock,AsyncMutex">
-  <dt><pre><span class="Keyword">proc</span> <a href="#lock%2CAsyncMutex"><span class="Identifier">lock</span></a><span class="Other">(</span><span class="Identifier">m</span><span class="Other">:</span> <a href="sync.html#AsyncMutex"><span class="Identifier">AsyncMutex</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#lock%2CAsyncMutex"><span class="Identifier">lock</span></a><span class="Other">(</span><span class="Identifier">m</span><span class="Other">:</span> <a href="sync.html#AsyncMutex"><span class="Identifier">AsyncMutex</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Acquire the mutex. If unlocked, returns a pre-completed future. Otherwise, the returned future blocks until the mutex is released.
@@ -383,7 +384,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#tryAcquire%2CAsyncSemaphore"><span class="Identifier">tryAcquire</span></a><span class="Other">(</span><span class="Identifier">sem</span><span class="Other">:</span> <a href="sync.html#AsyncSemaphore"><span class="Identifier">AsyncSemaphore</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Try to acquire a permit without blocking. Returns true if a permit was acquired, false otherwise.
+    Try to acquire a permit without blocking. Returns false if the semaphore is closed or no permit is available.
     
   </dd>
 </div>
@@ -394,7 +395,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#tryLock%2CAsyncMutex"><span class="Identifier">tryLock</span></a><span class="Other">(</span><span class="Identifier">m</span><span class="Other">:</span> <a href="sync.html#AsyncMutex"><span class="Identifier">AsyncMutex</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Try to acquire the mutex without blocking. Returns true if the lock was acquired, false otherwise.
+    Try to acquire the mutex without blocking. Returns false if the mutex is closed or already locked.
     
   </dd>
 </div>
@@ -426,7 +427,8 @@
 </div>
 <div id="wait-procs-all">
   <div id="wait,AsyncEvent">
-  <dt><pre><span class="Keyword">proc</span> <a href="#wait%2CAsyncEvent"><span class="Identifier">wait</span></a><span class="Other">(</span><span class="Identifier">ev</span><span class="Other">:</span> <a href="sync.html#AsyncEvent"><span class="Identifier">AsyncEvent</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#wait%2CAsyncEvent"><span class="Identifier">wait</span></a><span class="Other">(</span><span class="Identifier">ev</span><span class="Other">:</span> <a href="sync.html#AsyncEvent"><span class="Identifier">AsyncEvent</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Wait for the event to be set. If already set, completes immediately. Otherwise, the returned future blocks until set() is called.
@@ -473,7 +475,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:38 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:02 UTC</small>
       </div>
     </div>
   </div>

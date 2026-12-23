@@ -29,9 +29,12 @@ type
     ## Optional zero-copy read API for buffered consumers.
     ## readIntoProc: read up to `size` bytes directly into `buf`.
     ##   Returns >0 = bytes read, 0 = EOF, -1 = EAGAIN, < -1 = error.
+    ## On error the provider may attach the cause to readIntoError. The
+    ## reader takes it before arming another read on the same stream.
     ## waitReadableProc: register for readability, complete when data available.
     ## If nil, BufferedReader falls back to the allocating read() path.
     readIntoProc*: proc(s: AsyncStream, buf: pointer, size: int): int
+    readIntoError*: ref AsyncIoError
     waitReadableProc*: proc(s: AsyncStream): CpsVoidFuture
 
 # ============================================================
@@ -46,6 +49,9 @@ proc read*(s: AsyncStream, size: int): CpsFuture[string] =
     return failedFuture[string](newException(AsyncIoError, "Cannot read from closed stream"))
   if s.readProc == nil:
     return failedFuture[string](newException(AsyncIoError, "Stream does not support reading"))
+  if size < 0:
+    return failedFuture[string](newException(ValueError, "Negative read size"))
+  if size == 0: return completedFuture("")
   s.readProc(s, size)
 
 proc write*(s: AsyncStream, data: string): CpsVoidFuture =
@@ -76,9 +82,13 @@ proc writeBorrowed*(s: AsyncStream, data: pointer,
 proc writevBorrowed*(s: AsyncStream, first: pointer, firstLen: int,
                      second: pointer, secondLen: int): CpsVoidFuture =
   ## Write two borrowed spans as one logical operation.
+  if s == nil:
+    return failedVoidFuture(newException(AsyncIoError, "Cannot write to nil stream"))
+  if s.closed:
+    return failedVoidFuture(newException(AsyncIoError, "Cannot write to closed stream"))
   if secondLen <= 0: return s.writeBorrowed(first, firstLen)
   if firstLen <= 0: return s.writeBorrowed(second, secondLen)
-  if s != nil and s.writevBorrowedProc != nil:
+  if s.writevBorrowedProc != nil:
     return s.writevBorrowedProc(s, first, firstLen, second, secondLen)
   var owned = newString(firstLen + secondLen)
   copyMem(addr owned[0], first, firstLen)
@@ -123,13 +133,14 @@ proc consumeBuffer(bs: BufferStream, size: int): string =
 proc tryWakeWaiters(bs: BufferStream) =
   ## Try to fulfill pending read waiters from the buffer.
   while bs.waiters.len > 0:
-    if bs.eofSignaled and bs.bufferAvail == 0:
-      bs.waiters.popFirst().future.complete("")
-    elif bs.bufferAvail > 0:
-      let waiter = bs.waiters.popFirst()
-      waiter.future.complete(bs.consumeBuffer(waiter.size))
-    else:
+    if bs.bufferAvail == 0 and not bs.eofSignaled and
+        not bs.waiters[0].future.finished:
       break
+    let waiter = bs.waiters.popFirst()
+    # Reserve the waiter before consuming bytes. A concurrent cancellation
+    # that wins this race must leave those bytes for the next reader.
+    if waiter.future.tryClaimHandoff():
+      waiter.future.completeHandoff(bs.consumeBuffer(waiter.size))
 
 proc bufferStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
   let bs = BufferStream(s)
@@ -138,6 +149,7 @@ proc bufferStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
   if bs.eofSignaled:
     return completedFuture("")
   let fut = newCpsFuture[string]()
+  bs.tryWakeWaiters()  # discard cancelled waiters even when no data arrived
   bs.waiters.addLast(BufferWaiter(size: size, future: fut))
   fut
 

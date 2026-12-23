@@ -1,19 +1,22 @@
 nimTitle	mtruntime	cps/mt/mtruntime.html	module cps/mt/mtruntime		0
 nim	MtIoSetup	cps/mt/mtruntime.html#MtIoSetup	type MtIoSetup		30
-nim	BlockingProc	cps/mt/mtruntime.html#BlockingProc	type BlockingProc		44
-nim	BlockingVoidProc	cps/mt/mtruntime.html#BlockingVoidProc	type BlockingVoidProc		46
-nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = true): EventLoop		488
-nim	ioShardCount	cps/mt/mtruntime.html#ioShardCount,CpsRuntime	proc ioShardCount(rt: CpsRuntime): int		506
-nim	ioShardLoop	cps/mt/mtruntime.html#ioShardLoop,CpsRuntime,int	proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop		510
-nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,CpsRuntime,MtIoSetup	proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup)		522
-nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,RuntimeHandle,MtIoSetup	proc startMtIoShards(handle: RuntimeHandle; setup: MtIoSetup)		552
-nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingProc[T]	proc spawnBlockingOn[T](handle: RuntimeHandle; bodyArg: sink BlockingProc[T]): CpsFuture[\n    T]		556
-nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingVoidProc	proc spawnBlockingOn(handle: RuntimeHandle; bodyArg: sink BlockingVoidProc): CpsVoidFuture		586
-nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingProc[T]	proc spawnBlocking[T](body: sink BlockingProc[T]): CpsFuture[T]		616
-nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingVoidProc	proc spawnBlocking(body: sink BlockingVoidProc): CpsVoidFuture		620
-nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,CpsRuntime	proc shutdownMtRuntime(rt: CpsRuntime)		624
-nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,EventLoop	proc shutdownMtRuntime(loop: EventLoop)		688
-nimgrp	spawnblocking	cps/mt/mtruntime.html#spawnBlocking-procs-all	proc		616
-nimgrp	startmtioshards	cps/mt/mtruntime.html#startMtIoShards-procs-all	proc		522
-nimgrp	spawnblockingon	cps/mt/mtruntime.html#spawnBlockingOn-procs-all	proc		556
-nimgrp	shutdownmtruntime	cps/mt/mtruntime.html#shutdownMtRuntime-procs-all	proc		624
+nim	BlockingProc	cps/mt/mtruntime.html#BlockingProc	type BlockingProc		45
+nim	BlockingVoidProc	cps/mt/mtruntime.html#BlockingVoidProc	type BlockingVoidProc		47
+nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = true): EventLoop		492
+nim	ioShardCount	cps/mt/mtruntime.html#ioShardCount,CpsRuntime	proc ioShardCount(rt: CpsRuntime): int		510
+nim	ioShardLoop	cps/mt/mtruntime.html#ioShardLoop,CpsRuntime,int	proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop		514
+nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,CpsRuntime,MtIoSetup,int	proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		526
+nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,RuntimeHandle,MtIoSetup,int	proc startMtIoShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		562
+nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,CpsRuntime,MtIoSetup,int	proc startMtNetworkShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		567
+nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,RuntimeHandle,MtIoSetup,int	proc startMtNetworkShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		584
+nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingProc[T]	proc spawnBlockingOn[T](handle: RuntimeHandle; bodyArg: sink BlockingProc[T]): CpsFuture[\n    T]		589
+nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingVoidProc	proc spawnBlockingOn(handle: RuntimeHandle; bodyArg: sink BlockingVoidProc): CpsVoidFuture		620
+nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingProc[T]	proc spawnBlocking[T](body: sink BlockingProc[T]): CpsFuture[T]		651
+nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingVoidProc	proc spawnBlocking(body: sink BlockingVoidProc): CpsVoidFuture		655
+nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,CpsRuntime	proc shutdownMtRuntime(rt: CpsRuntime)		659
+nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,EventLoop	proc shutdownMtRuntime(loop: EventLoop)		731
+nimgrp	spawnblocking	cps/mt/mtruntime.html#spawnBlocking-procs-all	proc		651
+nimgrp	startmtioshards	cps/mt/mtruntime.html#startMtIoShards-procs-all	proc		526
+nimgrp	spawnblockingon	cps/mt/mtruntime.html#spawnBlockingOn-procs-all	proc		589
+nimgrp	startmtnetworkshards	cps/mt/mtruntime.html#startMtNetworkShards-procs-all	proc		567
+nimgrp	shutdownmtruntime	cps/mt/mtruntime.html#shutdownMtRuntime-procs-all	proc		659

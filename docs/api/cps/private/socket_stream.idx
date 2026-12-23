@@ -1,0 +1,8 @@
+nimTitle	socket_stream	cps/private/socket_stream.html	module cps/private/socket_stream		0
+nim	SocketStream	cps/private/socket_stream.html#SocketStream	type SocketStream		12
+nim	isWriting	cps/private/socket_stream.html#isWriting,SocketStream	proc isWriting(s: SocketStream): bool		22
+nim	waitSocketReadable	cps/private/socket_stream.html#waitSocketReadable,SocketStream,int	proc waitSocketReadable(s: SocketStream; timeoutMs: int): CpsVoidFuture		131
+nim	socketWriteHandle	cps/private/socket_stream.html#socketWriteHandle,SocketStream	proc socketWriteHandle(s: SocketStream): SocketHandle		141
+nim	waitWritable	cps/private/socket_stream.html#waitWritable,SocketStream,CpsVoidFuture,proc)	proc waitWritable(s: SocketStream; fut: CpsVoidFuture; resume: proc () {.closure.})		157
+nim	initSocketIo	cps/private/socket_stream.html#initSocketIo,SocketStream,SocketHandle	proc initSocketIo(s: SocketStream; fd: SocketHandle)		260
+nim	closeSocketIo	cps/private/socket_stream.html#closeSocketIo,SocketStream	proc closeSocketIo(s: SocketStream)		272

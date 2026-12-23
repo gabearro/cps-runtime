@@ -63,3 +63,27 @@ proc releaseClosureTask*[T](task: var OwnedClosureTask,
   copyMem(addr cb, addr task, sizeof(cb))
   task.fn = nil
   task.env = nil
+
+type
+  RemoteBorrow* = object
+    ## Stack binding for a scheduler task invoked away from its source.
+    source*: int
+    orderedRelease*: bool
+
+var remoteBorrow {.threadvar.}: ptr RemoteBorrow
+
+template withRemoteBorrow*(scope: var RemoteBorrow, body: untyped) =
+  ## A nested scheduler dispatch can temporarily replace the active borrower.
+  let previous = remoteBorrow
+  remoteBorrow = addr scope
+  try:
+    body
+  finally:
+    remoteBorrow = previous
+
+proc borrowUntilPinnedReturn*(owner: int): bool {.inline.} =
+  ## The caller is returning work to the worker that owns its captures.
+  ## Retire the captured graph in the same FIFO, after all such work.
+  if remoteBorrow != nil and remoteBorrow.source == owner:
+    remoteBorrow.orderedRelease = true
+    return true

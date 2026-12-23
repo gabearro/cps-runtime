@@ -62,6 +62,8 @@
   stream*: AsyncStream">BufferedReader</a></li>
 <li><a class="reference" href="#BufferedWriter" title="BufferedWriter = ref object
   stream*: AsyncStream">BufferedWriter</a></li>
+<li><a class="reference" href="#BufferFillPoll" title="BufferFillPoll = enum
+  bfpWouldBlock, bfpData, bfpEof, bfpError, bfpUnsupported">BufferFillPoll</a></li>
 
     </ul>
   </details>
@@ -122,6 +124,10 @@
   <li><a class="reference" href="#newBufferedWriter%2CAsyncStream%2Cint" title="newBufferedWriter(stream: AsyncStream; bufSize: int = 8192): BufferedWriter">newBufferedWriter(stream: AsyncStream; bufSize: int = 8192): BufferedWriter</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">pollFillBuffer
+  <li><a class="reference" href="#pollFillBuffer%2CBufferedReader" title="pollFillBuffer(br: BufferedReader): BufferFillPoll">pollFillBuffer(br: BufferedReader): BufferFillPoll</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">read
   <li><a class="reference" href="#read%2CBufferedReader%2Cint" title="read(br: BufferedReader; size: int): CpsFuture[string]">read(br: BufferedReader; size: int): CpsFuture[string]</a></li>
 
@@ -146,6 +152,11 @@
 </ul>
 <ul class="simple nested-toc-section">searchHeaderEndOffset
   <li><a class="reference" href="#searchHeaderEndOffset%2CBufferedReader" title="searchHeaderEndOffset(br: BufferedReader): int">searchHeaderEndOffset(br: BufferedReader): int</a></li>
+<li><a class="reference" href="#searchHeaderEndOffset%2CBufferedReader%2Cint" title="searchHeaderEndOffset(br: BufferedReader; start: int): int">searchHeaderEndOffset(br: BufferedReader; start: int): int</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">waitFillBuffer
+  <li><a class="reference" href="#waitFillBuffer%2CBufferedReader" title="waitFillBuffer(br: BufferedReader): CpsFuture[bool]">waitFillBuffer(br: BufferedReader): CpsFuture[bool]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">write
@@ -196,6 +207,15 @@
     
     
     
+  </dd>
+</div>
+<div id="BufferFillPoll">
+  <dt><pre><a href="buffered.html#BufferFillPoll"><span class="Identifier">BufferFillPoll</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <span class="Identifier">bfpWouldBlock</span><span class="Other">,</span> <span class="Identifier">bfpData</span><span class="Other">,</span> <span class="Identifier">bfpEof</span><span class="Other">,</span> <span class="Identifier">bfpError</span><span class="Other">,</span> <span class="Identifier">bfpUnsupported</span></pre></dt>
+  <dd>
+
+    Result of a non-blocking buffered read attempt.
+
   </dd>
 </div>
 
@@ -358,6 +378,18 @@
 </div>
 
 </div>
+<div id="pollFillBuffer-procs-all">
+  <div id="pollFillBuffer,BufferedReader">
+  <dt><pre><span class="Keyword">proc</span> <a href="#pollFillBuffer%2CBufferedReader"><span class="Identifier">pollFillBuffer</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">)</span><span class="Other">:</span> <a href="buffered.html#BufferFillPoll"><span class="Identifier">BufferFillPoll</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Attempt one non-blocking, zero-copy fill without registering readiness. Protocol drivers can inspect buffered data between retries and defer all future/callback allocation until the socket actually needs to wait.
+
+  </dd>
+</div>
+
+</div>
 <div id="read-procs-all">
   <div id="read,BufferedReader,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#read%2CBufferedReader%2Cint"><span class="Identifier">read</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">;</span> <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span> {.
@@ -414,7 +446,7 @@
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Search for rnrn in buffered data. Returns the index of the first r, or -1 if not found.
+    Return the absolute buffer index of the first CRLF CRLF, or -1.
     
   </dd>
 </div>
@@ -426,7 +458,30 @@
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Relative-offset variant for parsers that borrow the unread buffer.
+    Search from the first unread byte and return a relative offset or -1.
+
+  </dd>
+</div>
+<div id="searchHeaderEndOffset,BufferedReader,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#searchHeaderEndOffset%2CBufferedReader%2Cint"><span class="Identifier">searchHeaderEndOffset</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">;</span> <span class="Identifier">start</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Find the next CRLF CRLF at or after a relative offset, or return -1. To continue after a fill, retain three bytes of overlap for split delimiters.
+
+  </dd>
+</div>
+
+</div>
+<div id="waitFillBuffer-procs-all">
+  <div id="waitFillBuffer,BufferedReader">
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitFillBuffer%2CBufferedReader"><span class="Identifier">waitFillBuffer</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">bool</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    <p>Wait for readability, then fill the buffer without a speculative read.</p>
+<p>Call this after <tt class="docutils literal"><span class="pre">pollFillBuffer</span></tt> returns <tt class="docutils literal"><span class="pre">bfpWouldBlock</span></tt>. Separating the two operations lets protocol drivers inspect buffered data first and avoids issuing the same non-blocking read twice before arming readiness.</p>
+
     
   </dd>
 </div>
@@ -466,7 +521,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:39 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:04 UTC</small>
       </div>
     </div>
   </div>

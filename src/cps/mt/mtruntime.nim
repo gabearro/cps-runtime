@@ -32,6 +32,7 @@ type
 
   MtIoShardSet {.cpsMtShardAcyclic.} = ref object of RootObj
     runtime {.cursor.}: CpsRuntime
+    blockingSubmissions: Atomic[int]  # pool acquisitions awaiting queue admission
     # Each loop and its managed callbacks belong to its scheduler worker.
     # Other threads only need the raw address for atomic wake operations.
     loops: seq[pointer]
@@ -168,13 +169,9 @@ proc setupBlockingWorker(ctx: pointer) {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
     setCurrentRuntimeBorrowed(cast[CpsRuntime](ctx))
 
-proc ensureBlockingPool(rt: CpsRuntime): pointer =
-  ## Lazily create the blocking pool. Most asynchronous applications never
-  ## submit blocking work, so starting another CPU-sized thread set at runtime
-  ## initialization wastes memory and scheduler resources.
-  result = blockingPoolPointer(rt)
-  if result != nil:
-    return
+proc acquireBlockingPool(rt: CpsRuntime): pointer =
+  ## Serialize lazy pool creation and admission with shutdown. The submission
+  ## count keeps the pool alive while a producer waits for queue space.
   ensureMtRuntimeLockReady()
   acquire(mtRuntimeLock)
   try:
@@ -189,8 +186,12 @@ proc ensureBlockingPool(rt: CpsRuntime): pointer =
       copyMem(addr rt.blockingPoolPtr, unsafeAddr created,
               sizeof(rt.blockingPoolPtr))
       result = cast[pointer](created)
+    discard asIoShardSet(rt).blockingSubmissions.fetchAdd(1, moRelaxed)
   finally:
     release(mtRuntimeLock)
+
+proc releaseBlockingPool(rt: CpsRuntime) {.inline.} =
+  discard asIoShardSet(rt).blockingSubmissions.fetchSub(1, moRelease)
 
 proc runtimeFromHandle(handle: RuntimeHandle): pointer {.inline.} =
   if handle.runtime != nil:
@@ -261,9 +262,12 @@ proc runBlockingJob[T](ctx: pointer) {.nimcall, gcsafe.} =
     let workerRt {.cursor.} = cast[CpsRuntime](job.runtime)
     let workerFut {.cursor.} = cast[CpsFuture[T]](job.future)
     setCurrentRuntimeBorrowed(workerRt)
-  type RawBodyCall = proc(env: pointer): T {.nimcall, gcsafe.}
   try:
-    var val = cast[RawBodyCall](job.body.fn)(job.body.env)
+    # Borrow the pair. Nim supplies any hidden result pointer *before* a
+    # closure's environment, unlike a nimcall proc with an explicit env.
+    # The originating worker still owns and releases the captured graph.
+    let body = cast[ptr BlockingProc[T]](addr job.body)
+    var val = body[]()
     {.cast(gcsafe).}:
       workerFut.completeTransferred(move(val))
   except CatchableError as e:
@@ -279,9 +283,9 @@ proc runBlockingVoidJob(ctx: pointer) {.nimcall, gcsafe.} =
     let workerRt {.cursor.} = cast[CpsRuntime](job.runtime)
     let workerFut {.cursor.} = cast[CpsVoidFuture](job.future)
     setCurrentRuntimeBorrowed(workerRt)
-  type RawBodyCall = proc(env: pointer) {.nimcall, gcsafe.}
   try:
-    cast[RawBodyCall](job.body.fn)(job.body.env)
+    let body = cast[ptr BlockingVoidProc](addr job.body)
+    body[]()
     {.cast(gcsafe).}:
       workerFut.complete()
   except CatchableError as e:
@@ -588,9 +592,10 @@ proc spawnBlockingOn*[T](handle: RuntimeHandle,
   let rt {.cursor.} = cast[CpsRuntime](runtimeFromHandle(handle))
   if rt == nil or rt.flavor != rfMultiThread:
     raise newException(ValueError, "MT runtime not initialized for this handle")
-  let poolPtr = ensureBlockingPool(rt)
+  let poolPtr = acquireBlockingPool(rt)
   if poolPtr == nil:
     raise newException(ValueError, "MT runtime is shutting down")
+  defer: releaseBlockingPool(rt)
   let pool {.cursor.} = cast[ThreadPool](poolPtr)
 
   let fut = newCpsFuture[T]()
@@ -618,9 +623,10 @@ proc spawnBlockingOn*(handle: RuntimeHandle,
   let rt {.cursor.} = cast[CpsRuntime](runtimeFromHandle(handle))
   if rt == nil or rt.flavor != rfMultiThread:
     raise newException(ValueError, "MT runtime not initialized for this handle")
-  let poolPtr = ensureBlockingPool(rt)
+  let poolPtr = acquireBlockingPool(rt)
   if poolPtr == nil:
     raise newException(ValueError, "MT runtime is shutting down")
+  defer: releaseBlockingPool(rt)
   let pool {.cursor.} = cast[ThreadPool](poolPtr)
 
   let fut = newCpsVoidFuture()
@@ -658,6 +664,15 @@ proc shutdownMtRuntime*(rt: CpsRuntime) =
   ensureMtRuntimeLockReady()
   acquire(mtRuntimeLock)
   try:
+    if not rt.mtActive:
+      return
+    rt.mtActive = false
+  finally:
+    release(mtRuntimeLock)
+
+  # Never join workers under mtRuntimeLock. A callback already running on
+  # one of those workers can still try to submit its first blocking job.
+  block:
     # Keep typed roots alive while their type-erased runtime slots are cleared.
     # Event-loop unregister releases callbacks that can recursively drop their
     # owner, so shutdown deliberately pays one RC pair outside the hot path.
@@ -669,6 +684,8 @@ proc shutdownMtRuntime*(rt: CpsRuntime) =
     # workers, and the pool may have been lazily allocated by one of those
     # workers. Drain and release it before joining the scheduler threads.
     if pool != nil:
+      while shards.blockingSubmissions.load(moAcquire) != 0:
+        sleep(0)
       pool.shutdown()
       zeroMem(addr rt.blockingPoolPtr, sizeof(rt.blockingPoolPtr))
       GC_unref(pool)
@@ -704,15 +721,12 @@ proc shutdownMtRuntime*(rt: CpsRuntime) =
     rt.yieldDispatcher = nil
     rt.wakeReactor = nil
     rt.wakeIoShard = nil
-    rt.mtActive = false
 
     if cast[CpsRuntime](currentRuntimePointer()) == rt:
       let replacement = newCurrentThreadRuntime()
       setMainRuntime(replacement)
       setCurrentRuntime(replacement)
       isReactorThread = false
-  finally:
-    release(mtRuntimeLock)
 
 proc shutdownMtRuntime*(loop: EventLoop) =
   ## Compatibility wrapper for existing call sites.

@@ -25,6 +25,25 @@ proc pollReadInto(s: AsyncStream, buf: pointer, size: int): int =
 proc pollWaitReadable(s: AsyncStream): CpsVoidFuture =
   cachedCompletedVoidFuture()
 
+when defined(nimAllocStats):
+  block testImmediateFillAllocations:
+    proc readByte(stream: AsyncStream, buf: pointer, size: int): int =
+      cast[ptr char](buf)[] = 'x'
+      1
+
+    let stream = AsyncStream(readIntoProc: readByte)
+    let reader = newBufferedReader(stream, 64)
+    doAssert reader.fillBuffer().read()
+    reader.consumeBuffered(1)
+    let before = getAllocStats()
+    for _ in 1 .. 128:
+      doAssert reader.fillBuffer().read()
+      doAssert reader.available == 1 and reader.bufferedChar(0) == 'x'
+      reader.consumeBuffered(1)
+    let cost = getAllocStats() - before
+    doAssert cost == default(AllocStats), "synchronous fills allocated " & $cost
+    echo "PASS: Immediate buffered reads do not allocate retry state"
+
 # Test 1: BufferedReader readLine with \r\n
 block testReadLine:
   let bs = newBufferStream()
@@ -95,6 +114,26 @@ block testReadExactShort:
   assert fut.getError() of ConnectionClosedError, "Should be ConnectionClosedError"
   echo "PASS: BufferedReader readExact short read fails"
 
+block frameBoundary:
+  let bs = newBufferStream()
+  let br = newBufferedReader(bs.AsyncStream, bufSize = 2)
+  let first = br.readExactOrEof(4)
+  doAssert not first.finished
+  runCps(bs.AsyncStream.write("abcd"))
+  doAssert runCps(first) == "abcd"
+  let next = br.readExactOrEof(4)
+  bs.signalEof()
+  doAssert runCps(next) == "" and br.atEof
+  doAssert runCps(br.readExactOrEof(4)) == ""
+  doAssert br.readExact(4).getError() of ConnectionClosedError
+  let truncated = newBufferStream()
+  runCps(truncated.AsyncStream.write("ab"))
+  truncated.signalEof()
+  let short = newBufferedReader(truncated.AsyncStream).readExactOrEof(4)
+  while not short.finished: getEventLoop().tick()
+  doAssert short.getError() of ConnectionClosedError
+  echo "PASS: clean end between records and truncated record headers"
+
 # Test 5: BufferedReader read
 block testRead:
   let bs = newBufferStream()
@@ -147,6 +186,28 @@ block testPartialFills:
   let line = lineFut.read()
   assert line == "hello", "Expected 'hello', got '" & line & "'"
   echo "PASS: BufferedReader partial fills"
+
+block testHeaderDelimiterSplits:
+  # Leave a consumed prefix so the next fill has to move the partial header.
+  for overlap in 0 .. 3:
+    let stream = newBufferStream().AsyncStream
+    let br = newBufferedReader(stream, 16)
+    let marker = "\r\n\r\n"
+    runCps(stream.write("old:head" & marker[0 ..< overlap]))
+    doAssert runCps(br.fillBuffer())
+    br.consumeBuffered(4)
+    doAssert br.searchHeaderEndOffset(0) == -1
+    let header = br.readUntilHeaderEnd()
+    doAssert not header.finished
+    runCps(stream.write(marker[overlap .. ^1] & "next" & marker))
+    doAssert runCps(header) == "head"
+    doAssert br.searchHeaderEndOffset(-1) == 4
+    doAssert br.searchHeaderEndOffset(4) == 4
+    doAssert br.searchHeaderEndOffset(5) == -1
+    doAssert br.searchHeaderEndOffset(high(int)) == -1
+    doAssert runCps(br.readUntilHeaderEnd()) == "next"
+    stream.close()
+  echo "PASS: Split header terminators survive compaction and retain the next header"
 
 # Test 7: BufferedWriter flush
 block testBufferedWriter:
@@ -211,4 +272,47 @@ block testWaitFillBuffer:
   assert runCps(br.read(5)) == "ready"
   echo "PASS: BufferedReader readiness fill"
 
+block testFillError:
+  # Reading immediately and reading after the first EAGAIN must expose
+  # the same failure, even if a transport uses the direct buffer API.
+  proc failRead(s: AsyncStream, buf: pointer, size: int): int =
+    let stream = PollStream(s)
+    inc stream.calls
+    if stream.calls == 1: return -1
+    if stream.calls == 2:
+      stream.readIntoError = newException(ConnectionClosedError, "test stream reset")
+    -2
+  for calls in [0, 1]:
+    let stream = PollStream(calls: calls, readIntoProc: failRead, waitReadableProc: pollWaitReadable)
+    let br = newBufferedReader(stream)
+    let failed = br.readExact(68)
+    doAssert failed.finished and failed.getError() of ConnectionClosedError
+    doAssert failed.getError().msg == "test stream reset" and stream.readIntoError == nil
+    doAssert br.fillBuffer().getError().msg == "Read failed"
+    doAssert not br.atEof
+  echo "PASS: direct and readiness reads retain the transport error only once"
+
 echo "All buffered I/O tests passed!"
+
+when defined(nimAllocStats):
+  block testCompletedReadFallback:
+    # A transport with only readProc returns a string future. There is
+    # already one necessary copy from its storage into the reader.
+    var bytes = "data"
+    bytes.add "23"
+    let chunk = completedFuture(bytes)
+    let stream = AsyncStream(readProc: proc(s: AsyncStream, size: int): CpsFuture[string] =
+      chunk)
+    let reader = newBufferedReader(stream, 64)
+    doAssert reader.fillBuffer().read()
+    reader.consumeBuffered(bytes.len)
+    let before = getAllocStats()
+    for _ in 1 .. 64:
+      doAssert reader.fillBuffer().read()
+      doAssert reader.available == bytes.len
+      doAssert equalMem(reader.bufferData(), unsafeAddr bytes[0], bytes.len)
+      reader.consumeBuffered(bytes.len)
+    let cost = getAllocStats() - before
+    doAssert cost == default(AllocStats), "the reader copied an intermediate string " & $cost
+    doAssert chunk.read() == bytes
+    echo "PASS: fallback reads copy directly from the completed result"

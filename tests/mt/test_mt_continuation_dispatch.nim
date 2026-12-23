@@ -7,7 +7,7 @@ when not (compileOption("gc", "atomicArc") or compileOption("gc", "arc") or
 
 import cps/mt
 import cps/transform
-import std/atomics
+import std/[atomics, os]
 
 let reactorThread = getThreadId()
 let loop = initMtRuntime(numWorkers = 2, numBlockingThreads = 1)
@@ -33,3 +33,41 @@ doAssert workerThread != reactorThread,
 
 loop.shutdownMtRuntime()
 echo "PASS: MT continuation executes on a scheduler worker"
+
+# An owner can fill its injection shard while it is publishing a batch. None
+# of the resumed frames should run inside that publication, even on overflow.
+var publishing, published, reentered: Atomic[bool]
+var resumeCount: Atomic[int]
+
+proc observeResume(c: sink Continuation): Continuation =
+  if publishing.load(moAcquire): reentered.store(true, moRelease)
+  discard resumeCount.fetchAdd(1, moAcquireRelease)
+  halt(c)
+
+proc publishBatch(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let scheduler {.cursor.} = cast[Scheduler](ctx)
+    publishing.store(true, moRelease)
+    for i in 0 ..< 20:
+      scheduler.scheduleContinuation(Continuation.newContinuation(observeResume))
+    publishing.store(false, moRelease)
+    published.store(true, moRelease)
+
+block saturatedResumes:
+  let rt = newCurrentThreadRuntime()
+  let scheduler = newScheduler(rt, numWorkers = 1, maxGlobalQueue = 2,
+                               pinWorkers = false)
+  doAssert scheduler.schedulePinnedCall(0, publishBatch, cast[pointer](scheduler))
+  for i in 0 ..< 3000:
+    if published.load(moAcquire): break
+    sleep(1)
+  doAssert published.load(moAcquire)
+  scheduler.shutdownScheduler()
+  doAssert not reentered.load(moAcquire)
+  doAssert resumeCount.load(moAcquire) == 20
+  # A handle retained after shutdown rejects work like the pinned APIs.
+  scheduler.scheduleContinuation(Continuation.newContinuation(observeResume))
+  scheduler.schedule(proc() {.gcsafe.} =
+    discard resumeCount.fetchAdd(1, moAcquireRelease))
+  doAssert resumeCount.load(moAcquire) == 20
+  echo "PASS: saturated continuations stay deferred and a stopped scheduler rejects work"

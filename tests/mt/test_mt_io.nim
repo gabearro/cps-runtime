@@ -10,14 +10,44 @@ import cps/transform
 import cps/io/streams
 import cps/io/tcp
 import cps/io/udp
-import std/[nativesockets, strutils]
+import std/[atomics, monotimes, nativesockets, os, strutils, times]
 import std/posix as posix
 from std/posix import Sockaddr_in, getsockname, SockLen
 
 let loop = initMtRuntime(numWorkers = 2)
 
-# Test 1: TCP echo on MT event loop
-block testMtTcpEcho:
+var primaryBatch: array[64, CpsVoidFuture]
+var primaryBatchDone: Atomic[bool]
+
+block testCompletionBeforeWait:
+  # A worker can finish after the caller checks the future but before
+  # tick enters select. Drive this window explicitly, without timing a race.
+  for fut in primaryBatch.mitems:
+    fut = newCpsVoidFuture()
+    fut.pinFutureRuntime()
+  discard loop.poll()
+  loop.resetStats()
+  if not primaryBatch[^1].finished:
+    currentRuntime().runtime.callbackDispatcher(proc() =
+      for i in 0 ..< primaryBatch.len:
+        primaryBatch[i].complete()
+      primaryBatchDone.store(true, moRelease)
+    )
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while not primaryBatchDone.load(moAcquire):
+      doAssert getMonoTime() < deadline
+      os.sleep(1)
+    # A nonblocking poll observes the pending signal without risking
+    # an unbounded wait if a regression loses it.
+    discard loop.poll()
+  doAssert primaryBatch[^1].finished
+  doAssert loop.getStats().wakeSignalsSent == 1
+  echo "PASS: completions before manual wait leave one coalesced wake"
+
+# A worker may already be suspending or finishing the continuation when
+# its submitter returns. Exercise that overlap repeatedly under ORC.
+const EchoRounds = when compileOption("gc", "orc"): 512 else: 8
+for _ in 1 .. EchoRounds:
   let listener = tcpListen("127.0.0.1", 0)
   var localAddr: Sockaddr_in
   var addrLen: SockLen = sizeof(localAddr).SockLen
@@ -48,7 +78,7 @@ block testMtTcpEcho:
   assert serverData == "hello mt-tcp", "Server got: " & serverData
   assert clientReply == "hello mt-tcp", "Client got: " & clientReply
   listener.close()
-  echo "PASS: TCP echo on MT event loop"
+echo "PASS: TCP echo and continuation ownership on MT event loop"
 
 # Test 2: UDP on MT event loop
 block testMtUdp:
@@ -138,7 +168,7 @@ block testMtDeferredRegisterReadPreexisting:
     marker[0] = byte(iter and 0xFF)
     doAssert posix.write(fds[1], addr marker[0], 1) == 1, "write to pipe failed"
 
-    let fired = newCpsVoidFuture()
+    let fired = newCpsFuture[int]()
     fired.pinFutureRuntime()
     let regFut = spawnBlocking(proc(): int {.gcsafe.} =
       {.cast(gcsafe).}:
@@ -146,9 +176,11 @@ block testMtDeferredRegisterReadPreexisting:
         ev.registerRead(readFd, proc() =
           var buf: array[8, byte]
           discard posix.read(cint(int(readFd)), addr buf[0], buf.len)
-          ev.unregister(readFd)
+          ev.disarm(readFd)
           if not fired.finished:
-            fired.complete()
+            # The caller may immediately close this pipe on another
+            # thread and reuse its descriptor for a new socket.
+            fired.complete(ev.userIoHandleCount())
         )
       return 1
     )
@@ -171,6 +203,7 @@ block testMtDeferredRegisterReadPreexisting:
     doAssert not regFut.hasError(), "blocking registration failed"
     doAssert fired.finished,
       "deferred registerRead missed pre-existing data (iter " & $iter & ")"
+    doAssert fired.read() == 0, "read registration survived handoff"
     inc iter
   echo "PASS: MT deferred registerRead handles pre-existing readability"
 
@@ -183,15 +216,15 @@ block testMtDeferredRegisterWritePreexisting:
     doAssert posix.pipe(fds) == 0, "pipe failed"
     let writeFd = SocketHandle(fds[1])
 
-    let fired = newCpsVoidFuture()
+    let fired = newCpsFuture[int]()
     fired.pinFutureRuntime()
     let regFut = spawnBlocking(proc(): int {.gcsafe.} =
       {.cast(gcsafe).}:
         let ev = getEventLoop()
         ev.registerWrite(writeFd, proc() =
-          ev.unregister(writeFd)
+          ev.disarm(writeFd)
           if not fired.finished:
-            fired.complete()
+            fired.complete(ev.userIoHandleCount())
         )
       return 1
     )
@@ -214,8 +247,37 @@ block testMtDeferredRegisterWritePreexisting:
     doAssert not regFut.hasError(), "blocking registration failed"
     doAssert fired.finished,
       "deferred registerWrite missed pre-existing writability (iter " & $iter & ")"
+    doAssert fired.read() == 0, "write registration survived handoff"
     inc iter
   echo "PASS: MT deferred registerWrite handles pre-existing writability"
+
+block testDeferredCallbackOwnership:
+  # A fresh closure allocated on a blocking worker is retired on the
+  # reactor. A temporary copy on the worker can register that closure in
+  # the wrong ORC cycle table, crashing during its final release.
+  var timedOut = false
+  let watchdog = loop.registerTimer(5000, proc() = timedOut = true)
+  defer: watchdog.cancel()
+  for useTimer in [false, true]:
+    for i in 1 .. 32:
+      let fired = newCpsFuture[int]()
+      fired.pinFutureRuntime()
+      let posted = spawnBlocking(proc(): int {.gcsafe.} =
+        {.cast(gcsafe).}:
+          let ev = getEventLoop()
+          let payload = @[i, i + 1]
+          if useTimer:
+            discard ev.registerTimer(0, proc() = fired.complete(payload[1]))
+          else:
+            ev.scheduleCallback(proc() = fired.complete(payload[1]))
+        return 1
+      )
+      while not posted.finished or not fired.finished:
+        loop.tick()
+        doAssert not timedOut, "deferred callback did not run"
+      doAssert posted.read() == 1
+      doAssert fired.read() == i + 1
+  echo "PASS: MT deferred ready and timer callbacks transfer ownership"
 
 loop.shutdownMtRuntime()
 
