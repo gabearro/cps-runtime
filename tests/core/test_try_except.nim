@@ -603,5 +603,87 @@ block testLoopExitFromAwaitHandler:
   doAssert runCps(pending) == 2
   echo "PASS: Delayed failure handlers can continue and break the enclosing loop"
 
+block testReentrantFailure:
+  proc report(err: ref CatchableError) =
+    raise err
+
+  proc replace(original, replacement: ref ValueError): CpsPoll[int] {.cps.} =
+    try:
+      report(original)
+    except ValueError:
+      report(replacement)
+    return -1
+
+  proc recover(source: CpsFuture[int]): CpsPoll[int] {.cps.} =
+    try:
+      return await source
+    except ValueError:
+      return 99
+
+  proc retry(source: CpsFuture[int], error: ref ValueError,
+             release: CpsVoidFuture, exits: ptr int): CpsPoll[int] {.cps.} =
+    defer: inc exits[]
+    var hits = 0
+    while hits < 2:
+      try:
+        return await source
+      except ValueError as caught:
+        doAssert caught == error
+        inc hits
+    await release
+    return hits
+
+  proc check(local, cancel: bool) =
+    let source = if local: newLocalCpsFuture[int]() else: newCpsFuture[int]()
+    let release = newCpsVoidFuture()
+    let error = newException(ValueError, "original")
+    var exits = 0
+    let waiting = retry(source, error, release, addr exits).asFuture()
+    var ready: CpsFuture[int]
+    var late = false
+    try:
+      report(newException(IOError, "outer"))
+    except IOError as outer:
+      let replacement = newException(ValueError, "replacement")
+      let changed = replace(error, replacement)
+      doAssert changed.future != nil and changed.future.getError() == replacement
+      doAssert getCurrentException() == outer
+      try:
+        report(error)
+      except ValueError as original:
+        try:
+          report(newException(IOError, "middle"))
+        except IOError as middle:
+          source.fail(original)
+          doAssert getCurrentException() == middle
+        doAssert getCurrentException() == original
+        let inline = recover(source)
+        doAssert inline.read() == 99 and getCurrentException() == original
+        ready = retry(source, error, release, addr exits).asFuture()
+        doAssert getCurrentException() == original
+        source.addCallback(proc() =
+          try:
+            discard source.read()
+          except ValueError as caught:
+            late = caught == error
+        )
+        doAssert getCurrentException() == original
+      doAssert getCurrentException() == outer
+    doAssert getCurrentException() == nil
+    doAssert late and source.getError() == error
+    doAssert not waiting.finished and not ready.finished and exits == 0
+    if cancel:
+      ready.cancel()
+      doAssert ready.isCancelled and exits == 1
+    release.complete()
+    doAssert exits == 2 and waiting.read() == 2
+    if cancel: doAssert ready.isCancelled
+    else: doAssert ready.read() == 2
+
+  for local in [false, true]:
+    check(local, false)
+    check(local, true)
+  echo "PASS: Awaiting the same failure preserves enclosing exceptions and cleanup"
+
 echo ""
 echo "All try/except tests passed!"

@@ -1,0 +1,4 @@
+nimTitle	failure_context	cps/private/failure_context.html	module cps/private/failure_context		0
+nim	leaveActiveFailure	cps/private/failure_context.html#leaveActiveFailure,ref.CatchableError	proc leaveActiveFailure(failure: ref CatchableError)		6
+nim	deliverFailure	cps/private/failure_context.html#deliverFailure.t,untyped,untyped	template deliverFailure(failure, body: untyped)		25
+nim	runWithHandlers	cps/private/failure_context.html#runWithHandlers.t,staticbool,untyped	template runWithHandlers(protected: static bool; call: untyped): untyped		33

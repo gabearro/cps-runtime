@@ -74,6 +74,9 @@
 <li><a class="reference" href="#CpsContractError" title="CpsContractError = object of CatchableError">CpsContractError</a></li>
 <li><a class="reference" href="#CpsFuture" title="CpsFuture[T] {.acyclic.} = ref object
   ownerRuntime* {.cursor.}: CpsRuntime">CpsFuture</a></li>
+<li><a class="reference" href="#CpsPoll" title="CpsPoll[T] = object
+  future*: CpsFuture[T]
+  value*: T">CpsPoll</a></li>
 <li><a class="reference" href="#CpsRuntime" title="CpsRuntime {.acyclic.} = ref object
   id*: int64
   flavor*: RuntimeFlavor
@@ -195,6 +198,14 @@
     cb: sink proc () {.closure.})</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">asFuture
+  <li><a class="reference" href="#asFuture%2CsinkCpsPoll%5BT%5D" title="asFuture[T](outcome: sink CpsPoll[T]): CpsFuture[T]">asFuture[T](outcome: sink CpsPoll[T]): CpsFuture[T]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">beginIoAttempt
+  <li><a class="reference" href="#beginIoAttempt%2CF" title="beginIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F): bool">beginIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">bindCurrentEventLoop
   <li><a class="reference" href="#bindCurrentEventLoop%2CCpsRuntime%2Cpointer%2Cint" title="bindCurrentEventLoop(rt: CpsRuntime; loopPtr: pointer; shardId: int)">bindCurrentEventLoop(rt: CpsRuntime; loopPtr: pointer; shardId: int)</a></li>
 
@@ -206,6 +217,10 @@
 </ul>
 <ul class="simple nested-toc-section">bounce
   <li><a class="reference" href="#bounce%2CTrampoline" title="bounce(t: var Trampoline): bool">bounce(t: var Trampoline): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">cachedCompletedFuture
+  <li><a class="reference" href="#cachedCompletedFuture%2Cbool" title="cachedCompletedFuture(value: bool): CpsFuture[bool]">cachedCompletedFuture(value: bool): CpsFuture[bool]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">cachedCompletedVoidFuture
@@ -230,6 +245,10 @@
   <li><a class="reference" href="#completedFuture%2CT" title="completedFuture[T](val: T): CpsFuture[T]">completedFuture[T](val: T): CpsFuture[T]</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">completedFutureOwned
+  <li><a class="reference" href="#completedFutureOwned%2CsinkT" title="completedFutureOwned[T](val: sink T): CpsFuture[T]">completedFutureOwned[T](val: sink T): CpsFuture[T]</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">completedLocalFuture
   <li><a class="reference" href="#completedLocalFuture%2CT" title="completedLocalFuture[T](val: T): CpsFuture[T]">completedLocalFuture[T](val: T): CpsFuture[T]</a></li>
 
@@ -249,6 +268,10 @@
 <ul class="simple nested-toc-section">completeHandoff
   <li><a class="reference" href="#completeHandoff%2CCpsVoidFuture" title="completeHandoff(fut: CpsVoidFuture)">completeHandoff(fut: CpsVoidFuture)</a></li>
 <li><a class="reference" href="#completeHandoff%2CCpsFuture%5BT%5D%2CsinkT" title="completeHandoff[T](fut: CpsFuture[T]; val: sink T)">completeHandoff[T](fut: CpsFuture[T]; val: sink T)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">completeOwned
+  <li><a class="reference" href="#completeOwned%2CCpsFuture%5BT%5D%2CsinkT" title="completeOwned[T](fut: CpsFuture[T]; val: sink T)">completeOwned[T](fut: CpsFuture[T]; val: sink T)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">completeTransferred
@@ -277,6 +300,10 @@
 </ul>
 <ul class="simple nested-toc-section">detachSignalCallback
   <li><a class="reference" href="#detachSignalCallback%2CCpsVoidFuture%2Cproc%29" title="detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})">detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">endIoAttempt
+  <li><a class="reference" href="#endIoAttempt%2CF%2Cbool" title="endIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F; committed: bool)">endIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F; committed: bool)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">ensureShared
@@ -487,6 +514,7 @@
 <ul class="simple nested-toc-section">read
   <li><a class="reference" href="#read%2CCpsVoidFuture" title="read(fut: CpsVoidFuture)">read(fut: CpsVoidFuture)</a></li>
 <li><a class="reference" href="#read%2CCpsFuture%5BT%5D" title="read[T](fut: CpsFuture[T]): T">read[T](fut: CpsFuture[T]): T</a></li>
+<li><a class="reference" href="#read%2CCpsPoll%5BT%5D" title="read[T](outcome: CpsPoll[T]): T">read[T](outcome: CpsPoll[T]): T</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">readBorrowed
@@ -588,7 +616,19 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#18" id="68">Templates</a></summary>
     <ul class="simple simple-toc-section">
-      <ul class="simple nested-toc-section">setContinuation
+      <ul class="simple nested-toc-section">cpsAwaitVia
+  <li><a class="reference" href="#cpsAwaitVia.t%2Ctyped" title="cpsAwaitVia(adapter: typed)">cpsAwaitVia(adapter: typed)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">defineRunCheck
+  <li><a class="reference" href="#defineRunCheck.t%2Cuntyped%2Ctyped" title="defineRunCheck(name: untyped; output: typed)">defineRunCheck(name: untyped; output: typed)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">runInlineIfLocal
+  <li><a class="reference" href="#runInlineIfLocal.t%2CContinuation%2Cuntyped" title="runInlineIfLocal(frame: Continuation; body: untyped)">runInlineIfLocal(frame: Continuation; body: untyped)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setContinuation
   <li><a class="reference" href="#setContinuation.t%2CContinuation%2Cuntyped" title="setContinuation(env: Continuation; nextFn: untyped)">setContinuation(env: Continuation; nextFn: untyped)</a></li>
 
 </ul>
@@ -619,11 +659,11 @@
 <li>Error state for exception propagation</li>
 </ul>
 <p>Execution uses a trampoline: instead of recursing through continuations, each step returns the next continuation to run, and a loop drives them.</p>
-Promote the future to shared-safe state before it crosses a thread boundary.Promote the future to shared-safe state before it crosses a thread boundary.Complete the future and notify its waiters.Complete the future and notify its waiters.Move a worker-owned value into a shared future without foreign RC traffic.Fail the future and notify its waiters.Fail the future and notify its waiters.Move a worker-owned error into a shared future without foreign RC traffic.Move a worker-owned error into a shared void future without foreign RC traffic.</p>
+Opt a callback type into direct awaits. The supplied adapter takes the callback and its positional arguments. Ordinary calls are unchanged.Promote the future to shared-safe state before it crosses a thread boundary.Promote the future to shared-safe state before it crosses a thread boundary.Complete the future and notify its waiters.Complete the future and notify its waiters.Move a worker-owned value into a shared future without foreign RC traffic.Fail the future and notify its waiters.Fail the future and notify its waiters.Move a worker-owned error into a shared future without foreign RC traffic.Move a worker-owned error into a shared void future without foreign RC traffic.</p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="private/cross_thread_closure.html">private/cross_thread_closure</a>
+    <a class="reference external" href="private/cross_thread_closure.html">private/cross_thread_closure</a>, <a class="reference external" href="private/failure_context.html">private/failure_context</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -685,6 +725,16 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
     A future value produced by a CPS computation. Uses atomic state + lock-free callback stack.
     
+  </dd>
+</div>
+<div id="CpsPoll">
+  <dt><pre><a href="runtime.html#CpsPoll"><span class="Identifier">CpsPoll</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">future</span><span class="Operator">*</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span>
+  <span class="Identifier">value</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">T</span></pre></dt>
+  <dd>
+
+    Optional result type for a typed CPS procedure. A nil future means the value is ready. Read the future instead when it is present, even if it is already finished. Use asFuture at an ordinary async boundary.
+
   </dd>
 </div>
 <div id="CpsRuntime">
@@ -1016,7 +1066,29 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span></pre></dt>
   <dd>
 
-    Run a callback only on failure or cancellation. When setting up a pinned local operation, leave the inline callback slot for its waiter.
+    Run a callback only on failure or cancellation. Local operations can still register their first waiter without allocating a list.
+
+  </dd>
+</div>
+
+</div>
+<div id="asFuture-procs-all">
+  <div id="asFuture,sinkCpsPoll[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#asFuture%2CsinkCpsPoll%5BT%5D"><span class="Identifier">asFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">outcome</span><span class="Other">:</span> <span class="Identifier">sink</span> <a href="runtime.html#CpsPoll"><span class="Identifier">CpsPoll</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Return the original future if one exists. Otherwise create a completed future that owns the value. No extra callback is registered.
+
+  </dd>
+</div>
+
+</div>
+<div id="beginIoAttempt-procs-all">
+  <div id="beginIoAttempt,F">
+  <dt><pre><span class="Keyword">proc</span> <a href="#beginIoAttempt%2CF"><span class="Identifier">beginIoAttempt</span></a><span class="Other">[</span><span class="Identifier">F</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a> <span class="Operator">|</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <span class="Identifier">F</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Reserve a pending, nonblocking I/O retry before touching the buffer. On success call endIoAttempt before yielding or running user callbacks. Local cancellation is routed through this worker, so it cannot race.
 
   </dd>
 </div>
@@ -1066,13 +1138,25 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="cachedCompletedFuture-procs-all">
+  <div id="cachedCompletedFuture,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#cachedCompletedFuture%2Cbool"><span class="Identifier">cachedCompletedFuture</span></a><span class="Other">(</span><span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">bool</span><span class="Other">]</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Return an independent, completed read result on this thread.
+
+  </dd>
+</div>
+
+</div>
 <div id="cachedCompletedVoidFuture-procs-all">
   <div id="cachedCompletedVoidFuture">
   <dt><pre><span class="Keyword">proc</span> <a href="#cachedCompletedVoidFuture"><span class="Identifier">cachedCompletedVoidFuture</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Return a reusable completed future owned by the current thread. Completed futures are immutable and callbacks run inline, so synchronous I/O paths can avoid allocating one completion object per operation.
+    Return an independent, completed write result on this thread.
     
   </dd>
 </div>
@@ -1134,7 +1218,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
   <dt><pre><span class="Keyword">proc</span> <a href="#completedFuture%2CT"><span class="Identifier">completedFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    Create a future that is already completed with a value. Uses relaxed store (no CAS needed since the future hasn't been shared yet).
+    Create a future that is already completed with a value.
+
+  </dd>
+</div>
+
+</div>
+<div id="completedFutureOwned-procs-all">
+  <div id="completedFutureOwned,sinkT">
+  <dt><pre><span class="Keyword">proc</span> <a href="#completedFutureOwned%2CsinkT"><span class="Identifier">completedFutureOwned</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span class="Identifier">nodestroy</span>.}</pre></dt>
+  <dd>
+
+    Create a completed future, taking ownership of a temporary result. Uses relaxed store (no CAS needed since the future hasn't been shared yet).
     
   </dd>
 </div>
@@ -1197,7 +1292,7 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
   </dd>
 </div>
 <div id="completeHandoff,CpsFuture[T],sinkT">
-  <dt><pre><span class="Keyword">proc</span> <a href="#completeHandoff%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeHandoff</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeHandoff%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeHandoff</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span class="Identifier">nodestroy</span>.}</pre></dt>
   <dd>
 
     Deliver a value to a receiver reserved with tryClaimHandoff.
@@ -1206,9 +1301,20 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 </div>
 
 </div>
+<div id="completeOwned-procs-all">
+  <div id="completeOwned,CpsFuture[T],sinkT">
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeOwned%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeOwned</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">val</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span class="Identifier">nodestroy</span>.}</pre></dt>
+  <dd>
+
+    Complete a future using a temporary result. A foreign completion still hands the operation back to the owner of a local future.
+
+  </dd>
+</div>
+
+</div>
 <div id="completeTransferred-procs-all">
   <div id="completeTransferred,CpsFuture[T],sinkT">
-  <dt><pre><span class="Keyword">proc</span> <a href="#completeTransferred%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeTransferred</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">valArg</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#completeTransferred%2CCpsFuture%5BT%5D%2CsinkT"><span class="Identifier">completeTransferred</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">valArg</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">nodestroy</span>.}</pre></dt>
   <dd>
     
     
@@ -1284,6 +1390,18 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
   <dd>
 
     Withdraw an exact pending callback on a shared signal. If completion already claimed the callback stack it remains responsible for it.
+
+  </dd>
+</div>
+
+</div>
+<div id="endIoAttempt-procs-all">
+  <div id="endIoAttempt,F,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#endIoAttempt%2CF%2Cbool"><span class="Identifier">endIoAttempt</span></a><span class="Other">[</span><span class="Identifier">F</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a> <span class="Operator">|</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <span class="Identifier">F</span><span class="Other">;</span> <span class="Identifier">committed</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">)</span> {.
+    <span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Commit a successful transfer for completeHandoff. Otherwise restore a cancellable wait. A deferred cancellation can run inline on this path.
 
   </dd>
 </div>
@@ -1973,6 +2091,14 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
     
   </dd>
 </div>
+<div id="read,CpsPoll[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#read%2CCpsPoll%5BT%5D"><span class="Identifier">read</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">outcome</span><span class="Other">:</span> <a href="runtime.html#CpsPoll"><span class="Identifier">CpsPoll</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Read an inline value or check and read its completed future. Use await inside a CPS procedure when the call can still be pending.
+
+  </dd>
+</div>
 
 </div>
 <div id="readBorrowed-procs-all">
@@ -2282,7 +2408,40 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
 <div class="section" id="18">
   <h1><a class="toc-backref" href="#18">Templates</a></h1>
   <dl class="item">
-    <div id="setContinuation-templates-all">
+    <div id="cpsAwaitVia-templates-all">
+  <div id="cpsAwaitVia.t,typed">
+  <dt><pre><span class="Keyword">template</span> <a href="#cpsAwaitVia.t%2Ctyped"><span class="Identifier">cpsAwaitVia</span></a><span class="Other">(</span><span class="Identifier">adapter</span><span class="Other">:</span> <span class="Identifier">typed</span><span class="Other">)</span> {.<span class="Identifier">pragma</span>.}</pre></dt>
+  <dd>
+
+
+
+  </dd>
+</div>
+
+</div>
+<div id="defineRunCheck-templates-all">
+  <div id="defineRunCheck.t,untyped,typed">
+  <dt><pre><span class="Keyword">template</span> <a href="#defineRunCheck.t%2Cuntyped%2Ctyped"><span class="Identifier">defineRunCheck</span></a><span class="Other">(</span><span class="Identifier">name</span><span class="Other">:</span> <span class="Identifier">untyped</span><span class="Other">;</span> <span class="Identifier">output</span><span class="Other">:</span> <span class="Identifier">typed</span><span class="Other">)</span></pre></dt>
+  <dd>
+
+    One invocation holds the frame and its output. The frame can acquire an output on first suspension, but never replaces a published one. Use the pending state only on its owner. A transition, promotion or unverified entry always falls back to the full check in the step.
+
+  </dd>
+</div>
+
+</div>
+<div id="runInlineIfLocal-templates-all">
+  <div id="runInlineIfLocal.t,Continuation,untyped">
+  <dt><pre><span class="Keyword">template</span> <a href="#runInlineIfLocal.t%2CContinuation%2Cuntyped"><span class="Identifier">runInlineIfLocal</span></a><span class="Other">(</span><span class="Identifier">frame</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">untyped</span><span class="Other">)</span></pre></dt>
+  <dd>
+
+    Run the first step of a typed poll only when run() would enter it here. An unbound caller must still enter the main runtime or dispatch through its owner. Restore the original binding on all exits.
+
+  </dd>
+</div>
+
+</div>
+<div id="setContinuation-templates-all">
   <div id="setContinuation.t,Continuation,untyped">
   <dt><pre><span class="Keyword">template</span> <a href="#setContinuation.t%2CContinuation%2Cuntyped"><span class="Identifier">setContinuation</span></a><span class="Other">(</span><span class="Identifier">env</span><span class="Other">:</span> <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a><span class="Other">;</span> <span class="Identifier">nextFn</span><span class="Other">:</span> <span class="Identifier">untyped</span><span class="Other">)</span></pre></dt>
   <dd>
@@ -2320,7 +2479,7 @@ Promote the future to shared-safe state before it crosses a thread boundary.Prom
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:15 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:17 UTC</small>
       </div>
     </div>
   </div>

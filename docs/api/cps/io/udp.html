@@ -138,6 +138,20 @@
   <li><a class="reference" href="#onRecvBorrowed%2CUdpSocket%2Cint%2CUdpRecvBorrowedCallback" title="onRecvBorrowed(sock: UdpSocket; maxSize: int; callback: UdpRecvBorrowedCallback)">onRecvBorrowed(sock: UdpSocket; maxSize: int; callback: UdpRecvBorrowedCallback)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">onRecvBurst
+  <li><a class="reference" href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback" title="onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback)">onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback)</a></li>
+<li><a class="reference" href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback%2Cproc%29" title="onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback; onBurstEnd: proc () {.closure.})">onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback; onBurstEnd: proc () {.closure.})</a></li>
+<li><a class="reference" href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback%2Cproc%29%2CPositive" title="onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback; onBurstEnd: proc () {.closure.};
+            maxBurstUs: Positive)">onRecvBurst(sock: UdpSocket; maxSize: int; maxDatagrams: Positive;
+            callback: UdpRecvCallback; onBurstEnd: proc () {.closure.};
+            maxBurstUs: Positive)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">parseSenderAddress
   <li><a class="reference" href="#parseSenderAddress%2CRawDatagram" title="parseSenderAddress(rd: RawDatagram): (string, int)">parseSenderAddress(rd: RawDatagram): (string, int)</a></li>
 
@@ -291,10 +305,11 @@
 </div>
 <div id="cancelOnRecv-procs-all">
   <div id="cancelOnRecv,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#cancelOnRecv%2CUdpSocket"><span class="Identifier">cancelOnRecv</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#cancelOnRecv%2CUdpSocket"><span class="Identifier">cancelOnRecv</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+                                     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Cancel a persistent read callback previously set with onRecv.
+    Cancel only a persistent read. A concurrent one-shot receive keeps its own registration, even when cancellation is invoked by a callback.
     
   </dd>
 </div>
@@ -302,7 +317,8 @@
 </div>
 <div id="close-procs-all">
   <div id="close,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                              <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Close the UDP socket.
@@ -376,7 +392,7 @@
 <div id="newUdpSocket-procs-all">
   <div id="newUdpSocket,Domain">
   <dt><pre><span class="Keyword">proc</span> <a href="#newUdpSocket%2CDomain"><span class="Identifier">newUdpSocket</span></a><span class="Other">(</span><span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Create a new non-blocking UDP socket.
@@ -387,11 +403,12 @@
 </div>
 <div id="onRecv-procs-all">
   <div id="onRecv,UdpSocket,int,UdpRecvCallback">
-  <dt><pre><span class="Keyword">proc</span> <a href="#onRecv%2CUdpSocket%2Cint%2CUdpRecvCallback"><span class="Identifier">onRecv</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvCallback"><span class="Identifier">UdpRecvCallback</span></a><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#onRecv%2CUdpSocket%2Cint%2CUdpRecvCallback"><span class="Identifier">onRecv</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvCallback"><span class="Identifier">UdpRecvCallback</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Register a persistent read callback on the socket. When data arrives, all available datagrams are drained and the callback is invoked for each. The socket is then re-registered for more reads. Uses the unregister-drain-reregister pattern required by kqueue.
+    Invoke callback for every available datagram before rearming the socket. Use onRecvBurst to bound work under sustained input.
     
   </dd>
 </div>
@@ -400,12 +417,50 @@
 <div id="onRecvBorrowed-procs-all">
   <div id="onRecvBorrowed,UdpSocket,int,UdpRecvBorrowedCallback">
   <dt><pre><span class="Keyword">proc</span> <a href="#onRecvBorrowed%2CUdpSocket%2Cint%2CUdpRecvBorrowedCallback"><span class="Identifier">onRecvBorrowed</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                    <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvBorrowedCallback"><span class="Identifier">UdpRecvBorrowedCallback</span></a><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                    <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvBorrowedCallback"><span class="Identifier">UdpRecvBorrowedCallback</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Persistent zero-copy receive callback. <tt class="docutils literal"><span class="pre"><span class="Identifier">data</span></span></tt> is valid only for the duration of callback execution and must be copied if retained.
     
+  </dd>
+</div>
+
+</div>
+<div id="onRecvBurst-procs-all">
+  <div id="onRecvBurst,UdpSocket,int,Positive,UdpRecvCallback">
+  <dt><pre><span class="Keyword">proc</span> <a href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback"><span class="Identifier">onRecvBurst</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">maxDatagrams</span><span class="Other">:</span> <span class="Identifier">Positive</span><span class="Other">;</span>
+                 <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvCallback"><span class="Identifier">UdpRecvCallback</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ConnectionClosedError</span><span class="Other">,</span>
+    <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Invoke callback for up to maxDatagrams packets per readiness notification.
+
+  </dd>
+</div>
+<div id="onRecvBurst,UdpSocket,int,Positive,UdpRecvCallback,proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback%2Cproc%29"><span class="Identifier">onRecvBurst</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">maxDatagrams</span><span class="Other">:</span> <span class="Identifier">Positive</span><span class="Other">;</span>
+                 <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvCallback"><span class="Identifier">UdpRecvCallback</span></a><span class="Other">;</span> <span class="Identifier">onBurstEnd</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Invoke callback for up to maxDatagrams packets per readiness notification. Rearm the socket even if more packets are queued so a busy receiver yields to other descriptors and ready tasks. The limit counts packets, including callbacks that raise, and does not limit callback duration. If supplied, onBurstEnd runs once after each nonempty batch before rearming, even if a callback closed the socket. Like a packet callback, it runs synchronously on the reactor and should do bounded work.
+
+  </dd>
+</div>
+<div id="onRecvBurst,UdpSocket,int,Positive,UdpRecvCallback,proc),Positive">
+  <dt><pre><span class="Keyword">proc</span> <a href="#onRecvBurst%2CUdpSocket%2Cint%2CPositive%2CUdpRecvCallback%2Cproc%29%2CPositive"><span class="Identifier">onRecvBurst</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">maxDatagrams</span><span class="Other">:</span> <span class="Identifier">Positive</span><span class="Other">;</span>
+                 <span class="Identifier">callback</span><span class="Other">:</span> <a href="udp.html#UdpRecvCallback"><span class="Identifier">UdpRecvCallback</span></a><span class="Other">;</span> <span class="Identifier">onBurstEnd</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">;</span>
+                 <span class="Identifier">maxBurstUs</span><span class="Other">:</span> <span class="Identifier">Positive</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ConnectionClosedError</span><span class="Other">,</span>
+    <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Limit each drain by packet count and elapsed microseconds. The current packet always finishes. Run onBurstEnd once, including on a time limit, then rearm so other work on this reactor can proceed.
+
   </dd>
 </div>
 
@@ -425,11 +480,10 @@
 <div id="recvFrom-procs-all">
   <div id="recvFrom,UdpSocket,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#recvFrom%2CUdpSocket%2Cint"><span class="Identifier">recvFrom</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">maxSize</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">65535</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="udp.html#Datagram"><span class="Identifier">Datagram</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Receive a datagram. Returns the data and sender address.
+    Receive one datagram, including an empty packet. Only one reader or persistent callback may consume input on the socket at a time.
     
   </dd>
 </div>
@@ -453,7 +507,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#sendToAddr%2CUdpSocket%2Cstring%2Cstring%2Cint%2CDomain"><span class="Identifier">sendToAddr</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
                 <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Async send to a pre-resolved IP address with write-readiness waiting. Auto-detects IPv6 when <tt class="docutils literal"><span class="pre"><span class="Identifier">ip</span></span></tt> contains a colon. On dual-stack IPv6 sockets, IPv4 addresses are sent as IPv4-mapped IPv6.
@@ -465,8 +519,8 @@
 <div id="sendToAddrBytes-procs-all">
   <div id="sendToAddrBytes,UdpSocket,seq[byte],string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendToAddrBytes%2CUdpSocket%2Cseq%5Bbyte%5D%2Cstring%2Cint"><span class="Identifier">sendToAddrBytes</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send owned byte data to a numeric address without converting it to a string or resolving it. Ownership is retained across an EAGAIN retry.
@@ -490,8 +544,8 @@
 <div id="trySendToAddr-procs-all">
   <div id="trySendToAddr,UdpSocket,string,string,int,Domain">
   <dt><pre><span class="Keyword">proc</span> <a href="#trySendToAddr%2CUdpSocket%2Cstring%2Cstring%2Cint%2CDomain"><span class="Identifier">trySendToAddr</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                   <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                   <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ConnectionClosedError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Fire-and-forget send to a pre-resolved IP address. Returns true on success, false on EAGAIN/EWOULDBLOCK. Raises AsyncIoError on hard errors. Auto-detects IPv6 when <tt class="docutils literal"><span class="pre"><span class="Identifier">ip</span></span></tt> contains a colon. On dual-stack IPv6 sockets, IPv4 addresses are sent as IPv4-mapped IPv6.
@@ -504,7 +558,7 @@
   <div id="trySendToAddrBatchBytes,UdpSocket,openArray[seq[byte]],string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#trySendToAddrBatchBytes%2CUdpSocket%2CopenArray%5Bseq%5Bbyte%5D%5D%2Cstring%2Cint"><span class="Identifier">trySendToAddrBatchBytes</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">datagrams</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">]</span><span class="Other">;</span>
                              <span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send a bounded prefix of datagrams to one numeric address without futures. Linux uses one <tt class="docutils literal"><span class="pre"><span class="Identifier">sendmmsg</span></span></tt>; other platforms preserve the same partial-send contract with the ordinary non-blocking send path.
@@ -516,8 +570,8 @@
 <div id="trySendToAddrBytes-procs-all">
   <div id="trySendToAddrBytes,UdpSocket,openArray[byte],string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#trySendToAddrBytes%2CUdpSocket%2CopenArray%5Bbyte%5D%2Cstring%2Cint"><span class="Identifier">trySendToAddrBytes</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
-                        <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                        <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ConnectionClosedError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Attempt an owned/borrowed byte datagram without allocating a future or retry closure. Returns false only when the non-blocking socket would block; callers can then fall back to <tt class="docutils literal"><span class="pre"><span class="Identifier">sendToAddrBytes</span></span></tt> for readiness-based retry.
@@ -536,7 +590,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:44 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:49 UTC</small>
       </div>
     </div>
   </div>

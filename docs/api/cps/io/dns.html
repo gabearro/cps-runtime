@@ -60,6 +60,7 @@
     <ul class="simple simple-toc-section">
       <li><a class="reference" href="#DnsCache" title="DnsCache = ref object">DnsCache</a></li>
 <li><a class="reference" href="#DnsError" title="DnsError = object of streams.AsyncIoError">DnsError</a></li>
+<li><a class="reference" href="#DnsSocketFactory" title="DnsSocketFactory = proc (family: Domain): UdpSocket {.closure.}">DnsSocketFactory</a></li>
 
     </ul>
   </details>
@@ -105,6 +106,12 @@
 <ul class="simple nested-toc-section">resolve
   <li><a class="reference" href="#resolve%2Cstring%2CPort%2CDomain" title="resolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[
     seq[string]]">resolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[
+    seq[string]]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">resolveScoped
+  <li><a class="reference" href="#resolveScoped%2Cstring%2CDomain%2CDnsSocketFactory" title="resolveScoped(host: string; family: Domain; factory: DnsSocketFactory): CpsFuture[
+    seq[string]]">resolveScoped(host: string; family: Domain; factory: DnsSocketFactory): CpsFuture[
     seq[string]]</a></li>
 
 </ul>
@@ -162,6 +169,14 @@
     
     Error during DNS resolution.
     
+  </dd>
+</div>
+<div id="DnsSocketFactory">
+  <dt><pre><a href="dns.html#DnsSocketFactory"><span class="Identifier">DnsSocketFactory</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">family</span><span class="Other">:</span> <span class="Identifier">Domain</span><span class="Other">)</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dd>
+
+    Return a fresh, already bound socket for one private DNS exchange.
+
   </dd>
 </div>
 
@@ -277,11 +292,27 @@
 <div id="resolve-procs-all">
   <div id="resolve,string,Port,Domain">
   <dt><pre><span class="Keyword">proc</span> <a href="#resolve%2Cstring%2CPort%2CDomain"><span class="Identifier">resolve</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span> <span class="Other">=</span> <span class="Identifier">Port</span><span class="Other">(</span><span class="DecNumber">0</span><span class="Other">)</span><span class="Other">;</span> <span class="Identifier">family</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
     
+  </dd>
+</div>
+
+</div>
+<div id="resolveScoped-procs-all">
+  <div id="resolveScoped,string,Domain,DnsSocketFactory">
+  <dt><pre><span class="Keyword">proc</span> <a href="#resolveScoped%2Cstring%2CDomain%2CDnsSocketFactory"><span class="Identifier">resolveScoped</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">family</span><span class="Other">:</span> <span class="Identifier">Domain</span><span class="Other">;</span> <span class="Identifier">factory</span><span class="Other">:</span> <a href="dns.html#DnsSocketFactory"><span class="Identifier">DnsSocketFactory</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
+    <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Use only configured resolvers via the supplied socket binding, including CNAME follow-ups. No wildcard, system API or public fallback requests.
+
   </dd>
 </div>
 
@@ -308,7 +339,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:04 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:29 UTC</small>
       </div>
     </div>
   </div>

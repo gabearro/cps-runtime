@@ -12,6 +12,7 @@ when not (compileOption("gc", "atomicArc") or compileOption("gc", "arc") or
 import std/[atomics, os, monotimes, times]
 import cps/runtime
 import cps/mt/scheduler
+import cps/private/atomic_parker
 
 const
   WorkerCount = 4
@@ -26,6 +27,8 @@ type
 
 var producerCompletions: array[ProducerCount, Atomic[int]]
 var totalCompletions: Atomic[int]
+var submitted: Atomic[int]
+var retired: AtomicParker
 
 proc makeCompletionTask(pid: int): SchedulerTask {.inline.} =
   ## Use a closure factory to avoid loop/local capture aliasing across threads.
@@ -36,8 +39,15 @@ proc makeCompletionTask(pid: int): SchedulerTask {.inline.} =
 proc submitterThread(arg: SubmitArg) {.thread.} =
   let sched = arg.scheduler
   let idx = arg.producerIdx
+  # A completion counter advances inside the callback, before the worker
+  # drops its captures. Keep the submitting thread's allocator available
+  # until the scheduler has drained and released those captures.
+  let epoch = retired.prepareWait()
   for _ in 0 ..< TasksPerProducer:
     sched.schedule(makeCompletionTask(idx))
+  discard submitted.fetchAdd(1, moRelease)
+  while retired.prepareWait() == epoch:
+    retired.wait(epoch)
 
 proc testExternalSubmitFairness() =
   echo "Testing lock-free scheduler fairness under external load..."
@@ -50,10 +60,14 @@ proc testExternalSubmitFairness() =
 
   let expected = ProducerCount * TasksPerProducer
 
+  submitted.store(0, moRelaxed)
+  retired.initAtomicParker()
+  var producers: array[ProducerCount, Thread[SubmitArg]]
+  var started = 0
   try:
-    var producers: array[ProducerCount, Thread[SubmitArg]]
     for i in 0 ..< ProducerCount:
       createThread(producers[i], submitterThread, SubmitArg(scheduler: sched, producerIdx: i))
+      inc started
 
     var sampledAt75 = false
     let submitDeadline = getMonoTime() + initDuration(seconds = 20)
@@ -67,9 +81,6 @@ proc testExternalSubmitFairness() =
       if done >= expected:
         break
       sleep(1)
-
-    for i in 0 ..< ProducerCount:
-      joinThread(producers[i])
 
     let drainDeadline = getMonoTime() + initDuration(seconds = 20)
     while totalCompletions.load(moAcquire) < expected and getMonoTime() < drainDeadline:
@@ -87,7 +98,10 @@ proc testExternalSubmitFairness() =
     assert sampledAt75, "Did not reach 75% progress before deadline"
     echo "PASS: lock-free scheduler fairness (" & $expected & " tasks)"
   finally:
+    while submitted.load(moAcquire) < started: sleep(1)
     shutdownScheduler(sched)
+    retired.notifyAll()
+    for i in 0 ..< started: joinThread(producers[i])
 
 
 testExternalSubmitFairness()

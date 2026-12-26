@@ -1,34 +1,38 @@
 nimTitle	buffered	cps/io/buffered.html	module cps/io/buffered		0
-nim	bfpWouldBlock	cps/io/buffered.html#bfpWouldBlock	BufferFillPoll.bfpWouldBlock		17
-nim	bfpData	cps/io/buffered.html#bfpData	BufferFillPoll.bfpData		17
-nim	bfpEof	cps/io/buffered.html#bfpEof	BufferFillPoll.bfpEof		17
-nim	bfpError	cps/io/buffered.html#bfpError	BufferFillPoll.bfpError		17
-nim	bfpUnsupported	cps/io/buffered.html#bfpUnsupported	BufferFillPoll.bfpUnsupported		17
-nim	BufferFillPoll	cps/io/buffered.html#BufferFillPoll	enum BufferFillPoll		17
-nim	BufferedReader	cps/io/buffered.html#BufferedReader	type BufferedReader		21
-nim	newBufferedReader	cps/io/buffered.html#newBufferedReader,AsyncStream,int	proc newBufferedReader(stream: AsyncStream; bufSize: int = 8192): BufferedReader		29
-nim	available	cps/io/buffered.html#available,BufferedReader	proc available(br: BufferedReader): int		41
-nim	bufferData	cps/io/buffered.html#bufferData,BufferedReader	proc bufferData(br: BufferedReader): ptr UncheckedArray[char]		45
-nim	bufferedChar	cps/io/buffered.html#bufferedChar,BufferedReader,int	proc bufferedChar(br: BufferedReader; offset: int): char		54
-nim	consumeBuffered	cps/io/buffered.html#consumeBuffered,BufferedReader,int	proc consumeBuffered(br: BufferedReader; count: int)		58
-nim	atEof	cps/io/buffered.html#atEof,BufferedReader	proc atEof(br: BufferedReader): bool		66
-nim	drainBuffer	cps/io/buffered.html#drainBuffer,BufferedReader	proc drainBuffer(br: BufferedReader): string		87
-nim	pollFillBuffer	cps/io/buffered.html#pollFillBuffer,BufferedReader	proc pollFillBuffer(br: BufferedReader): BufferFillPoll		119
-nim	waitFillBuffer	cps/io/buffered.html#waitFillBuffer,BufferedReader	proc waitFillBuffer(br: BufferedReader): CpsFuture[bool]		142
-nim	fillBuffer	cps/io/buffered.html#fillBuffer,BufferedReader	proc fillBuffer(br: BufferedReader): CpsFuture[bool]		243
-nim	readLine	cps/io/buffered.html#readLine,BufferedReader,string,int	proc readLine(br: BufferedReader; delimiter: string = "\r\n"; maxLen: int = 65536): CpsFuture[\n    string]		275
-nim	searchHeaderEndOffset	cps/io/buffered.html#searchHeaderEndOffset,BufferedReader,int	proc searchHeaderEndOffset(br: BufferedReader; start: int): int		325
-nim	searchHeaderEndOffset	cps/io/buffered.html#searchHeaderEndOffset,BufferedReader	proc searchHeaderEndOffset(br: BufferedReader): int		340
-nim	searchHeaderEnd	cps/io/buffered.html#searchHeaderEnd,BufferedReader	proc searchHeaderEnd(br: BufferedReader): int		344
-nim	extractHeaderBlock	cps/io/buffered.html#extractHeaderBlock,BufferedReader,int	proc extractHeaderBlock(br: BufferedReader; endIdx: int): string		349
-nim	readUntilHeaderEnd	cps/io/buffered.html#readUntilHeaderEnd,BufferedReader,int	proc readUntilHeaderEnd(br: BufferedReader; maxLen: int = 65536): CpsFuture[string]		364
-nim	readExact	cps/io/buffered.html#readExact,BufferedReader,int	proc readExact(br: BufferedReader; size: int): CpsFuture[string]		388
-nim	ensureBuffered	cps/io/buffered.html#ensureBuffered,BufferedReader,int	proc ensureBuffered(br: BufferedReader; size: int): CpsFuture[bool]		409
-nim	read	cps/io/buffered.html#read,BufferedReader,int	proc read(br: BufferedReader; size: int): CpsFuture[string]		431
-nim	BufferedWriter	cps/io/buffered.html#BufferedWriter	type BufferedWriter		459
-nim	newBufferedWriter	cps/io/buffered.html#newBufferedWriter,AsyncStream,int	proc newBufferedWriter(stream: AsyncStream; bufSize: int = 8192): BufferedWriter		464
-nim	flush	cps/io/buffered.html#flush,BufferedWriter	proc flush(bw: BufferedWriter): CpsVoidFuture		472
-nim	write	cps/io/buffered.html#write,BufferedWriter,string	proc write(bw: BufferedWriter; data: string): CpsVoidFuture		480
-nim	writeLine	cps/io/buffered.html#writeLine,BufferedWriter,string,string	proc writeLine(bw: BufferedWriter; line: string; delimiter: string = "\r\n"): CpsVoidFuture		487
-nim	close	cps/io/buffered.html#close,BufferedWriter	proc close(bw: BufferedWriter): CpsVoidFuture		494
-nimgrp	searchheaderendoffset	cps/io/buffered.html#searchHeaderEndOffset-procs-all	proc		325
+nim	bfpWouldBlock	cps/io/buffered.html#bfpWouldBlock	BufferFillPoll.bfpWouldBlock		19
+nim	bfpData	cps/io/buffered.html#bfpData	BufferFillPoll.bfpData		19
+nim	bfpEof	cps/io/buffered.html#bfpEof	BufferFillPoll.bfpEof		19
+nim	bfpError	cps/io/buffered.html#bfpError	BufferFillPoll.bfpError		19
+nim	bfpUnsupported	cps/io/buffered.html#bfpUnsupported	BufferFillPoll.bfpUnsupported		19
+nim	BufferFillPoll	cps/io/buffered.html#BufferFillPoll	enum BufferFillPoll		19
+nim	BufferedReader	cps/io/buffered.html#BufferedReader	type BufferedReader		23
+nim	newBufferedReader	cps/io/buffered.html#newBufferedReader,AsyncStream,int	proc newBufferedReader(stream: AsyncStream; bufSize: int = 8192): BufferedReader		31
+nim	available	cps/io/buffered.html#available,BufferedReader	proc available(br: BufferedReader): int		43
+nim	bufferData	cps/io/buffered.html#bufferData,BufferedReader	proc bufferData(br: BufferedReader): ptr UncheckedArray[char]		47
+nim	bufferedChar	cps/io/buffered.html#bufferedChar,BufferedReader,int	proc bufferedChar(br: BufferedReader; offset: int): char		56
+nim	consumeBuffered	cps/io/buffered.html#consumeBuffered,BufferedReader,int	proc consumeBuffered(br: BufferedReader; count: int)		60
+nim	atEof	cps/io/buffered.html#atEof,BufferedReader	proc atEof(br: BufferedReader): bool		68
+nim	drainBuffer	cps/io/buffered.html#drainBuffer,BufferedReader	proc drainBuffer(br: BufferedReader): string		86
+nim	pollFillBuffer	cps/io/buffered.html#pollFillBuffer,BufferedReader	proc pollFillBuffer(br: BufferedReader): BufferFillPoll		105
+nim	takeFillError	cps/io/buffered.html#takeFillError,BufferedReader	proc takeFillError(br: BufferedReader): ref streams.AsyncIoError		128
+nim	waitFillBuffer	cps/io/buffered.html#waitFillBuffer,BufferedReader	proc waitFillBuffer(br: BufferedReader): CpsFuture[bool]		226
+nim	fillAfterPoll	cps/io/buffered.html#fillAfterPoll,BufferedReader	proc fillAfterPoll(br: BufferedReader): CpsFuture[bool]		240
+nim	fillBuffer	cps/io/buffered.html#fillBuffer,BufferedReader	proc fillBuffer(br: BufferedReader): CpsFuture[bool]		264
+nim	readLine	cps/io/buffered.html#readLine,BufferedReader,string,int	proc readLine(br: BufferedReader; delimiter: string = "\r\n"; maxLen: int = 65536): CpsFuture[\n    string]		317
+nim	searchHeaderEndOffset	cps/io/buffered.html#searchHeaderEndOffset,BufferedReader,array[N,int]	proc searchHeaderEndOffset[N: static int](br: BufferedReader; ends: var array[N, int]): int		364
+nim	searchHeaderEndOffset	cps/io/buffered.html#searchHeaderEndOffset,BufferedReader,int	proc searchHeaderEndOffset(br: BufferedReader; start: int): int		372
+nim	searchHeaderEndOffset	cps/io/buffered.html#searchHeaderEndOffset,BufferedReader	proc searchHeaderEndOffset(br: BufferedReader): int		378
+nim	searchHeaderEnd	cps/io/buffered.html#searchHeaderEnd,BufferedReader	proc searchHeaderEnd(br: BufferedReader): int		382
+nim	extractHeaderBlock	cps/io/buffered.html#extractHeaderBlock,BufferedReader,int	proc extractHeaderBlock(br: BufferedReader; endIdx: int): string		387
+nim	readUntilHeaderEnd	cps/io/buffered.html#readUntilHeaderEnd,BufferedReader,int	proc readUntilHeaderEnd(br: BufferedReader; maxLen: int = 65536): CpsFuture[string]		416
+nim	readExact	cps/io/buffered.html#readExact,BufferedReader,int	proc readExact(br: BufferedReader; size: int): CpsFuture[string]		456
+nim	readExactOrEof	cps/io/buffered.html#readExactOrEof,BufferedReader,int	proc readExactOrEof(br: BufferedReader; size: int): CpsFuture[string]		460
+nim	ensureBuffered	cps/io/buffered.html#ensureBuffered,BufferedReader,int	proc ensureBuffered(br: BufferedReader; size: int): CpsFuture[bool]		477
+nim	read	cps/io/buffered.html#read,BufferedReader,int	proc read(br: BufferedReader; size: int): CpsFuture[string]		503
+nim	BufferedWriter	cps/io/buffered.html#BufferedWriter	type BufferedWriter		522
+nim	newBufferedWriter	cps/io/buffered.html#newBufferedWriter,AsyncStream,int	proc newBufferedWriter(stream: AsyncStream; bufSize: int = 8192): BufferedWriter		527
+nim	flush	cps/io/buffered.html#flush,BufferedWriter	proc flush(bw: BufferedWriter): CpsVoidFuture		535
+nim	write	cps/io/buffered.html#write,BufferedWriter,string	proc write(bw: BufferedWriter; data: string): CpsVoidFuture		543
+nim	writeLine	cps/io/buffered.html#writeLine,BufferedWriter,string,string	proc writeLine(bw: BufferedWriter; line: string; delimiter: string = "\r\n"): CpsVoidFuture		550
+nim	close	cps/io/buffered.html#close,BufferedWriter	proc close(bw: BufferedWriter): CpsVoidFuture		557
+nimgrp	searchheaderendoffset	cps/io/buffered.html#searchHeaderEndOffset-procs-all	proc		364

@@ -43,18 +43,30 @@ type
   ReceiverLagged* = object of CatchableError
     ## Raised when a receiver missed messages due to buffer overflow.
 
+  ReceiverWaiters[T] = object
+    first: CpsFuture[T]
+    more: Deque[CpsFuture[T]]
+
   BroadcastReceiver*[T] = ref object
     ## Per-subscriber receiver with its own ring buffer.
     buffer: seq[T]
-    head, tail, count, capacity: int
-    waiters: Deque[CpsFuture[T]]
+    head, tail, count: int
+    slot: int  # Immutable once published. Zero means never registered.
+    waiters: ReceiverWaiters[T]
     closed: bool
     lock: SpinLock
     mtEnabled: bool
 
+  BroadcastSlot[T] = object
+    # Links are one-based so zero is the default empty list. A free slot
+    # has no receiver and uses only its next link.
+    receiver: BroadcastReceiver[T]
+    previous, next: int
+
   BroadcastChannel*[T] = ref object
     ## A broadcast channel. Messages sent are delivered to all subscribers.
-    receivers: seq[BroadcastReceiver[T]]
+    slots: seq[BroadcastSlot[T]]
+    first, last, free: int
     closed: bool
     lock: SpinLock
     mtEnabled: bool
@@ -81,19 +93,34 @@ type
 # Ring buffer helpers
 # ============================================================
 
+proc addLast[T](q: var ReceiverWaiters[T], f: CpsFuture[T]) {.inline.} =
+  if q.first == nil: q.first = f
+  else: q.more.addLast(f)
+
+proc popFirst[T](q: var ReceiverWaiters[T]): CpsFuture[T] {.inline.} =
+  result = move(q.first)
+  if q.more.len != 0:
+    q.first = q.more.popFirst()
+
+template waiting[T](q: ReceiverWaiters[T]): bool = q.first != nil
+template waiting[T](q: Deque[CpsFuture[T]]): bool = q.len != 0
+
 proc ringPush[T](rx: BroadcastReceiver[T], value: T) {.inline.} =
   ## Push value into ring buffer. Drops oldest if full.
-  if rx.count >= rx.capacity:
-    rx.head = (rx.head + 1) mod rx.capacity
-    dec rx.count
   rx.buffer[rx.tail] = value
-  rx.tail = (rx.tail + 1) mod rx.capacity
-  inc rx.count
+  inc rx.tail
+  if rx.tail == rx.buffer.len: rx.tail = 0
+  if rx.count == rx.buffer.len:
+    # Full implies the old tail was also the old head.
+    rx.head = rx.tail
+  else:
+    inc rx.count
 
 proc ringPop[T](rx: BroadcastReceiver[T]): T {.inline.} =
   ## Pop oldest value from ring buffer. Caller must ensure count > 0.
   result = move rx.buffer[rx.head]
-  rx.head = (rx.head + 1) mod rx.capacity
+  inc rx.head
+  if rx.head == rx.buffer.len: rx.head = 0
   dec rx.count
 
 # ============================================================
@@ -105,11 +132,7 @@ proc newBroadcast*[T](capacity: int = 16): BroadcastChannel[T] =
   ## ring buffer of the given capacity. When a receiver's buffer is
   ## full, the oldest message is dropped.
   assert capacity >= 1, "Broadcast capacity must be >= 1"
-  result = BroadcastChannel[T](
-    receivers: @[],
-    closed: false,
-    capacity: capacity,
-  )
+  result = BroadcastChannel[T](capacity: capacity)
   if runtimeMtEnabled():
     result.mtEnabled = true
     initSpinLock(result.lock)
@@ -120,52 +143,155 @@ proc subscribe*[T](ch: BroadcastChannel[T]): BroadcastReceiver[T] =
   let rx = BroadcastReceiver[T](
     buffer: newSeq[T](ch.capacity),
     head: 0, tail: 0, count: 0,
-    capacity: ch.capacity,
-    waiters: initDeque[CpsFuture[T]](),
     closed: false,
   )
-  if runtimeMtEnabled():
+  if ch.mtEnabled or runtimeMtEnabled():
     rx.mtEnabled = true
     initSpinLock(rx.lock)
   withLock(ch.lock, ch.mtEnabled):
     if ch.closed:
       rx.closed = true
-    ch.receivers.add(rx)
+    else:
+      # Physical slots can be recycled in any order. Delivery always
+      # follows registration order, including after a hole is reused.
+      let id = ch.free
+      if id == 0:
+        ch.slots.add(BroadcastSlot[T](receiver: rx, previous: ch.last))
+        rx.slot = ch.slots.len
+      else:
+        ch.free = ch.slots[id - 1].next
+        ch.slots[id - 1] = BroadcastSlot[T](receiver: rx, previous: ch.last)
+        rx.slot = id
+      if ch.last == 0:
+        ch.first = rx.slot
+      else:
+        ch.slots[ch.last - 1].next = rx.slot
+      ch.last = rx.slot
   result = rx
 
-proc unsubscribe*[T](ch: BroadcastChannel[T], rx: BroadcastReceiver[T]) =
-  ## Remove a receiver from the broadcast channel.
-  withLock(ch.lock, ch.mtEnabled):
-    for i in 0 ..< ch.receivers.len:
-      if ch.receivers[i] == rx:
-        ch.receivers.delete(i)
-        break
-  var pendingWaiters: seq[CpsFuture[T]]
-  withLock(rx.lock, rx.mtEnabled):
-    rx.closed = true
-    while rx.waiters.len > 0:
-      pendingWaiters.add(rx.waiters.popFirst())
-  let err = newException(BroadcastClosed, "Receiver unsubscribed")
-  for f in pendingWaiters:
+proc finishClosed[T](rx: BroadcastReceiver[T], err: var ref BroadcastClosed,
+                     message: string) =
+  # The channel detached this receiver and published closed under its
+  # lock. No sender can select it and no recv can append a new waiter.
+  # Buffered reads remain independent of this now-private FIFO.
+  var pending = move(rx.waiters)
+  while waiting(pending):
+    let f = pending.popFirst()
+    if err == nil:
+      if f.finished: continue
+      err = newException(BroadcastClosed, message)
     f.fail(err)
 
-proc send*[T](ch: BroadcastChannel[T], value: T) =
-  ## Send a value to all receivers. This is non-blocking for the sender.
-  ## Each receiver either gets direct delivery (if waiting), gets the
-  ## value buffered, or drops its oldest message if its buffer is full.
-  var deliveries: seq[tuple[fut: CpsFuture[T], val: T]]
+proc unsubscribe*[T](ch: BroadcastChannel[T], rx: BroadcastReceiver[T]) =
+  ## Remove a receiver from this channel. Ignore stale or foreign handles.
+  if rx.isNil: return
+  var removed: BroadcastReceiver[T]
   withLock(ch.lock, ch.mtEnabled):
-    if ch.closed:
-      raise newException(BroadcastClosed, "Cannot send on closed broadcast channel")
-    for rx in ch.receivers:
-      withLock(rx.lock, rx.mtEnabled):
-        if rx.waiters.len > 0:
-          deliveries.add((fut: rx.waiters.popFirst(), val: value))
-        else:
-          rx.ringPush(value)
-  # Complete futures outside all locks
-  for d in deliveries:
-    d.fut.complete(d.val)
+    let id = rx.slot
+    if id == 0 or id > ch.slots.len or
+        cast[pointer](ch.slots[id - 1].receiver) != cast[pointer](rx):
+      return
+    let previous = ch.slots[id - 1].previous
+    let following = ch.slots[id - 1].next
+    if previous == 0: ch.first = following
+    else: ch.slots[previous - 1].next = following
+    if following == 0: ch.last = previous
+    else: ch.slots[following - 1].previous = previous
+    removed = move(ch.slots[id - 1].receiver)
+    ch.slots[id - 1].previous = 0
+    ch.slots[id - 1].next = ch.free
+    ch.free = id
+    withLock(removed.lock, removed.mtEnabled):
+      removed.closed = true
+  var err: ref BroadcastClosed
+  removed.finishClosed(err, "Receiver unsubscribed")
+
+type Delivery[T] = tuple[fut: CpsFuture[T], val: T]
+
+type DeliveryBatch[T; N: static[int]] = object
+  items: array[N, Delivery[T]]
+  used: int
+  overflow: seq[Delivery[T]]
+  reserve: int
+
+proc add[T; N: static[int]](batch: var DeliveryBatch[T, N],
+                             item: sink Delivery[T]) {.inline.} =
+  if batch.used < N:
+    # The waiter is already claimed. Exchange with the untouched slot
+    # without invoking a payload assignment hook under the channel lock.
+    system.swap(batch.items[batch.used], item)
+    inc batch.used
+  else:
+    if batch.overflow.len == 0:
+      batch.overflow = newSeqOfCap[Delivery[T]](batch.reserve)
+    batch.overflow.add(move(item))
+
+proc offer[T, Q, D](waiters: var Q, value: T,
+              deliveries: var D): bool {.inline.} =
+  # Reserve a particular live receiver before the message or watch
+  # version is consumed. A cancelled head cannot consume either.
+  if not waiting(waiters): return false
+  var snapshot = value
+  while waiting(waiters):
+    let waiter = waiters.popFirst()
+    if waiter.tryClaimHandoff():
+      deliveries.add((fut: waiter, val: move(snapshot)))
+      return true
+
+proc publish[T](deliveries: var seq[Delivery[T]]) =
+  # The subscriber may call back into the same channel or send another
+  # value. Each prior delivery owns its snapshot until publication.
+  for d in deliveries.mitems:
+    d.fut.completeHandoff(move(d.val))
+
+proc publish[T; N: static[int]](batch: var DeliveryBatch[T, N]) =
+  # Every selected future stays owned through the final callback.
+  for i in 0 ..< batch.used:
+    batch.items[i].fut.completeHandoff(move(batch.items[i].val))
+  if batch.overflow.len != 0: publish(batch.overflow)
+
+proc sendReserved[T](ch: BroadcastChannel[T], value: T, start: int) {.noinline.} =
+  # Keep a bounded prefix in this call's frame. Reentrant sends have
+  # independent storage. A large value uses the ordinary dynamic path.
+  const count = 256 div sizeof(Delivery[T])
+  when count > 0:
+    var deliveries: DeliveryBatch[T, count]
+  else:
+    var deliveries: seq[Delivery[T]]
+  try:
+    withLock(ch.lock, ch.mtEnabled):
+      if ch.closed:
+        raise newException(BroadcastClosed, "Cannot send on closed broadcast channel")
+      when count > 0:
+        deliveries.reserve = max(1, min(1024 div sizeof(Delivery[T]), ch.slots.len - count))
+      var id = if start != 0: start else: ch.first
+      while id != 0:
+        let rx {.cursor.} = ch.slots[id - 1].receiver
+        withLock(rx.lock, rx.mtEnabled):
+          if not offer(rx.waiters, value, deliveries):
+            rx.ringPush(value)
+        id = ch.slots[id - 1].next
+  finally:
+    publish(deliveries)
+
+proc send*[T](ch: BroadcastChannel[T], value: T) =
+  ## Send a value to all receivers in subscription order.
+  # MT traversal must select every recipient under one channel lock.
+  if ch.mtEnabled:
+    sendReserved(ch, value, 0)
+    return
+  if ch.closed:
+    raise newException(BroadcastClosed, "Cannot send on closed broadcast channel")
+  # A current-thread publisher can buffer a prefix without preparing
+  # delivery storage. Finish from the first waiting or locked receiver.
+  var id = ch.first
+  while id != 0:
+    let rx {.cursor.} = ch.slots[id - 1].receiver
+    if rx.mtEnabled or waiting(rx.waiters):
+      sendReserved(ch, value, id)
+      return
+    rx.ringPush(value)
+    id = ch.slots[id - 1].next
 
 proc recv*[T](rx: BroadcastReceiver[T]): CpsFuture[T] =
   ## Receive the next message from the broadcast channel.
@@ -183,6 +309,7 @@ proc recv*[T](rx: BroadcastReceiver[T]): CpsFuture[T] =
     elif rx.closed:
       isClosed = true
     else:
+      if rx.mtEnabled: fut.ensureShared()
       rx.waiters.addLast(fut)
   if gotVal:
     fut.complete(move fastVal)
@@ -206,17 +333,29 @@ proc len*[T](rx: BroadcastReceiver[T]): int =
 proc close*[T](ch: BroadcastChannel[T]) =
   ## Close the broadcast channel. All receivers are closed and
   ## their pending waiters are failed with BroadcastClosed.
-  var allWaiters: seq[CpsFuture[T]]
+  var slots: seq[BroadcastSlot[T]]
+  var first: int
   withLock(ch.lock, ch.mtEnabled):
+    if ch.closed: return
     ch.closed = true
-    for rx in ch.receivers:
+    first = ch.first
+    slots = move(ch.slots)
+    ch.first = 0
+    ch.last = 0
+    ch.free = 0
+    # Close every member before running the first callback. A callback
+    # may try another recv or unsubscribe an as-yet-unvisited receiver.
+    var id = first
+    while id != 0:
+      let rx {.cursor.} = slots[id - 1].receiver
       withLock(rx.lock, rx.mtEnabled):
         rx.closed = true
-        while rx.waiters.len > 0:
-          allWaiters.add(rx.waiters.popFirst())
-  let err = newException(BroadcastClosed, "Broadcast channel is closed")
-  for f in allWaiters:
-    f.fail(err)
+      id = slots[id - 1].next
+  var err: ref BroadcastClosed
+  var id = first
+  while id != 0:
+    slots[id - 1].receiver.finishClosed(err, "Broadcast channel is closed")
+    id = slots[id - 1].next
 
 # ============================================================
 # Watch Channel
@@ -241,33 +380,29 @@ proc subscribe*[T](ch: WatchChannel[T]): WatchReceiver[T] =
   result = WatchReceiver[T](
     lastVersion: 0,
     channel: ch,
-    waiters: initDeque[CpsFuture[T]](),
   )
   if ch.mtEnabled:
     result.mtEnabled = true
     initSpinLock(result.lock)
   withLock(ch.lock, ch.mtEnabled):
-    ch.receivers.add(result)
+    # A subscriber created after close can still observe the last value.
+    if not ch.closed: ch.receivers.add(result)
 
 proc send*[T](ch: WatchChannel[T], value: T) =
   ## Update the watch channel's value and wake all waiting receivers.
-  var deliveries: seq[tuple[fut: CpsFuture[T], val: T]]
-  withLock(ch.lock, ch.mtEnabled):
-    if ch.closed:
-      raise newException(BroadcastClosed, "Cannot send on closed watch channel")
-    ch.value = value
-    inc ch.version
-    let currentVersion = ch.version
-    let currentValue = ch.value
-    for rx in ch.receivers:
-      withLock(rx.lock, rx.mtEnabled):
-        if rx.waiters.len > 0:
-          let waiter = rx.waiters.popFirst()
-          rx.lastVersion = currentVersion
-          deliveries.add((fut: waiter, val: currentValue))
-  # Complete futures outside all locks
-  for d in deliveries:
-    d.fut.complete(d.val)
+  var deliveries: seq[Delivery[T]]
+  try:
+    withLock(ch.lock, ch.mtEnabled):
+      if ch.closed:
+        raise newException(BroadcastClosed, "Cannot send on closed watch channel")
+      ch.value = value
+      inc ch.version
+      for rx in ch.receivers:
+        withLock(rx.lock, rx.mtEnabled):
+          if offer(rx.waiters, ch.value, deliveries):
+            rx.lastVersion = ch.version
+  finally:
+    publish(deliveries)
 
 proc borrow*[T](rx: WatchReceiver[T]): T =
   ## Read the current value without blocking. Does not update the
@@ -302,6 +437,7 @@ proc recv*[T](rx: WatchReceiver[T]): CpsFuture[T] =
       isClosed = true
     else:
       withLock(rx.lock, rx.mtEnabled):
+        if rx.mtEnabled: fut.ensureShared()
         rx.waiters.addLast(fut)
   if gotVal:
     fut.complete(fastVal)
@@ -312,13 +448,20 @@ proc recv*[T](rx: WatchReceiver[T]): CpsFuture[T] =
 proc close*[T](ch: WatchChannel[T]) =
   ## Close the watch channel. All waiting receivers are woken
   ## with a BroadcastClosed error.
-  var allWaiters: seq[CpsFuture[T]]
+  var receivers: seq[WatchReceiver[T]]
   withLock(ch.lock, ch.mtEnabled):
     ch.closed = true
-    for rx in ch.receivers:
-      withLock(rx.lock, rx.mtEnabled):
-        while rx.waiters.len > 0:
-          allWaiters.add(rx.waiters.popFirst())
-  let err = newException(BroadcastClosed, "Watch channel is closed")
-  for f in allWaiters:
-    f.fail(err)
+    receivers = move(ch.receivers)
+  # No send or wait may enqueue after the close flag is published.
+  # Detach each FIFO, then fail it outside both locks. Live receivers
+  # still own their channel and can read a previously unseen value.
+  var err: ref BroadcastClosed
+  for rx in receivers:
+    var pending: Deque[CpsFuture[T]]
+    withLock(rx.lock, rx.mtEnabled):
+      pending = move(rx.waiters)
+    while pending.len > 0:
+      let f = pending.popFirst()
+      if not f.finished:
+        if err == nil: err = newException(BroadcastClosed, "Watch channel is closed")
+        f.fail(err)

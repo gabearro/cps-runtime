@@ -1,0 +1,8 @@
+nimTitle	frame_wait	cps/private/frame_wait.html	module cps/private/frame_wait		0
+nim	FrameResume	cps/private/frame_wait.html#FrameResume	type FrameResume		8
+nim	FrameWait	cps/private/frame_wait.html#FrameWait	object FrameWait		10
+nim	FrameStop	cps/private/frame_wait.html#FrameStop	type FrameStop		14
+nim	OwnedFrameWait	cps/private/frame_wait.html#OwnedFrameWait	object OwnedFrameWait		23
+nim	retireIfFinished	cps/private/frame_wait.html#retireIfFinished,FrameStop	proc retireIfFinished(stop: FrameStop)		36
+nim	armOwned	cps/private/frame_wait.html#armOwned,OwnedFrameWait[T],Continuation,FrameResume,FrameStop,F	proc armOwned[T, F](op: OwnedFrameWait[T]; frame: Continuation; resume: FrameResume;\n               slot: var FrameStop; output: F): CpsVoidFuture		61
+nim	armFrame	cps/private/frame_wait.html#armFrame.t,untyped,untyped,untyped,untyped	template armFrame(op, frame, resume, fallback: untyped)		71

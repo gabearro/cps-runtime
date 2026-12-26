@@ -14,7 +14,8 @@
 ## must keep futures and GC-managed shard state on their owning reactor thread;
 ## use the work-stealing MT runtime when tasks need to cross threads.
 
-import std/[atomics, cpuinfo, os]
+import std/[atomics, cpuinfo]
+import ../private/atomic_parker
 import ../runtime
 import ../eventloop
 import ../private/platform
@@ -27,6 +28,7 @@ type
   ReactorPoolState = object
     stopping: Atomic[bool]
     started: Atomic[int]
+    startup: AtomicParker
     failed: Atomic[bool]
     wakeFds: ptr UncheckedArray[SocketHandle]
 
@@ -44,40 +46,67 @@ type
 ## Shut down reactorpool and release its runtime resources.
 proc shutdown*(pool: ReactorPool)
 
-proc reactorMain(arg: ReactorThreadArg) {.thread.} =
+proc runReactor(arg: ReactorThreadArg) {.gcsafe.} =
   isReactorThread = true
   when defined(linux):
     if arg.cpuId >= 0:
       discard platform.pinCurrentThreadToCpu(arg.cpuId)
+  # Both the thread binding and loop.ownerRuntime borrow this reference.
+  # Keep the owning variable in scope through setup, every tick and teardown.
+  var runtimeOwner: CpsRuntime
   var loop: EventLoop
   var running = true
-  let (wakeRead, wakeWrite) = platform.createWakePipe()
-  {.cast(gcsafe).}:
-    let rt = newCurrentThreadRuntime()
-    setCurrentRuntime(rt)
-    setLocalFutureDefault(true)
-    loop = getEventLoop()
-    loop.registerRead(wakeRead, proc() =
-      platform.wakePipeDrain(wakeRead)
-      running = false
-    )
-  arg.state.wakeFds[arg.shardId] = wakeWrite
+  var wakeRead, wakeWrite: SocketHandle = SocketHandle(-1)
+  var initialized = false
   try:
-    arg.setup(arg.shardId)
-  except CatchableError:
-    arg.state.failed.store(true, moRelease)
-  discard arg.state.started.fetchAdd(1, moRelease)
-  while running:
+    try:
+      (wakeRead, wakeWrite) = platform.createWakePipe()
+      {.cast(gcsafe).}:
+        runtimeOwner = newCurrentThreadRuntime()
+        setCurrentRuntime(runtimeOwner)
+        setLocalFutureDefault(true)
+        loop = getEventLoop()
+        loop.registerOwnedRead(wakeRead, proc() =
+          platform.wakePipeDrain(wakeRead)
+          running = false
+        )
+      arg.setup(arg.shardId)
+      arg.state.wakeFds[arg.shardId] = wakeWrite
+      initialized = true
+    except CatchableError:
+      arg.state.failed.store(true, moRelease)
+    finally:
+      # Report every startup result, including failure to open the pipe,
+      # so the parent never waits for a shard that has already exited.
+      discard arg.state.started.fetchAdd(1, moAcquireRelease)
+      arg.state.startup.notifyOne()
+    while initialized and running:
+      {.cast(gcsafe).}:
+        loop.tick()
+  finally:
     {.cast(gcsafe).}:
-      loop.tick()
-  {.cast(gcsafe).}:
-    loop.unregister(wakeRead)
-  platform.closePipeFd(wakeRead)
-  platform.closePipeFd(wakeWrite)
-  isReactorThread = false
-  {.cast(gcsafe).}:
-    setLocalFutureDefault(false)
-    setCurrentRuntime(nil)
+      if loop != nil: loop.unregister(wakeRead)
+    if wakeRead != SocketHandle(-1): platform.closePipeFd(wakeRead)
+    if wakeWrite != SocketHandle(-1): platform.closePipeFd(wakeWrite)
+    isReactorThread = false
+    {.cast(gcsafe).}:
+      setLocalFutureDefault(false)
+      setCurrentRuntime(nil)
+      if loop != nil: loop.ownerRuntime = nil
+      runtimeOwner = nil
+
+proc reactorMain(arg: ReactorThreadArg) {.thread.} =
+  when compileOption("gc", "orc"):
+    # Release the thread-local cycle root table after the shard's last
+    # callback and its owning runtime have left scope, even on failed setup.
+    defer: GC_fullCollect()
+  runReactor(arg)
+
+proc waitForShards(pool: ReactorPool) =
+  while true:
+    let epoch = pool.state.startup.prepareWait()
+    if pool.state.started.load(moAcquire) == pool.threads.len: return
+    pool.state.startup.wait(epoch)
 
 proc startReactorPool*(setup: ReactorSetup,
                        numReactors: int = 0,
@@ -101,6 +130,7 @@ proc startReactorPool*(setup: ReactorSetup,
     allocShared0(sizeof(SocketHandle) * n))
   result.state.stopping.store(false, moRelaxed)
   result.state.started.store(0, moRelaxed)
+  initAtomicParker(result.state.startup)
   result.state.failed.store(false, moRelaxed)
   result.threads = newSeq[Thread[ReactorThreadArg]](n)
   for shardId in 0 ..< n:
@@ -112,11 +142,17 @@ proc startReactorPool*(setup: ReactorSetup,
           -1
       else:
         -1
-    createThread(result.threads[shardId], reactorMain,
-      ReactorThreadArg(shardId: shardId, cpuId: cpuId,
-                       state: result.state, setup: setup))
-  while result.state.started.load(moAcquire) != n:
-    sleep(0)
+    result.state.wakeFds[shardId] = SocketHandle(-1)
+    try:
+      createThread(result.threads[shardId], reactorMain,
+        ReactorThreadArg(shardId: shardId, cpuId: cpuId,
+                         state: result.state, setup: setup))
+    except ResourceExhaustedError:
+      result.threads.setLen(shardId)
+      result.waitForShards()
+      result.shutdown()
+      raise
+  result.waitForShards()
   if result.state.failed.load(moAcquire):
     result.shutdown()
     raise newException(CatchableError, "reactor pool setup failed")
@@ -128,7 +164,8 @@ proc stop*(pool: ReactorPool) =
   if pool.state.stopping.exchange(true, moAcquireRelease):
     return
   for i in 0 ..< pool.threads.len:
-    platform.wakePipeSignal(pool.state.wakeFds[i])
+    let fd = pool.state.wakeFds[i]
+    if fd != SocketHandle(-1): platform.wakePipeSignal(fd)
 
 proc join*(pool: ReactorPool) =
   ## Wait for every reactor thread to exit.

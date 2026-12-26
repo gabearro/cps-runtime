@@ -126,6 +126,46 @@ proc isInterrupted*(err: OSErrorCode): bool {.inline.} =
   else:
     false
 
+const SocketAttemptLimit* = 8
+
+template retryInterrupted*(call: untyped): untyped =
+  ## Only for operations that fail with -1 before making any progress.
+  ## Never replay connect or close. A signal storm must yield to the loop.
+  block:
+    var rc = call
+    when defined(posix):
+      var attempts = 1
+      while rc < 0 and attempts < SocketAttemptLimit and osLastError().isInterrupted:
+        inc attempts
+        rc = call
+    rc
+
+proc waitForIo*(err: OSErrorCode): bool {.inline.} =
+  ## Once the immediate retry budget is exhausted the level-triggered
+  ## selector will report the still-readable or still-writable socket.
+  err.isWouldBlock() or err.isInterrupted()
+
+when defined(posix):
+  when defined(linux) or defined(macosx):
+    # Some std/posix targets map F_DUPFD_CLOEXEC to F_DUPFD. Use the OS
+    # constant so the duplicate cannot leak through a concurrent exec.
+    let dupCloseOnExec {.importc: "F_DUPFD_CLOEXEC", header: "<fcntl.h>".}: cint
+  else:
+    template dupCloseOnExec: untyped = F_DUPFD_CLOEXEC
+
+  proc duplicateSocket*(fd: SocketHandle, lowerBound: cint): cint {.inline.} =
+    ## Duplicate the socket at or above the lower bound with close-on-exec set. Return -1 on failure.
+    retryInterrupted(posix.fcntl(fd.cint, dupCloseOnExec, lowerBound))
+
+proc configureNonBlocking*(fd: SocketHandle) =
+  ## Fail setup if the descriptor could block a reactor thread.
+  when defined(posix):
+    let flags = retryInterrupted(posix.fcntl(fd.cint, F_GETFL, 0))
+    if flags < 0 or retryInterrupted(posix.fcntl(fd.cint, F_SETFL, flags or O_NONBLOCK)) < 0:
+      raiseOSError(osLastError())
+  else:
+    fd.setBlocking(false)
+
 proc isEPipe*(err: OSErrorCode): bool {.inline.} =
   ## True if the error indicates a broken pipe / connection reset.
   when defined(posix):
@@ -142,18 +182,29 @@ proc isEPipe*(err: OSErrorCode): bool {.inline.} =
 const WakeBufSize = 4096
 
 when defined(posix):
-  proc setNonBlocking(fd: cint) {.inline.} =
-    let flags = posix.fcntl(fd, F_GETFL, 0)
-    discard posix.fcntl(fd, F_SETFL, flags or O_NONBLOCK)
+  when defined(linux) and not defined(android):
+    proc nonblockingPipe(fds: var array[2, cint], flags: cint): cint {.
+      importc: "pipe2", header: "<unistd.h>".}
 
   proc createWakePipe*(): (SocketHandle, SocketHandle) =
-    ## Create a wake pipe for event loop cross-thread signaling.
-    ## Returns (readEnd, writeEnd) as SocketHandles.
+    ## Create a nonblocking, close-on-exec pair before publishing either end.
     var pipeFds: array[2, cint]
-    if posix.pipe(pipeFds) != 0:
-      raise newException(OSError, "Failed to create wake pipe")
-    setNonBlocking(pipeFds[0])
-    setNonBlocking(pipeFds[1])
+    when defined(linux) and not defined(android):
+      if retryInterrupted(nonblockingPipe(pipeFds, O_CLOEXEC or O_NONBLOCK)) == 0:
+        return (SocketHandle(pipeFds[0]), SocketHandle(pipeFds[1]))
+      let err = osLastError()
+      if err.cint notin [ENOSYS, EPERM]: raiseOSError(err, "Failed to create wake pipe")
+    if retryInterrupted(posix.pipe(pipeFds)) != 0:
+      raiseOSError(osLastError(), "Failed to create wake pipe")
+    try:
+      for fd in pipeFds:
+        if retryInterrupted(posix.fcntl(fd, F_SETFD, FD_CLOEXEC)) < 0:
+          raiseOSError(osLastError())
+        configureNonBlocking(SocketHandle(fd))
+    except OSError:
+      discard posix.close(pipeFds[0])
+      discard posix.close(pipeFds[1])
+      raise
     result = (SocketHandle(pipeFds[0]), SocketHandle(pipeFds[1]))
 
   proc wakePipeSignal*(fd: SocketHandle) =
@@ -170,7 +221,9 @@ when defined(posix):
   proc wakePipeDrain*(fd: SocketHandle) =
     ## Read all pending bytes from the wake pipe.
     var buf: array[WakeBufSize, byte]
-    while posix.read(fd.cint, addr buf[0], WakeBufSize) > 0:
+    # A short read already drained the coalesced wake. Producers publish
+    # their next wake after the reactor clears its pending flag.
+    while retryInterrupted(posix.read(fd.cint, addr buf[0], WakeBufSize)) == WakeBufSize:
       discard
 
   proc closePipeFd*(fd: SocketHandle) =

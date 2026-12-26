@@ -13,7 +13,13 @@
 ## each step returns the next continuation to run, and a loop drives them.
 
 import std/[deques, atomics, locks, sysatomics, os, typetraits]
+from std/bitops import countTrailingZeroBits
 import ./private/cross_thread_closure
+import ./private/failure_context
+
+## Opt a callback type into direct awaits. The supplied adapter takes
+## the callback and its positional arguments. Ordinary calls are unchanged.
+template cpsAwaitVia*(adapter: typed) {.pragma.}
 
 export prepareCrossThreadClosure, OwnedClosureTask, ClosureReturnRoute,
        currentClosureReturnRoute, takeClosureTask, runClosureTask,
@@ -93,6 +99,13 @@ type
     waitInitState: Atomic[int]  ## 0=uninit, 1=initializing, 2=ready
     waiters: Atomic[int]
     mtActive*: bool
+    # The currently blocked synchronous driver on each loop. Keys are
+    # identities only. An inner runCps temporarily replaces the outer key.
+    primaryWait: Atomic[pointer]
+    shardWaitCount: Atomic[int]
+    shardWaits: seq[Atomic[pointer]]
+    waitBuckets: seq[Atomic[uint]]
+    waitBucketMask: int
 
   RuntimeHandle* = object
     ## Borrowed lightweight runtime reference (Tokio-like Handle).
@@ -114,29 +127,34 @@ type
   LocalCallbackThunk = object
     cb: proc() {.closure.}
     targetRuntime {.cursor.}: CpsRuntime
-    targetWorker: int16
 
   CallbackNode = object
     next: pointer
     task: OwnedClosureTask
     targetRuntime: pointer
     targetWorker: int16
+    tracked, indexed: bool
+
+  WaitCallbackNode = object
+    base: CallbackNode
+    newer: ptr CallbackNode
 
   CpsFuture*[T] {.cpsMtAcyclic.} = ref object
     ## A future value produced by a CPS computation.
     ## Uses atomic state + lock-free callback stack.
     # Pack the small fields together to make room for a cleanup callback.
     perfMode: FuturePerfMode
+    localLastAlways: bool
     inlineTargetWorker: int16
     runtimePinned: Atomic[bool]
     localState: uint8
     fromCancelSource: bool
     value: T
     error: ref CatchableError
-    atomicState: Atomic[int]      ## 0=pending, 1=done, 2=cancelled, 3=completing, 4=cancelling
+    atomicState: Atomic[int]  # FutureState*, published with release ordering
     callbackHead: Atomic[pointer]
     inlineCallback: proc() {.closure.}
-    localFailureCallback: proc() {.closure.}
+    localLastCallback: proc() {.closure.}
     inlineTargetRuntime {.cursor.}: CpsRuntime
     localOwnerThreadToken: pointer
     localOwnerSchedulerPtr: pointer
@@ -154,15 +172,16 @@ type
     ## Uses atomic state + lock-free callback stack.
     # Group the small fields so the cleanup slot fits in the same footprint.
     perfMode: FuturePerfMode
+    localLastAlways: bool
     inlineTargetWorker: int16
     runtimePinned: Atomic[bool]
     permitTaken: Atomic[bool]
     localState: uint8
     error: ref CatchableError
-    atomicState: Atomic[int]      ## 0=pending, 1=done, 2=cancelled, 3=completing, 4=cancelling
+    atomicState: Atomic[int]  # FutureState*, published with release ordering
     callbackHead: Atomic[pointer]
     inlineCallback: proc() {.closure.}
-    localFailureCallback: proc() {.closure.}
+    localLastCallback: proc() {.closure.}
     inlineTargetRuntime {.cursor.}: CpsRuntime
     localOwnerThreadToken: pointer
     localOwnerSchedulerPtr: pointer
@@ -174,11 +193,22 @@ type
     permit: PermitSource
 
 const
+  # Bit 0 is set only once the result or cancellation is visible.
+  # A writer in the middle of completion still owns a nonterminal state.
+  TerminalBit = 1
   FutureStatePending = 0
-  FutureStateDone = 1
-  FutureStateCancelled = 2
-  FutureStateCompleting = 3
+  FutureStateCompleting = 2
   FutureStateCancelling = 4
+  # Only a shared, already pending syscall can enter InIo. A concurrent
+  # cancellation may replace this state with a rooted, aligned reference
+  # to the outermost future to cancel. Its low terminal bit is also clear.
+  # The reactor consumes the reference exactly once on commit or retry.
+  FutureStateInIo = 6
+  # Only the owner's byte uses this marker. A promoted future uses
+  # atomicState thereafter, including on the worker that shared it.
+  UseSharedState = 8'u8
+  FutureStateDone = FutureStateCompleting or TerminalBit
+  FutureStateCancelled = FutureStateCancelling or TerminalBit
   CallbackClosed = cast[pointer](1)
   CallbackInline = cast[pointer](2)
   CallbackInlineInit = cast[pointer](3)
@@ -200,8 +230,8 @@ type
     runCpsWaits*: int
     runCpsWakeSignals*: int
 
-proc isTerminalFutureState(state: int): bool {.inline.} =
-  state == FutureStateDone or state == FutureStateCancelled
+proc isTerminalFutureState(state: int | uint8): bool {.inline.} =
+  (state and TerminalBit) != 0
 
 proc ensureLocalAffinity[T](fut: CpsFuture[T], opName: string) {.inline.}
 proc ensureLocalAffinity(fut: CpsVoidFuture, opName: string) {.inline.}
@@ -214,7 +244,7 @@ proc complete*[T](fut: CpsFuture[T], val: T)
 ## Complete the future and notify its waiters.
 proc complete*(fut: CpsVoidFuture)
 ## Move a worker-owned value into a shared future without foreign RC traffic.
-proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T)
+proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) {.nodestroy.}
 ## Fail the future and notify its waiters.
 proc fail*[T](fut: CpsFuture[T], err: ref CatchableError)
 ## Fail the future and notify its waiters.
@@ -590,6 +620,80 @@ proc runCpsWaitEnter*(rt: CpsRuntime) {.inline.} =
   if rt != nil:
     discard rt.waiters.fetchAdd(1, moAcquireRelease)
 
+const WaitBits = sizeof(uint) * 8
+
+proc initRunCpsTargets(rt: CpsRuntime) =
+  ## Set up the synchronous wait index before publishing the shards.
+  let workers = rt.ioShardCount
+  rt.shardWaits = newSeq[Atomic[pointer]](workers)
+  # One bit per worker in a word. Hashing only selects candidates, so
+  # collisions cannot send a wake to an unrelated driver.
+  var buckets = 1
+  while buckets < min(workers, WaitBits): buckets *= 2
+  rt.waitBucketMask = buckets - 1
+  rt.waitBuckets = newSeq[Atomic[uint]](
+    buckets * ((workers + WaitBits - 1) div WaitBits))
+
+proc waitBucket(rt: CpsRuntime, key: pointer): int {.inline.} =
+  let p = cast[uint](key)
+  int(((p shr 4) xor (p shr 12)) and uint(rt.waitBucketMask))
+
+proc swapRunCpsTarget(rt: CpsRuntime, worker: int, key: pointer): pointer =
+  if rt == nil or rt.flavor != rfMultiThread: return nil
+  if worker < 0: return rt.primaryWait.exchange(key, moAcquireRelease)
+  # The loop's own driver is the only writer of this slot, even when
+  # nested. A different worker may change other bits of the same word.
+  result = rt.shardWaits[worker].exchange(key, moAcquireRelease)
+  if key == result: return
+  let base = (worker div WaitBits) * (rt.waitBucketMask + 1)
+  let bit = 1'u shl (worker mod WaitBits)
+  if result != nil:
+    discard rt.waitBuckets[base + rt.waitBucket(result)].fetchAnd(
+      not bit, moAcquireRelease)
+  if key != nil:
+    discard rt.waitBuckets[base + rt.waitBucket(key)].fetchOr(
+      bit, moAcquireRelease)
+  if result == nil:
+    discard rt.shardWaitCount.fetchAdd(1, moAcquireRelease)
+  elif key == nil:
+    discard rt.shardWaitCount.fetchSub(1, moAcquireRelease)
+
+proc publishWait[F: CpsFuture | CpsVoidFuture](fut: F) =
+  if fut.perfMode == fpLocalFast: return
+  # Close the register-vs-sleep race. If the callback stack is closed,
+  # its release already published the terminal state. Otherwise its
+  # eventual closer must acquire our registration before looking for
+  # waiters. Never overwrite an in-progress inline installation.
+  var head = fut.callbackHead.load(moAcquire)
+  while head != CallbackClosed:
+    if head == CallbackInlineInit:
+      cpuRelax()
+      head = fut.callbackHead.load(moAcquire)
+    else:
+      let same = head
+      if fut.callbackHead.compareExchange(head, same, moAcquireRelease, moAcquire):
+        return
+
+proc restoreRunCpsTarget(rt: CpsRuntime, worker: int, prior: pointer) {.inline.} =
+  discard swapRunCpsTarget(rt, worker, prior)
+  if prior != nil:
+    # Order restoration against completion's sequence increment. An
+    # earlier completion is now visible to the outer driver. A later
+    # one will see its restored slot before choosing whom to wake.
+    discard rt.waitWakeSeq.fetchAdd(0'u64, moAcquireRelease)
+
+template withRunCpsWait(rt, shard, fut, body: untyped) =
+  ## Scope synchronous wake routing to the loop driving this future.
+  runCpsWaitEnter(rt)
+  let worker = shard
+  let prior = swapRunCpsTarget(rt, worker, cast[pointer](fut))
+  try:
+    if rt != nil and rt.flavor == rfMultiThread: publishWait(fut)
+    body
+  finally:
+    restoreRunCpsTarget(rt, worker, prior)
+    runCpsWaitLeave(rt)
+
 proc runCpsWaitLeave*(rt: CpsRuntime) {.inline.} =
   ## Remove a synchronous waiter from the runtime.
   if rt != nil:
@@ -727,51 +831,59 @@ proc bounce*(t: var Trampoline): bool {.inline.} =
     return false
   result = not t.current.fn.isNil
 
+proc needsDispatch(targetRt: CpsRuntime): bool {.inline.} =
+  targetRt != nil and targetRt.continuationDispatcher != nil and
+     (not isSchedulerWorker or currentRuntimeCtx != cast[pointer](targetRt))
+
+template withOwner(targetRt: CpsRuntime, body: untyped) =
+  let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
+  if targetRt != nil and targetRt != prevRt:
+    setCurrentRuntime(targetRt)
+  try:
+    body
+  finally:
+    if targetRt != nil and targetRt != prevRt:
+      setCurrentRuntime(prevRt)
+
+template runBound(c: Continuation, targetRt: CpsRuntime) =
+  withOwner(targetRt):
+    result = c
+    while not result.isNil:
+      let fn = result.fn
+      if fn.isNil:
+        break
+      result = fn(result)
+
+template runInlineIfLocal*(frame: Continuation, body: untyped) =
+  ## Run the first step of a typed poll only when run() would enter it
+  ## here. An unbound caller must still enter the main runtime or dispatch
+  ## through its owner. Restore the original binding on all exits.
+  block:
+    let targetRt {.cursor.} = frame.runtimeOwner
+    if not needsDispatch(targetRt) and mtDispatcher == nil:
+      withOwner(targetRt):
+        body
+
 proc run*(c: sink Continuation): Continuation {.discardable.} =
   ## Run a continuation chain to completion or suspension via trampoline.
   ## Uses a direct while loop — no Trampoline struct overhead.
   ## The fn pointer is loaded exactly once per iteration to prevent
   ## TOCTOU races when another thread modifies the continuation.
   let targetRt {.cursor.} = if c != nil: c.runtimeOwner else: nil
-  if targetRt != nil and targetRt.continuationDispatcher != nil and
-     (not isSchedulerWorker or currentRuntimeCtx != cast[pointer](targetRt)):
+  if needsDispatch(targetRt):
     targetRt.continuationDispatcher(c)
     return nil
   # Compatibility hook for embedders using the original MT dispatcher API.
   if mtDispatcher != nil:
     mtDispatcher(c)
     return nil
-  let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
-  if targetRt != nil and targetRt != prevRt:
-    setCurrentRuntime(targetRt)
-  try:
-    result = c
-    while not result.isNil:
-      let fn = result.fn
-      if fn.isNil:
-        break
-      result = fn(result)
-  finally:
-    if targetRt != nil and targetRt != prevRt:
-      setCurrentRuntime(prevRt)
+  runBound(c, targetRt)
 
 proc runUntilSuspend*(c: sink Continuation): Continuation =
   ## Run until the continuation suspends or finishes.
   ## Single-load fn to match run() TOCTOU fix.
   let targetRt {.cursor.} = if c != nil: c.runtimeOwner else: nil
-  let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
-  if targetRt != nil and targetRt != prevRt:
-    setCurrentRuntime(targetRt)
-  try:
-    result = c
-    while not result.isNil:
-      let fn = result.fn
-      if fn.isNil:
-        break
-      result = fn(result)
-  finally:
-    if targetRt != nil and targetRt != prevRt:
-      setCurrentRuntime(prevRt)
+  runBound(c, targetRt)
 
 # ============================================================
 # CpsFuture[T] operations
@@ -792,29 +904,11 @@ proc captureLocalOwner(fut: CpsVoidFuture) {.inline.} =
   fut.localOwnerSchedulerPtr = currentSchedulerPtr
   fut.localOwnerWorkerId = if isSchedulerWorker: currentWorkerId else: -1
 
-proc localAffinityOk[T](fut: CpsFuture[T]): bool {.inline.} =
-  if fut.localOwnerThreadToken != currentThreadToken():
-    return false
-  if fut.localOwnerSchedulerPtr != nil:
-    if not isSchedulerWorker:
-      return false
-    if currentSchedulerPtr != fut.localOwnerSchedulerPtr:
-      return false
-    if currentWorkerId != fut.localOwnerWorkerId:
-      return false
-  result = true
-
-proc localAffinityOk(fut: CpsVoidFuture): bool {.inline.} =
-  if fut.localOwnerThreadToken != currentThreadToken():
-    return false
-  if fut.localOwnerSchedulerPtr != nil:
-    if not isSchedulerWorker:
-      return false
-    if currentSchedulerPtr != fut.localOwnerSchedulerPtr:
-      return false
-    if currentWorkerId != fut.localOwnerWorkerId:
-      return false
-  result = true
+proc localAffinityOk[F: CpsFuture | CpsVoidFuture](fut: F): bool {.inline.} =
+  fut.localOwnerThreadToken == currentThreadToken() and
+    (fut.localOwnerSchedulerPtr == nil or
+     (isSchedulerWorker and currentSchedulerPtr == fut.localOwnerSchedulerPtr and
+      currentWorkerId == fut.localOwnerWorkerId))
 
 proc rootedOwnerOp[F: CpsFuture | CpsVoidFuture](
     fut: F, op: sink proc() {.closure.}): proc() {.closure.} =
@@ -864,9 +958,6 @@ proc ensureLocalAffinity(fut: CpsVoidFuture, opName: string) {.inline.} =
   if not fut.localAffinityOk():
     raiseLocalAffinityViolation(opName)
 
-proc localTerminalState(state: uint8): bool {.inline.} =
-  state == FutureStateDone or state == FutureStateCancelled
-
 proc isLocalFast*[T](fut: CpsFuture[T]): bool {.inline.} =
   ## Return whether the future uses reactor-local fast state.
   fut.perfMode == fpLocalFast
@@ -897,6 +988,7 @@ proc newCpsFuture*[T](): CpsFuture[T] =
   # Atomic[int] zero-initializes to 0 (pending). No lock needed.
   result.perfMode = fpSharedSafe
   result.localState = FutureStatePending
+  result.localOwnerThreadToken = currentThreadToken()
   result.localOwnerWorkerId = -1
   result.ownerRuntime = nil
 
@@ -914,6 +1006,7 @@ proc newCpsVoidFuture*(): CpsVoidFuture =
   # Atomic[int] zero-initializes to 0 (pending). No lock needed.
   result.perfMode = fpSharedSafe
   result.localState = FutureStatePending
+  result.localOwnerThreadToken = currentThreadToken()
   result.localOwnerWorkerId = -1
   result.ownerRuntime = nil
 
@@ -967,41 +1060,89 @@ proc failedLocalVoidFuture*(err: ref CatchableError): CpsVoidFuture =
   result = newLocalCpsVoidFuture()
   fail(result, err)
 
-proc completedFuture*[T](val: T): CpsFuture[T] {.inline.} =
-  ## Create a future that is already completed with a value.
-  ## Uses relaxed store (no CAS needed since the future hasn't been shared yet).
+# Nim may pass a large sink value by pointer to a literal. Move only
+# from a mutable slot. Each nodestroy wrapper immediately passes its
+# single incoming ownership to normal, destructor-managed code.
+proc completedFutureOwnedImpl[T](val: sink T): CpsFuture[T] {.inline.} =
   when not SharedFuturesOnly:
     if localFutureDefault:
       result = newCpsFuture[T]()
-      result.value = val
+      result.value = move(val)
       result.localState = FutureStateDone
       return
-  result = CpsFuture[T](value: val, ownerRuntime: nil, perfMode: fpSharedSafe,
+  result = CpsFuture[T](value: move(val), ownerRuntime: nil, perfMode: fpSharedSafe,
                         localState: FutureStateDone, localOwnerWorkerId: -1)
   result.atomicState.store(FutureStateDone, moRelaxed)
   result.callbackHead.store(CallbackClosed, moRelaxed)
 
-proc completedVoidFuture*(): CpsVoidFuture {.inline.} =
-  ## Create a void future that is already completed.
+proc completedFutureOwned*[T](val: sink T): CpsFuture[T] {.inline, nodestroy.} =
+  ## Create a completed future, taking ownership of a temporary result.
+  ## Uses relaxed store (no CAS needed since the future hasn't been shared yet).
+  var slot = val
+  result = completedFutureOwnedImpl(slot)
+
+proc completedFuture*[T](val: T): CpsFuture[T] {.inline.} =
+  ## Create a future that is already completed with a value.
+  completedFutureOwned(val)
+
+proc initCompleted[F: CpsVoidFuture | CpsFuture[bool]](fut: F) {.inline.} =
+  fut.localState = FutureStateDone
   when not SharedFuturesOnly:
     if localFutureDefault:
-      result = newCpsVoidFuture()
-      result.localState = FutureStateDone
+      fut.perfMode = fpLocalFast
+      fut.captureLocalOwner()
+      fut.ownerRuntime = cast[CpsRuntime](currentRuntimeCtx)
       return
-  result = CpsVoidFuture(ownerRuntime: nil, perfMode: fpSharedSafe,
-                         localState: FutureStateDone, localOwnerWorkerId: -1)
-  result.atomicState.store(FutureStateDone, moRelaxed)
-  result.callbackHead.store(CallbackClosed, moRelaxed)
+  fut.perfMode = fpSharedSafe
+  fut.localOwnerWorkerId = -1
+  fut.atomicState.store(FutureStateDone, moRelaxed)
+  fut.callbackHead.store(CallbackClosed, moRelaxed)
 
-var threadCompletedVoidFuture {.threadvar.}: CpsVoidFuture
+proc completedVoidFuture*(): CpsVoidFuture {.inline.} =
+  ## Create a void future that is already completed.
+  result = CpsVoidFuture()
+  result.initCompleted()
+
+# Nim can retain temporary results to the end of a lexical scope.
+# A short sequence of immediate operations should reuse storage even
+# then. Each cache is bounded and created only on first use.
+var
+  completedWrites {.threadvar.}: array[4, CpsVoidFuture]
+  completedReads {.threadvar.}: array[2, CpsFuture[bool]]
+when declared(onThreadDestruction):
+  var signalsReleased {.threadvar.}: bool
+  proc dropCompletedSignals() {.gcsafe, raises: [].} =
+    signalsReleased = true
+    reset(completedWrites)
+    reset(completedReads)
+
+proc takeCompleted[F: CpsVoidFuture | CpsFuture[bool]](slots: var openArray[F]): F {.inline.} =
+  # A wait can bind or pin even a completed result. Reset all metadata
+  # once the previous caller has released it. Never touch a retained one.
+  when declared(isUniqueRef):
+    if slots[0] == nil:
+      when declared(onThreadDestruction):
+        if signalsReleased: return F()
+        if completedWrites[0] == nil and completedReads[0] == nil:
+          onThreadDestruction(dropCompletedSignals)
+      for i in 0 ..< slots.len: slots[i] = F()
+      return slots[0]
+    for i in 0 ..< slots.len:
+      if isUniqueRef(slots[i]):
+        reset(slots[i][])
+        return slots[i]
+  F()
 
 proc cachedCompletedVoidFuture*(): CpsVoidFuture {.inline.} =
-  ## Return a reusable completed future owned by the current thread.
-  ## Completed futures are immutable and callbacks run inline, so synchronous
-  ## I/O paths can avoid allocating one completion object per operation.
-  if threadCompletedVoidFuture.isNil:
-    threadCompletedVoidFuture = completedVoidFuture()
-  threadCompletedVoidFuture
+  ## Return an independent, completed write result on this thread.
+  result = takeCompleted(completedWrites)
+  result.initCompleted()
+
+proc cachedCompletedFuture*(value: bool): CpsFuture[bool] {.inline.} =
+  ## Return an independent, completed read result on this thread.
+  result = takeCompleted(completedReads)
+  result.value = value
+  result.initCompleted()
 
 proc failedFuture*[T](err: ref CatchableError): CpsFuture[T] {.inline.} =
   ## Create a future that is already failed with an error.
@@ -1029,19 +1170,50 @@ proc failedVoidFuture*(err: ref CatchableError): CpsVoidFuture {.inline.} =
   result.atomicState.store(FutureStateDone, moRelaxed)
   result.callbackHead.store(CallbackClosed, moRelaxed)
 
+type CpsPoll*[T] = object
+  ## Optional result type for a typed CPS procedure. A nil future means
+  ## the value is ready. Read the future instead when it is present, even
+  ## if it is already finished. Use asFuture at an ordinary async boundary.
+  future*: CpsFuture[T]
+  value*: T
+
+proc asFuture*[T](outcome: sink CpsPoll[T]): CpsFuture[T] {.inline.} =
+  ## Return the original future if one exists. Otherwise create a completed
+  ## future that owns the value. No extra callback is registered.
+  if outcome.future != nil: move(outcome.future)
+  else: completedFutureOwned(move(outcome.value))
+
 proc finished*[T](fut: CpsFuture[T]): bool {.inline.} =
   ## Check if the future has completed (successfully or with error).
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("finished")
-    return localTerminalState(fut.localState)
-  isTerminalFutureState(fut.atomicState.load(moAcquire))
+  if fut.perfMode != fpLocalFast:
+    return isTerminalFutureState(fut.atomicState.load(moAcquire))
+  if likely(fut.localAffinityOk()): return isTerminalFutureState(fut.localState)
+  raiseLocalAffinityViolation("finished")
 
 proc finished*(fut: CpsVoidFuture): bool {.inline.} =
   ## Check if the void future has completed (successfully or with error).
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("finished")
-    return localTerminalState(fut.localState)
-  isTerminalFutureState(fut.atomicState.load(moAcquire))
+  if fut.perfMode != fpLocalFast:
+    return isTerminalFutureState(fut.atomicState.load(moAcquire))
+  if likely(fut.localAffinityOk()): return isTerminalFutureState(fut.localState)
+  raiseLocalAffinityViolation("finished")
+
+proc checkedCompletion[F: CpsFuture | CpsVoidFuture](f: F): bool {.noinline.} =
+  f.finished
+
+template defineRunCheck*(name: untyped, output: typed) =
+  ## One invocation holds the frame and its output. The frame can acquire
+  ## an output on first suspension, but never replaces a published one.
+  ## Use the pending state only on its owner. A transition, promotion or
+  ## unverified entry always falls back to the full check in the step.
+  var recheck = UseSharedState
+  let signal =
+    if output != nil and isLocalFast(output) and localAffinityOk(output): addr output.localState
+    else: addr recheck
+  template name(value: untyped): bool =
+    (if likely(signal[] == FutureStatePending):
+       false
+     else:
+       checkedCompletion(value))
 
 template ownerRuntimeRef(fut: typed): CpsRuntime =
   ## Borrow the future's cursor field directly at the call site. Returning it
@@ -1222,8 +1394,9 @@ proc freeCallbackStorage(p: pointer) {.
   importc: "free", header: "<stdlib.h>".}
 
 proc allocCallbackNode(cb: sink proc() {.closure.}, targetRt: CpsRuntime,
-                       targetWorker: int): ptr CallbackNode {.inline.} =
-  result = cast[ptr CallbackNode](allocCallbackStorage(sizeof(CallbackNode).csize_t))
+                       targetWorker: int, tracked: bool = false): ptr CallbackNode {.inline.} =
+  let size = if tracked: sizeof(WaitCallbackNode) else: sizeof(CallbackNode)
+  result = cast[ptr CallbackNode](allocCallbackStorage(size.csize_t))
   if result == nil:
     raise newException(OutOfMemDefect, "Cannot allocate a CPS callback node")
   var owned = move(cb)
@@ -1231,6 +1404,8 @@ proc allocCallbackNode(cb: sink proc() {.closure.}, targetRt: CpsRuntime,
   result.task = takeClosureTask(owned)
   result.targetRuntime = cast[pointer](targetRt)
   result.targetWorker = int16(targetWorker)
+  result.tracked = tracked
+  result.indexed = false
   statInc(rtCallbackNodesAllocated)
 
 proc takeCallbackProc(node: ptr CallbackNode): proc() {.closure.} {.inline.} =
@@ -1334,87 +1509,97 @@ proc fireCallbacks(fut: CpsVoidFuture, head: pointer) {.inline.} =
     finally:
       freeCallbackNode(node)
 
-proc fireLocalCallback[T](fut: CpsFuture[T], targetRt: CpsRuntime,
+proc fireLocalCallback(workerId: int, targetRt: CpsRuntime,
                           cbArg: sink proc() {.closure.}) {.inline.} =
   var cb = move(cbArg)
   if cb == nil:
     return
-  if targetRt == nil:
-    try:
+  # A rejecting dispatcher must not interrupt later callbacks or waiters.
+  try:
+    if targetRt == nil:
       cb()
-    except CatchableError:
-      statInc(rtCallbackErrors)
-    return
-  dispatchCallback(targetRt, fut.localOwnerWorkerId, move(cb))
-
-proc fireLocalCallback(fut: CpsVoidFuture, targetRt: CpsRuntime,
-                       cbArg: sink proc() {.closure.}) {.inline.} =
-  var cb = move(cbArg)
-  if cb == nil:
-    return
-  if targetRt == nil:
-    try:
-      cb()
-    except CatchableError:
-      statInc(rtCallbackErrors)
-    return
-  dispatchCallback(targetRt, fut.localOwnerWorkerId, move(cb))
+    else:
+      dispatchCallback(targetRt, workerId, move(cb))
+  except CatchableError:
+    statInc(rtCallbackErrors)
 
 proc fireLocalCallbacks[F: CpsFuture | CpsVoidFuture](fut: F) =
   # Detach the entire stack before the first callback. It may drop the
   # caller's last reference to the future, or promote it to shared mode.
+  let workerId = fut.localOwnerWorkerId
   var first = move(fut.inlineCallback)
   let target {.cursor.} = fut.inlineTargetRuntime
   fut.inlineTargetRuntime = nil
-  var cleanup = move(fut.localFailureCallback)
-  let owner {.cursor.} = fut.ownerRuntime
-  let failed = fut.error != nil
+  var last = move(fut.localLastCallback)
+  let runLast = fut.localLastAlways or fut.error != nil
   if fut.localCallbacks.len > 0:
     var pending = move(fut.localCallbacks)
     for i in countdown(pending.high, 0):
-      fut.fireLocalCallback(pending[i].targetRuntime, move(pending[i].cb))
+      fireLocalCallback(workerId, pending[i].targetRuntime, move(pending[i].cb))
   if first != nil:
-    fut.fireLocalCallback(target, move(first))
-  # The failure-only slot was registered first and therefore runs last.
-  if failed and cleanup != nil:
-    fut.fireLocalCallback(owner, move(cleanup))
+    fireLocalCallback(workerId, target, move(first))
+  # This is the oldest registration, possibly a failure-only observer.
+  if runLast and last != nil:
+    fireLocalCallback(workerId, target, move(last))
 
-proc wakeReactorIfNeeded(rt: CpsRuntime, workerId: int) {.inline.} =
-  ## A manual reactor driver can check a future before entering tick().
-  ## A foreign completion in that gap must leave a coalesced wake pending.
-  ## Worker-local async completions still avoid the main reactor entirely.
+proc wakeOtherWaiters(rt: CpsRuntime, owner: int, key: pointer) {.noinline.} =
+  if rt.wakeIoShard == nil: return
+  let width = rt.waitBucketMask + 1
+  var base = 0
+  var bucket = rt.waitBucket(key)
+  while bucket < rt.waitBuckets.len:
+    var candidates = rt.waitBuckets[bucket].load(moAcquire)
+    while candidates != 0:
+      let i = base + countTrailingZeroBits(candidates)
+      candidates = candidates and (candidates - 1)
+      if i != owner and rt.shardWaits[i].load(moAcquire) == key:
+        rt.wakeIoShard(i)
+    base += WaitBits
+    bucket += width
+
+proc wakeAfterCompletion(rt: CpsRuntime, workerId: int, key: pointer) {.inline.} =
   if rt == nil: return
-  if rt.waiters.load(moAcquire) <= 0:
-    if workerId >= 0 or (isReactorThread and not isSchedulerWorker and
+  if rt.waiters.load(moAcquire) > 0:
+    statInc(rtRunCpsWakeSignals)
+    discard rt.waitWakeSeq.fetchAdd(1'u64, moAcquireRelease)
+    if workerId >= 0 and rt.primaryWait.load(moAcquire) == key and
+        rt.wakeReactor != nil and rt.wakeIoShard != nil:
+      rt.wakeReactor()
+    if rt.shardWaitCount.load(moAcquire) > 0:
+      wakeOtherWaiters(rt, workerId, key)
+  elif workerId >= 0 or (isReactorThread and not isSchedulerWorker and
                          currentRuntimeCtx == cast[pointer](rt)):
-      return
+    return
+  # A manual driver can be between checking the future and entering
+  # tick(). A foreign completion must leave a coalesced wake pending.
   if workerId >= 0 and rt.wakeIoShard != nil:
     rt.wakeIoShard(workerId)
   elif rt.wakeReactor != nil:
     rt.wakeReactor()
 
-proc wakeRunCpsWaitersIfNeeded(rt: CpsRuntime) {.inline.} =
-  if rt == nil:
-    return
-  if rt.waiters.load(moAcquire) > 0:
-    statInc(rtRunCpsWakeSignals)
-    discard rt.waitWakeSeq.fetchAdd(1'u64, moAcquireRelease)
+template notifyCompletion(fut, callbacks: untyped) =
+  # A callback may rebind the future or drop its last application
+  # reference. Wake the runtime that was waiting when it finished.
+  block:
+    let owner {.cursor.} = ownerRuntimeRef(fut)
+    let worker = fut.localOwnerWorkerId
+    let key = cast[pointer](fut)
+    callbacks
+    wakeAfterCompletion(owner, worker, key)
 
 proc publishLocalCompletion[F: CpsFuture | CpsVoidFuture](fut: F) {.inline.} =
   fut.localState = FutureStateDone
   fut.rootContinuationPtr = nil
   statInc(rtCompletions)
-  fut.fireLocalCallbacks()
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  notifyCompletion(fut):
+    fut.fireLocalCallbacks()
 
 proc publishSharedCompletion[F: CpsFuture | CpsVoidFuture](fut: F) {.inline.} =
   fut.atomicState.store(FutureStateDone, moRelease)
   fut.rootContinuationPtr = nil
   statInc(rtCompletions)
-  fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  notifyCompletion(fut):
+    fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
 proc tryClaimHandoff*[F: CpsFuture | CpsVoidFuture](fut: F): bool {.inline.} =
   ## Claim a queued waiter before transferring a permit or a value to it.
@@ -1489,10 +1674,16 @@ proc abandonResumePermit*(c: Continuation) {.inline.} =
   if c.resumePermit != nil:
     returnUnacceptedPermit(move c.resumePermit)
 
-proc completeHandoff*[T](fut: CpsFuture[T], val: sink T) {.inline.} =
-  ## Deliver a value to a receiver reserved with tryClaimHandoff.
+proc completeHandoffImpl[T](fut: CpsFuture[T], val: sink T) {.inline.} =
   publishHandoff(fut):
-    fut.value = move(val)
+    # The claimed destination is empty. Do not invoke a user-defined
+    # assignment hook between reservation and terminal publication.
+    system.swap(fut.value, val)
+
+proc completeHandoff*[T](fut: CpsFuture[T], val: sink T) {.inline, nodestroy.} =
+  ## Deliver a value to a receiver reserved with tryClaimHandoff.
+  var slot = val
+  completeHandoffImpl(fut, slot)
 
 proc completeOnOwner[T](fut: CpsFuture[T], val: T) {.noinline.} =
   let target = cast[pointer](fut)
@@ -1555,9 +1746,7 @@ proc complete*(fut: CpsVoidFuture) =
     return
   fut.publishSharedCompletion()
 
-proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) =
-  ## Move a worker-owned value into a shared future without retaining and
-  ## releasing that value on two ARC/ORC heaps.
+proc completeTransferredImpl[T](fut: CpsFuture[T], valArg: sink T) {.inline.} =
   if fut.perfMode != fpSharedSafe:
     raise newException(RuntimeAffinityError,
       "completeTransferred requires a shared-safe future")
@@ -1568,6 +1757,32 @@ proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) =
   var val = move(valArg)
   fut.value = move(val)
   fut.publishSharedCompletion()
+
+proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) =
+  ## Move a worker-owned value into a shared future without retaining and
+  ## releasing that value on two ARC/ORC heaps.
+  var slot = valArg
+  completeTransferredImpl(fut, slot)
+
+proc completeOwnedLocal[T](fut: sink CpsFuture[T], val: sink T) =
+  # Callbacks can release the last external reference to this future.
+  if fut.localState == FutureStatePending:
+    fut.value = move(val)
+    fut.publishLocalCompletion()
+
+proc completeOwnedImpl[T](fut: CpsFuture[T], val: sink T) {.inline.} =
+  if fut.isSharedSafe():
+    fut.completeTransferred(move(val))
+  elif fut.localAffinityOk():
+    completeOwnedLocal(fut, move(val))
+  else:
+    completeOnOwner(fut, val)
+
+proc completeOwned*[T](fut: CpsFuture[T], val: sink T) {.inline, nodestroy.} =
+  ## Complete a future using a temporary result. A foreign completion
+  ## still hands the operation back to the owner of a local future.
+  var slot = val
+  completeOwnedImpl(fut, slot)
 
 proc failOnOwner[F: CpsFuture | CpsVoidFuture](
     fut: F, err: ref CatchableError) {.noinline.} =
@@ -1588,9 +1803,17 @@ proc failLocal[F: CpsFuture | CpsVoidFuture](
   fut.localState = FutureStateDone
   fut.rootContinuationPtr = nil
   statInc(rtFailures)
-  fut.fireLocalCallbacks()
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  deliverFailure(fut.error):
+    notifyCompletion(fut):
+      fut.fireLocalCallbacks()
+
+proc publishSharedFailure[F: CpsFuture | CpsVoidFuture](fut: F) =
+  fut.atomicState.store(FutureStateDone, moRelease)
+  fut.rootContinuationPtr = nil
+  statInc(rtFailures)
+  deliverFailure(fut.error):
+    notifyCompletion(fut):
+      fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
 proc fail*[T](fut: CpsFuture[T], err: ref CatchableError) =
   ## Fail the future and notify its waiters.
@@ -1605,12 +1828,7 @@ proc fail*[T](fut: CpsFuture[T], err: ref CatchableError) =
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
   fut.error = err
-  fut.atomicState.store(FutureStateDone, moRelease)
-  fut.rootContinuationPtr = nil
-  statInc(rtFailures)
-  fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  publishSharedFailure(fut)
 
 proc fail*(fut: CpsVoidFuture, err: ref CatchableError) =
   ## Fail the future and notify its waiters.
@@ -1625,12 +1843,7 @@ proc fail*(fut: CpsVoidFuture, err: ref CatchableError) =
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
   fut.error = err
-  fut.atomicState.store(FutureStateDone, moRelease)
-  fut.rootContinuationPtr = nil
-  statInc(rtFailures)
-  fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  publishSharedFailure(fut)
 
 proc failTransferred*[T](fut: CpsFuture[T],
                          errArg: sink ref CatchableError) =
@@ -1645,12 +1858,7 @@ proc failTransferred*[T](fut: CpsFuture[T],
     return
   var err = move(errArg)
   fut.error = move(err)
-  fut.atomicState.store(FutureStateDone, moRelease)
-  fut.rootContinuationPtr = nil
-  statInc(rtFailures)
-  fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  publishSharedFailure(fut)
 
 proc failTransferred*(fut: CpsVoidFuture,
                       errArg: sink ref CatchableError) =
@@ -1665,46 +1873,68 @@ proc failTransferred*(fut: CpsVoidFuture,
     return
   var err = move(errArg)
   fut.error = move(err)
-  fut.atomicState.store(FutureStateDone, moRelease)
-  fut.rootContinuationPtr = nil
-  statInc(rtFailures)
-  fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  publishSharedFailure(fut)
+
+proc cancellationError[F: CpsFuture | CpsVoidFuture](fut: F): ref CatchableError {.noinline.} =
+  # The thread that cancels a shared future can finish before the
+  # consumer observes it. Never retain an exception from that thread.
+  # Only the creator accesses the cached exception on a cancelled future.
+  if fut.localOwnerThreadToken != currentThreadToken():
+    return newException(CancellationError, "cancelled")
+  if fut.error == nil: fut.error = newException(CancellationError, "cancelled")
+  fut.error
+
+template checkError(fut, operation: untyped): bool =
+  if fut.perfMode == fpLocalFast:
+    fut.ensureLocalAffinity(operation)
+    fut.error != nil
+  else:
+    let state = fut.atomicState.load(moAcquire)
+    state == FutureStateCancelled or (state == FutureStateDone and fut.error != nil)
+
+template fetchError(fut: untyped): untyped =
+  if fut.perfMode == fpLocalFast:
+    fut.ensureLocalAffinity("getError")
+    fut.error
+  else:
+    let state = fut.atomicState.load(moAcquire)
+    if state == FutureStateCancelled: cancellationError(fut)
+    elif state == FutureStateDone: fut.error
+    else: nil
 
 proc hasError*[T](fut: CpsFuture[T]): bool {.inline.} =
   ## Return whether the operation completed with an error.
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("hasError")
-  fut.error != nil
+  checkError(fut, "hasError")
 
 proc hasError*(fut: CpsVoidFuture): bool {.inline.} =
   ## Return whether the operation completed with an error.
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("hasError")
-  fut.error != nil
+  checkError(fut, "hasError")
 
 proc getError*[T](fut: CpsFuture[T]): ref CatchableError {.inline.} =
   ## Return the error that failed the future.
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("getError")
-  fut.error
+  fetchError(fut)
 
 proc getError*(fut: CpsVoidFuture): ref CatchableError {.inline.} =
   ## Return the error that failed the future.
+  fetchError(fut)
+
+template checkRead(fut: untyped) =
   if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("getError")
-  fut.error
+    fut.ensureLocalAffinity("read")
+    assert isTerminalFutureState(fut.localState), "Future not yet completed"
+  else:
+    let state = fut.atomicState.load(moAcquire)
+    assert isTerminalFutureState(state), "Future not yet completed"
+    if state == FutureStateCancelled:
+      raise cancellationError(fut)
+  if fut.error != nil:
+    raise fut.error
 
 proc readBorrowed*[T](fut: CpsFuture[T]): lent T {.inline.} =
   ## Inspect a completed value without copying its strings or sequences.
   ## Keep the future alive while using the result. Like read(), this
   ## raises the original error on failure or cancellation.
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("read")
-  assert fut.finished, "Future not yet completed"
-  if fut.error != nil:
-    raise fut.error
+  checkRead(fut)
   when not supportsCopyMem(T):
     if fut.fromCancelSource:
       return fut.cancelSource.value
@@ -1716,23 +1946,25 @@ proc read*[T](fut: CpsFuture[T]): T =
   ## Return the completed future's value or raise its terminal error.
   result = fut.readBorrowed()
 
+proc read*[T](outcome: CpsPoll[T]): T {.inline.} =
+  ## Read an inline value or check and read its completed future.
+  ## Use await inside a CPS procedure when the call can still be pending.
+  if outcome.future == nil: outcome.value
+  else: outcome.future.read()
+
 proc read*(fut: CpsVoidFuture) =
   ## Return the completed future's value or raise its terminal error.
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("read")
-  assert fut.finished, "Future not yet completed"
-  if fut.error != nil:
-    raise fut.error
+  checkRead(fut)
 
-proc fireCallbackInline(targetRt: CpsRuntime, targetWorker: int,
-                        cb: proc() {.closure.}) {.inline.} =
-  if targetRt == nil:
-    try:
-      cb()
-    except CatchableError:
-      statInc(rtCallbackErrors)
+proc fireTerminalCallback(targetRt: CpsRuntime, workerId: int,
+                          error: ref CatchableError, cb: sink proc() {.closure.}) =
+  # Completion can win the race with registration. A late listener
+  # must get exactly the same exception context as an earlier one.
+  if error == nil:
+    fireLocalCallback(workerId, targetRt, move(cb))
   else:
-    dispatchCallback(targetRt, targetWorker, cb)
+    deliverFailure(error):
+      fireLocalCallback(workerId, targetRt, move(cb))
 
 proc defaultCallbackRuntimePtr(): pointer {.inline.} =
   if currentRuntimeCtx != nil:
@@ -1752,8 +1984,6 @@ proc callbackAffinity(targetRt: CpsRuntime,
   if isReactorThread and not isSchedulerWorker and
      currentRuntimeCtx == cast[pointer](targetRt):
     return MainReactorCallbackWorker
-  var transferable = cb
-  prepareCrossThreadClosure(transferable)
   if isSchedulerWorker and currentRuntimeCtx == cast[pointer](targetRt):
     return currentWorkerId
   var words: array[2, pointer]
@@ -1763,31 +1993,18 @@ proc callbackAffinity(targetRt: CpsRuntime,
     return 0
   int((cast[uint](words[1]) shr 4) mod uint(targetRt.ioShardCount))
 
-proc addCallbackOnRuntime[T](fut: CpsFuture[T], targetRt: CpsRuntime,
-                             cbArg: sink proc() {.closure.}) {.inline.} =
+proc addSharedCallback[F: CpsFuture | CpsVoidFuture](fut: F,
+    targetRt: CpsRuntime, cbArg: sink proc() {.closure.},
+    tracked: bool = false): uint {.noinline.} =
+  # A completion can consume a node immediately after publication.
+  # Capture its identity before publishing, and inspect only after a claim.
   var cb = move(cbArg)
-  if cb == nil:
-    return
   let targetWorker = callbackAffinity(targetRt, cb)
-  if fut.perfMode == fpLocalFast:
-    fut.ensureLocalAffinity("addCallback")
-    statInc(rtCallbacksRegistered)
-    if localTerminalState(fut.localState):
-      fut.fireLocalCallback(targetRt, cb)
-      return
-    if fut.inlineCallback == nil and fut.localCallbacks.len == 0:
-      fut.inlineCallback = move(cb)
-      fut.inlineTargetRuntime = targetRt
-      fut.inlineTargetWorker = int16(targetWorker)
-      return
-    fut.localCallbacks.add LocalCallbackThunk(cb: move(cb), targetRuntime: targetRt,
-      targetWorker: int16(targetWorker))
-    return
   statInc(rtCallbacksRegistered)
   while true:
     let head = fut.callbackHead.load(moAcquire)
     if head == CallbackClosed:
-      fireCallbackInline(targetRt, targetWorker, cb)
+      fireTerminalCallback(targetRt, targetWorker, fut.getError(), move(cb))
       return
 
     if head == nil:
@@ -1802,7 +2019,7 @@ proc addCallbackOnRuntime[T](fut: CpsFuture[T], targetRt: CpsRuntime,
         fut.inlineTargetRuntime = targetRt
         fut.inlineTargetWorker = int16(targetWorker)
         fut.callbackHead.store(CallbackInline, moRelease)
-        return
+        return cast[uint](CallbackInline)
       continue
 
     if head == CallbackInlineInit:
@@ -1818,7 +2035,7 @@ proc addCallbackOnRuntime[T](fut: CpsFuture[T], targetRt: CpsRuntime,
         moAcquire
       ):
         if expectedInline == CallbackClosed:
-          fireCallbackInline(targetRt, targetWorker, cb)
+          fireTerminalCallback(targetRt, targetWorker, fut.getError(), move(cb))
           return
         if expectedInline == CallbackInlineInit:
           cpuRelax()
@@ -1832,130 +2049,67 @@ proc addCallbackOnRuntime[T](fut: CpsFuture[T], targetRt: CpsRuntime,
         fut.inlineTargetRuntime = targetRt
         fut.inlineTargetWorker = int16(targetWorker)
         fut.callbackHead.store(CallbackInline, moRelease)
-        return
+        return cast[uint](CallbackInline)
 
       let oldNode = allocCallbackNode(move(oldCb), oldRt, oldWorker)
-      let newNode = allocCallbackNode(move(cb), targetRt, targetWorker)
+      let newNode = allocCallbackNode(move(cb), targetRt, targetWorker, tracked)
       newNode.next = cast[pointer](oldNode)
       fut.inlineCallback = nil
       fut.inlineTargetRuntime = nil
+      let handle = cast[uint](newNode)
       fut.callbackHead.store(cast[pointer](newNode), moRelease)
-      return
+      return handle
 
-    let node = allocCallbackNode(move(cb), targetRt, targetWorker)
-    node.next = head
+    let node = allocCallbackNode(move(cb), targetRt, targetWorker, tracked)
+    let handle = cast[uint](node)
     var expected = head
-    if fut.callbackHead.compareExchange(
-      expected,
-      cast[pointer](node),
-      moAcquireRelease,
-      moAcquire
-    ):
-      return
+    # Failed CAS refreshes the head. No reader can see this node until
+    # our push wins, so ordinary publisher contention needs no reallocation.
+    while true:
+      node.next = expected
+      if fut.callbackHead.compareExchange(expected, cast[pointer](node),
+                                          moAcquireRelease, moAcquire):
+        return handle
+      if expected == CallbackClosed or expected == CallbackInlineInit or
+          expected == nil or expected == CallbackInline:
+        break
     cb = takeCallbackProc(node)
     freeCallbackNode(node)
     if expected == CallbackClosed:
-      fireCallbackInline(targetRt, targetWorker, cb)
+      fireTerminalCallback(targetRt, targetWorker, fut.getError(), move(cb))
       return
     if expected == CallbackInlineInit:
       cpuRelax()
 
-proc addCallbackOnRuntime(fut: CpsVoidFuture, targetRt: CpsRuntime,
-                          cbArg: sink proc() {.closure.}) {.inline.} =
+proc addCallbackOnRuntime[F: CpsFuture | CpsVoidFuture](fut: F,
+    targetRt: CpsRuntime, cbArg: sink proc() {.closure.}) {.inline.} =
   var cb = move(cbArg)
   if cb == nil:
     return
-  let targetWorker = callbackAffinity(targetRt, cb)
+  # An owner-local callback returns to the future's worker. Only shared
+  # registration (including promotion) needs to choose a target worker.
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("addCallback")
     statInc(rtCallbacksRegistered)
-    if localTerminalState(fut.localState):
-      fut.fireLocalCallback(targetRt, cb)
+    if isTerminalFutureState(fut.localState):
+      fireTerminalCallback(targetRt, fut.localOwnerWorkerId, fut.error, move(cb))
       return
-    if fut.inlineCallback == nil and fut.localCallbacks.len == 0:
+    if fut.inlineCallback == nil and fut.localCallbacks.len == 0 and
+        (fut.localLastCallback == nil or fut.inlineTargetRuntime == targetRt):
       fut.inlineCallback = move(cb)
       fut.inlineTargetRuntime = targetRt
-      fut.inlineTargetWorker = int16(targetWorker)
       return
-    fut.localCallbacks.add LocalCallbackThunk(cb: move(cb), targetRuntime: targetRt,
-      targetWorker: int16(targetWorker))
+    if fut.localLastCallback == nil and fut.localCallbacks.len == 0 and
+        fut.inlineTargetRuntime == targetRt:
+      # Two listeners on one runtime can share the inline slots. Put
+      # the older one last, just like pushing onto the callback stack.
+      fut.localLastCallback = move(fut.inlineCallback)
+      fut.localLastAlways = true
+      fut.inlineCallback = move(cb)
+      return
+    fut.localCallbacks.add LocalCallbackThunk(cb: move(cb), targetRuntime: targetRt)
     return
-  statInc(rtCallbacksRegistered)
-  while true:
-    let head = fut.callbackHead.load(moAcquire)
-    if head == CallbackClosed:
-      fireCallbackInline(targetRt, targetWorker, cb)
-      return
-
-    if head == nil:
-      var expectedNil = cast[pointer](nil)
-      if fut.callbackHead.compareExchange(
-        expectedNil,
-        CallbackInlineInit,
-        moAcquireRelease,
-        moAcquire
-      ):
-        fut.inlineCallback = move(cb)
-        fut.inlineTargetRuntime = targetRt
-        fut.inlineTargetWorker = int16(targetWorker)
-        fut.callbackHead.store(CallbackInline, moRelease)
-        return
-      continue
-
-    if head == CallbackInlineInit:
-      cpuRelax()
-      continue
-
-    if head == CallbackInline:
-      var expectedInline = CallbackInline
-      if not fut.callbackHead.compareExchange(
-        expectedInline,
-        CallbackInlineInit,
-        moAcquireRelease,
-        moAcquire
-      ):
-        if expectedInline == CallbackClosed:
-          fireCallbackInline(targetRt, targetWorker, cb)
-          return
-        if expectedInline == CallbackInlineInit:
-          cpuRelax()
-        continue
-
-      var oldCb = move(fut.inlineCallback)
-      let oldRt {.cursor.} = fut.inlineTargetRuntime
-      let oldWorker = int(fut.inlineTargetWorker)
-      if oldCb == nil:
-        fut.inlineCallback = move(cb)
-        fut.inlineTargetRuntime = targetRt
-        fut.inlineTargetWorker = int16(targetWorker)
-        fut.callbackHead.store(CallbackInline, moRelease)
-        return
-
-      let oldNode = allocCallbackNode(move(oldCb), oldRt, oldWorker)
-      let newNode = allocCallbackNode(move(cb), targetRt, targetWorker)
-      newNode.next = cast[pointer](oldNode)
-      fut.inlineCallback = nil
-      fut.inlineTargetRuntime = nil
-      fut.callbackHead.store(cast[pointer](newNode), moRelease)
-      return
-
-    let node = allocCallbackNode(move(cb), targetRt, targetWorker)
-    node.next = head
-    var expected = head
-    if fut.callbackHead.compareExchange(
-      expected,
-      cast[pointer](node),
-      moAcquireRelease,
-      moAcquire
-    ):
-      return
-    cb = takeCallbackProc(node)
-    freeCallbackNode(node)
-    if expected == CallbackClosed:
-      fireCallbackInline(targetRt, targetWorker, cb)
-      return
-    if expected == CallbackInlineInit:
-      cpuRelax()
+  discard fut.addSharedCallback(targetRt, move(cb))
 
 proc addCallbackOn*[T](fut: CpsFuture[T], rt: RuntimeHandle,
                        cb: sink proc() {.closure.}) {.inline.} =
@@ -1979,11 +2133,18 @@ proc addCallback*(fut: CpsVoidFuture,
   addCallbackOnRuntime(fut,
     cast[CpsRuntime](defaultCallbackRuntimePtr()), move(cb))
 
-proc detachSignalCallback*(signal: CpsVoidFuture, cb: proc() {.closure.}) =
-  ## Withdraw an exact pending callback on a shared signal. If completion
-  ## already claimed the callback stack it remains responsible for it.
+proc watchSignal(signal: CpsVoidFuture, cb: sink proc() {.closure.}): uint =
+  # Only the event loop creates these private, uniquely owned callbacks.
   assert signal.isSharedSafe
-  if cb == nil: return
+  addSharedCallback(signal, cast[CpsRuntime](defaultCallbackRuntimePtr()), move(cb), true)
+
+proc waitPredecessor(node: ptr CallbackNode): var ptr CallbackNode {.inline.} =
+  assert node.tracked
+  cast[ptr WaitCallbackNode](node).newer
+
+proc withdrawSignal(signal: CpsVoidFuture, handle: uint, cb: proc() {.closure.} = nil) =
+  assert signal.isSharedSafe
+  if cb == nil and handle == 0: return
 
   # The same transient marker used for inline-to-list promotion excludes
   # both publishers and completion. No one follows a shared link until
@@ -2003,23 +2164,55 @@ proc detachSignalCallback*(signal: CpsVoidFuture, cb: proc() {.closure.}) =
   var storage: ptr CallbackNode
   var removed: proc() {.closure.}
   if head == CallbackInline:
-    if signal.inlineCallback == cb:
+    if handle != 0 or signal.inlineCallback == cb:
       removed = move(signal.inlineCallback)
       signal.inlineTargetRuntime = nil
       head = nil
   else:
-    var link = addr head
-    while link[] != nil:
-      let node = cast[ptr CallbackNode](link[])
-      if node.task.fn == rawProc(cb) and node.task.env == rawEnv(cb):
-        link[] = node.next
-        removed = takeCallbackProc(node)
-        storage = node
-        break
-      link = addr node.next
+    let first = cast[ptr CallbackNode](head)
+    var node = first
+    var previous: ptr CallbackNode
+    if handle == 0:
+      # Preserve exact, newest-first matching for public callback removal.
+      while node != nil:
+        if node.task.fn == rawProc(cb) and node.task.env == rawEnv(cb): break
+        previous = node
+        node = cast[ptr CallbackNode](node.next)
+    else:
+      # A promoted inline callback is always the oldest. All other waits
+      # have a stable node. Only these waits need storage for a back link.
+      let target = if handle == cast[uint](CallbackInline): nil
+                   else: cast[ptr CallbackNode](handle)
+      if target == nil or (target != first and
+          (not target.indexed or waitPredecessor(target) == nil)):
+        # Link just the prefix pushed since the previous withdrawal.
+        # Only the original inline listener needs to walk to the tail.
+        while node.next != nil:
+          previous = node
+          node = cast[ptr CallbackNode](node.next)
+          if node.tracked: waitPredecessor(node) = previous
+          if node.indexed and target != nil: break
+          node.indexed = true
+      if target != nil:
+        node = target
+        if node != first: previous = waitPredecessor(node)
+
+    if node != nil:
+      if previous == nil: head = node.next
+      else: previous.next = node.next
+      let older = cast[ptr CallbackNode](node.next)
+      if older != nil and older.tracked and older.indexed:
+        waitPredecessor(older) = previous
+      removed = takeCallbackProc(node)
+      storage = node
   signal.callbackHead.store(head, moRelease)
   if storage != nil: freeCallbackNode(storage)
   reset(removed)
+
+proc detachSignalCallback*(signal: CpsVoidFuture, cb: proc() {.closure.}) =
+  ## Withdraw an exact pending callback on a shared signal. If completion
+  ## already claimed the callback stack it remains responsible for it.
+  withdrawSignal(signal, 0, cb)
 
 proc registerFailureCallback[F: CpsFuture | CpsVoidFuture](
     fut: F, rt: CpsRuntime, cb: sink proc() {.closure.}) =
@@ -2031,17 +2224,20 @@ proc registerFailureCallback[F: CpsFuture | CpsVoidFuture](
 
 proc addFailureCallback*[F: CpsFuture | CpsVoidFuture](
     fut: F, cb: sink proc() {.closure.}) =
-  ## Run a callback only on failure or cancellation. When setting up a
-  ## pinned local operation, leave the inline callback slot for its waiter.
+  ## Run a callback only on failure or cancellation. Local operations
+  ## can still register their first waiter without allocating a list.
   if cb == nil: return
   let rt {.cursor.} = cast[CpsRuntime](defaultCallbackRuntimePtr())
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("addFailureCallback")
-    if fut.localState == FutureStatePending and fut.isRuntimePinned() and
-       rt == fut.ownerRuntime and fut.localFailureCallback == nil and
+    if fut.localState == FutureStatePending and rt == fut.ownerRuntime and
+       fut.localLastCallback == nil and
        fut.inlineCallback == nil and fut.localCallbacks.len == 0:
       statInc(rtCallbacksRegistered)
-      fut.localFailureCallback = move(cb)
+      # Both inline slots use the registration runtime. A waiter targeting
+      # another runtime uses the ordinary list and keeps its own target.
+      fut.inlineTargetRuntime = rt
+      fut.localLastCallback = move(cb)
       return
   registerFailureCallback(fut, rt, move(cb))
 
@@ -2059,8 +2255,10 @@ proc promoteLocal[F: CpsFuture | CpsVoidFuture](fut: F) =
   let inlineRt {.cursor.} = fut.inlineTargetRuntime
   var localCbs = move(fut.localCallbacks)
 
+  # An uninterrupted run may still be watching localState. Leave a
+  # non-pending marker to route its remaining checks to atomicState.
+  fut.localState = UseSharedState
   fut.perfMode = fpSharedSafe
-  fut.localOwnerThreadToken = nil
   fut.localOwnerSchedulerPtr = nil
   fut.localCallbacks.setLen(0)
   fut.inlineCallback = nil
@@ -2070,8 +2268,12 @@ proc promoteLocal[F: CpsFuture | CpsVoidFuture](fut: F) =
   of FutureStatePending, FutureStateCompleting, FutureStateCancelling:
     fut.atomicState.store(localState, moRelaxed)
     fut.callbackHead.store(nil, moRelaxed)
-    if fut.localFailureCallback != nil:
-      registerFailureCallback(fut, fut.ownerRuntime, move(fut.localFailureCallback))
+    if fut.localLastCallback != nil:
+      # Rebuild the stack in registration order before sharing it.
+      if fut.localLastAlways:
+        addCallbackOnRuntime(fut, inlineRt, move(fut.localLastCallback))
+      else:
+        registerFailureCallback(fut, inlineRt, move(fut.localLastCallback))
     if inlineCb != nil:
       addCallbackOnRuntime(fut, inlineRt, move(inlineCb))
     if localCbs.len > 0:
@@ -2120,29 +2322,40 @@ proc linkCancellationSource*[F: CpsFuture | CpsVoidFuture](wrapper, source: F) =
   wrapper.cancelSource = source
 
 proc publishCancellation[F: CpsFuture | CpsVoidFuture](fut: F) =
-  fut.error = newException(CancellationError, "cancelled")
+  if fut.perfMode == fpLocalFast:
+    fut.error = newException(CancellationError, "cancelled")
   fut.rootContinuationPtr = nil
   statInc(rtCancellations)
   if fut.perfMode == fpLocalFast:
     fut.localState = FutureStateCancelled
   else:
     fut.atomicState.store(FutureStateCancelled, moRelease)
-  # Reserve the whole chain before publishing it. A synchronous callback on
-  # either future can now observe cancellation on both source and wrapper.
-  if fut.cancelSource != nil:
-    publishCancellation(fut.cancelSource)
-  if fut.perfMode == fpLocalFast:
-    fut.fireLocalCallbacks()
-  else:
-    fireCallbacks(fut, closeAndTakeCallbackStack(fut))
-  wakeRunCpsWaitersIfNeeded(ownerRuntimeRef(fut))
-  wakeReactorIfNeeded(ownerRuntimeRef(fut), fut.localOwnerWorkerId)
+  notifyCompletion(fut):
+    # Reserve the whole chain before publishing it. A synchronous callback on
+    # either future can now observe cancellation on both source and wrapper.
+    if fut.cancelSource != nil:
+      publishCancellation(fut.cancelSource)
+    if fut.perfMode == fpLocalFast:
+      fut.fireLocalCallbacks()
+    else:
+      fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
-proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut: F): bool =
+proc deferIoCancellation[F: CpsFuture | CpsVoidFuture](requested: F,
+    state: var Atomic[int], expected: var int): bool {.noinline.} =
+  # No waiting on a syscall or another worker. Retain the entire timeout
+  # chain only when cancellation actually overlaps an active I/O attempt.
+  let token = cast[int](requested)
+  assert cast[uint](token) > FutureStateInIo.uint and not isTerminalFutureState(token)
+  GC_ref(requested)
+  if state.compareExchange(expected, token, moAcquireRelease, moAcquire):
+    return true
+  GC_unref(requested)
+
+proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut, requested: F): bool =
   # The source arbitrates cancellation against handoff. Once a permit or a
   # value has been reserved, cancellation of its wrapper must also lose.
   if fut.cancelSource != nil:
-    if fut.finished or not reserveCancellation(fut.cancelSource):
+    if fut.finished or not reserveCancellation(fut.cancelSource, requested):
       return false
   if fut.perfMode == fpLocalFast:
     if fut.localState == FutureStatePending:
@@ -2150,9 +2363,14 @@ proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut: F): bool =
       return true
   else:
     var expected = FutureStatePending
-    if fut.atomicState.compareExchange(expected, FutureStateCancelling,
-                                        moAcquireRelease, moAcquire):
-      return true
+    while true:
+      if fut.atomicState.compareExchange(expected, FutureStateCancelling,
+                                          moAcquireRelease, moAcquire):
+        return true
+      if expected != FutureStateInIo: break
+      if deferIoCancellation(requested, fut.atomicState, expected): return false
+      # An attempt which made no progress may already be pending again.
+      if expected != FutureStatePending: break
   # A caller explicitly settled the wrapper during reservation. Never leave
   # a source that we successfully claimed in the intermediate state.
   if fut.cancelSource != nil:
@@ -2162,7 +2380,7 @@ proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut: F): bool =
 proc cancelHere[F: CpsFuture | CpsVoidFuture](fut: sink F) {.noinline.} =
   # A callback may release the last application reference to the source
   # or its timeout wrapper while publishing the cancellation chain.
-  if reserveCancellation(fut):
+  if reserveCancellation(fut, fut):
     publishCancellation(fut)
 
 proc cancelOnOwner[F: CpsFuture | CpsVoidFuture](fut: F) {.noinline.} =
@@ -2229,6 +2447,32 @@ proc cancel*(fut: CpsVoidFuture) =
   else:
     cancelHere(fut)
 
+proc beginIoAttempt*[F: CpsFuture | CpsVoidFuture](fut: F): bool {.inline.} =
+  ## Reserve a pending, nonblocking I/O retry before touching the buffer.
+  ## On success call endIoAttempt before yielding or running user callbacks.
+  ## Local cancellation is routed through this worker, so it cannot race.
+  if fut.perfMode == fpLocalFast:
+    return fut.tryClaimHandoff()
+  var expected = FutureStatePending
+  fut.atomicState.compareExchange(expected, FutureStateInIo, moAcquireRelease, moAcquire)
+
+proc endIoAttempt*[F: CpsFuture | CpsVoidFuture](fut: F, committed: bool) {.inline.} =
+  ## Commit a successful transfer for completeHandoff. Otherwise restore a
+  ## cancellable wait. A deferred cancellation can run inline on this path.
+  if fut.perfMode == fpLocalFast:
+    assert fut.localState == FutureStateCompleting
+    if not committed: fut.localState = FutureStatePending
+    return
+  let next = if committed: FutureStateCompleting else: FutureStatePending
+  let previous = fut.atomicState.exchange(next, moAcquireRelease)
+  if unlikely(previous != FutureStateInIo):
+    assert cast[uint](previous) > FutureStateInIo.uint and not isTerminalFutureState(previous)
+    let requested {.cursor.} = cast[F](previous)
+    try:
+      if not committed: requested.cancel()
+    finally:
+      GC_unref(requested)
+
 # ============================================================
 # Atomic counter for thread-safe waitAll / allTasks
 # ============================================================
@@ -2278,19 +2522,16 @@ proc race*[T](futures: varargs[CpsFuture[T]]): CpsFuture[T] =
   if count == 0:
     return failedFuture[T](newException(ValueError, "race called with no futures"))
   let resultFut = newCpsFuture[T]()
-  # Shared atomic once-flag so only the first completion wins.
-  let triggered = newRaceFlag()
   # Check for already-completed futures first
   for i in 0 ..< count:
     let fut = futures[i]
     if fut.finished:
-      var expected = false
-      if triggered.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resultFut, fut.getError)
-        else:
-          complete(resultFut, fut.read)
+      if fut.hasError:
+        fail(resultFut, fut.getError)
+      else:
+        complete(resultFut, fut.read)
       return resultFut
+  let triggered = newRaceFlag()
   # Register callbacks via closure factory to avoid loop capture gotcha
   proc makeRaceCallback(fut: CpsFuture[T], resFut: CpsFuture[T],
                          flag: RaceFlag): proc() {.closure.} =
@@ -2313,17 +2554,15 @@ proc race*(futures: varargs[CpsVoidFuture]): CpsVoidFuture =
   if count == 0:
     return failedVoidFuture(newException(ValueError, "race called with no futures"))
   let resultFut = newCpsVoidFuture()
-  let triggered = newRaceFlag()
   for i in 0 ..< count:
     let fut = futures[i]
     if fut.finished:
-      var expected = false
-      if triggered.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resultFut, fut.getError)
-        else:
-          complete(resultFut)
+      if fut.hasError:
+        fail(resultFut, fut.getError)
+      else:
+        complete(resultFut)
       return resultFut
+  let triggered = newRaceFlag()
   proc makeRaceCallback(fut: CpsVoidFuture, resFut: CpsVoidFuture,
                          flag: RaceFlag): proc() {.closure.} =
     result = proc() =
@@ -2345,17 +2584,15 @@ proc select*[T](futures: varargs[CpsFuture[T]]): CpsFuture[tuple[index: int, val
   if count == 0:
     return failedFuture[tuple[index: int, value: T]](newException(ValueError, "select called with no futures"))
   let resultFut = newCpsFuture[tuple[index: int, value: T]]()
-  let triggered = newRaceFlag()
   for i in 0 ..< count:
     let fut = futures[i]
     if fut.finished:
-      var expected = false
-      if triggered.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resultFut, fut.getError)
-        else:
-          complete(resultFut, (index: i, value: fut.read))
+      if fut.hasError:
+        fail(resultFut, fut.getError)
+      else:
+        complete(resultFut, (index: i, value: fut.read))
       return resultFut
+  let triggered = newRaceFlag()
   proc makeSelectCallback(fut: CpsFuture[T],
                            resFut: CpsFuture[tuple[index: int, value: T]],
                            flag: RaceFlag, idx: int): proc() {.closure.} =
@@ -2371,91 +2608,65 @@ proc select*[T](futures: varargs[CpsFuture[T]]): CpsFuture[tuple[index: int, val
     fut.addCallback(makeSelectCallback(fut, resultFut, triggered, i))
   result = resultFut
 
+type CancelRace[F] = ref object
+  claimed: Atomic[bool]
+  inputs: seq[F]
+  output: F
+
+proc settleCancelRace[F](
+    output: F, inputs: openArray[F], index: int) =
+  let winner = inputs[index]
+  if winner.hasError:
+    fail(output, winner.getError)
+  else:
+    when F is CpsVoidFuture:
+      complete(output)
+    else:
+      complete(output, winner.read)
+  # A result callback can run synchronously. As before, publish before
+  # cancelling other inputs, and cancel them in registration order.
+  for i in 0 ..< inputs.len:
+    if i != index:
+      cancel(inputs[i])
+
+proc cancelRaceCallback[F](
+    group: CancelRace[F], index: int): proc() {.closure.} =
+  result = proc() =
+    var expected = false
+    if group.claimed.compareExchange(expected, true):
+      settleCancelRace(group.output, group.inputs, index)
+
+proc startCancelRace[F](output: F, inputs: openArray[F]) =
+  # Hold one immutable snapshot. Notifications can replace the caller's
+  # input sequence even while we are cancelling an already-decided race.
+  var snapshot = newSeq[F](inputs.len)
+  for i in 0 ..< inputs.len:
+    snapshot[i] = inputs[i]
+  for i in 0 ..< snapshot.len:
+    if snapshot[i].finished:
+      settleCancelRace(output, snapshot, i)
+      return
+
+  # Capture only the shared owner and an index in each callback. Capturing
+  # the sequence by value would copy every reference for every participant.
+  let group = CancelRace[F](output: output, inputs: move(snapshot))
+  group.claimed.store(false, moRelaxed)
+  for i in 0 ..< group.inputs.len:
+    group.inputs[i].addCallback(cancelRaceCallback(group, i))
+
 proc raceCancel*[T](futures: varargs[CpsFuture[T]]): CpsFuture[T] =
   ## Like race, but cancels all non-winning futures after the winner
   ## is determined. Uses the existing cancel() which is a no-op on
   ## already-completed futures.
-  let count = futures.len
-  if count == 0:
+  if futures.len == 0:
     return failedFuture[T](newException(ValueError, "raceCancel called with no futures"))
-  let resultFut = newCpsFuture[T]()
-  # Need to keep a copy of all futures so we can cancel losers
-  var allFuts = newSeq[CpsFuture[T]](count)
-  for i in 0 ..< count:
-    allFuts[i] = futures[i]
-  let triggered = newRaceFlag()
-  # Check for already-completed futures first
-  for i in 0 ..< count:
-    let fut = allFuts[i]
-    if fut.finished:
-      var expected = false
-      if triggered.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resultFut, fut.getError)
-        else:
-          complete(resultFut, fut.read)
-        # Cancel all other futures
-        for j in 0 ..< count:
-          if j != i:
-            cancel(allFuts[j])
-      return resultFut
-  proc makeRaceCancelCallback(fut: CpsFuture[T], resFut: CpsFuture[T],
-                               flag: RaceFlag, idx: int,
-                               futs: seq[CpsFuture[T]]): proc() {.closure.} =
-    result = proc() =
-      var expected = false
-      if flag.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resFut, fut.getError)
-        else:
-          complete(resFut, fut.read)
-        # Cancel all other futures
-        for j in 0 ..< futs.len:
-          if j != idx:
-            cancel(futs[j])
-  for i in 0 ..< count:
-    let fut = allFuts[i]
-    fut.addCallback(makeRaceCancelCallback(fut, resultFut, triggered, i, allFuts))
-  result = resultFut
+  result = newCpsFuture[T]()
+  startCancelRace(result, futures)
 
 proc raceCancel*(futures: varargs[CpsVoidFuture]): CpsVoidFuture =
   ## Like race for void futures, but cancels all non-winning futures
   ## after the winner is determined.
-  let count = futures.len
-  if count == 0:
+  if futures.len == 0:
     return failedVoidFuture(newException(ValueError, "raceCancel called with no futures"))
-  let resultFut = newCpsVoidFuture()
-  var allFuts = newSeq[CpsVoidFuture](count)
-  for i in 0 ..< count:
-    allFuts[i] = futures[i]
-  let triggered = newRaceFlag()
-  for i in 0 ..< count:
-    let fut = allFuts[i]
-    if fut.finished:
-      var expected = false
-      if triggered.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resultFut, fut.getError)
-        else:
-          complete(resultFut)
-        for j in 0 ..< count:
-          if j != i:
-            cancel(allFuts[j])
-      return resultFut
-  proc makeRaceCancelCallback(fut: CpsVoidFuture, resFut: CpsVoidFuture,
-                               flag: RaceFlag, idx: int,
-                               futs: seq[CpsVoidFuture]): proc() {.closure.} =
-    result = proc() =
-      var expected = false
-      if flag.value.compareExchange(expected, true):
-        if fut.hasError:
-          fail(resFut, fut.getError)
-        else:
-          complete(resFut)
-        for j in 0 ..< futs.len:
-          if j != idx:
-            cancel(futs[j])
-  for i in 0 ..< count:
-    let fut = allFuts[i]
-    fut.addCallback(makeRaceCancelCallback(fut, resultFut, triggered, i, allFuts))
-  result = resultFut
+  result = newCpsVoidFuture()
+  startCancelRace(result, futures)

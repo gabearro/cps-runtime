@@ -65,12 +65,13 @@ proc cancelAll*(group: TaskGroup) =
   ## synchronously, which may re-enter group methods.
   var snapshot: seq[proc() {.closure.}]
   withLock(group.lock, group.mtEnabled):
-    snapshot = newSeq[proc() {.closure.}](group.cancelProcs.len)
-    for i, cancelProc in group.cancelProcs:
-      snapshot[i] = cancelProc
+    let live = group.cancelProcs.len - group.freeCancelSlots.len
+    if live == 0: return
+    snapshot = newSeqOfCap[proc() {.closure.}](live)
+    for cancelProc in group.cancelProcs:
+      if cancelProc != nil: snapshot.add(cancelProc)
   for cancelProc in snapshot:
-    if cancelProc != nil:
-      cancelProc()
+    cancelProc()
 
 proc registerCancelProc(group: TaskGroup,
                         cancelProc: proc() {.closure.}): int =
@@ -130,8 +131,7 @@ proc tryComplete(group: TaskGroup) =
     # Re-check under lock (another thread may have beaten us)
     if group.atomicActive.load(moAcquire) != 0 or group.completionWaiters.len == 0:
       return
-    waiters = group.completionWaiters
-    group.completionWaiters.setLen(0)
+    waiters = move(group.completionWaiters)
     errors = group.errors
     policy = group.errorPolicy
 
@@ -226,6 +226,7 @@ proc wait*(group: TaskGroup): CpsVoidFuture =
   withLock(group.lock, group.mtEnabled):
     if group.atomicActive.load(moAcquire) > 0:
       let waiter = newCpsVoidFuture()
+      if group.mtEnabled: waiter.ensureShared()
       group.completionWaiters.add(waiter)
       return waiter
     errors = group.errors

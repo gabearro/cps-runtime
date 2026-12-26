@@ -270,6 +270,35 @@ block testTimerBurstAndRecovery:
     doAssert loop.pendingTimerCount() == 0 and not loop.hasWork()
   echo "PASS: timer compaction follows the current load after a burst"
 
+block testCancelledPrefixWithMixedDeadlines:
+  let rt = newCurrentThreadRuntime()
+  withRuntime(rt.toHandle()):
+    let loop = getEventLoop()
+    var fired, expected: seq[int]
+    var unexpected = 0
+    const count = 512
+    proc schedule(i: int): TimerHandle =
+      # All deadlines are already due. Space them apart so the expected
+      # order is independent of clock resolution and registration order.
+      loop.registerTimer((i - count) * 1000, proc() = fired.add(i))
+    var timers: array[count, TimerHandle]
+    for index in 0 ..< count:
+      let i = (index * 37) mod count
+      timers[i] = schedule(i)
+    for i, handle in timers:
+      if i < count div 2 or i mod 5 == 0:
+        handle.cancel()
+      else:
+        expected.add(i)
+    let later = loop.registerTimer(60_000, proc() = inc unexpected)
+    discard loop.poll()
+    doAssert fired == expected and unexpected == 0
+    doAssert loop.pendingTimerCount() == 1
+    later.cancel()
+    discard loop.poll()
+    doAssert not loop.hasWork()
+  echo "PASS: Cancelling early timers preserves the remaining deadline order"
+
 block testCancelledTimersBehindLiveRootStayBounded:
   let loop = getEventLoop()
   let live = loop.registerTimer(60000, proc() = discard)
@@ -348,6 +377,40 @@ testSignalWaitCleanup(false)
 testSignalWaitCleanup(true)
 echo "PASS: Expired and cancelled waits leave only live stop listeners"
 
+from std/monotimes import getMonoTime
+
+block testTimerReplacement:
+  let loop = getEventLoop()
+  var handle: TimerHandle
+  var callbacks = 0
+
+  proc tick() = inc callbacks
+  proc rearm() =
+    inc callbacks
+    loop.replaceTimerAt(handle, getMonoTime(), tick)
+
+  loop.replaceTimerAt(handle, getMonoTime(), tick)
+  let queued = handle
+  loop.replaceTimerAt(handle, getMonoTime(), rearm)
+  doAssert queued.isCancelled and not handle.isCancelled
+  queued.cancel()
+  for i in 0 ..< 3: discard loop.poll()
+  doAssert callbacks == 2
+
+  # A previous handle can outlive removal from the heap. Neither an old
+  # alias nor a cancellation from the previous callback owns the new wait.
+  let previous = handle
+  loop.replaceTimerAt(handle, getMonoTime(), tick)
+  previous.cancel()
+  doAssert previous.isCancelled and not handle.isCancelled
+  discard loop.poll()
+  doAssert callbacks == 3
+  loop.replaceTimerAt(handle, getMonoTime(), tick)
+  handle.cancel()
+  discard loop.poll()
+  doAssert callbacks == 3
+  echo "PASS: replacing a timer leaves old handles cancelled"
+
 echo "All event loop timer tests passed!"
 
 block testNestedReadyDrain:
@@ -410,3 +473,56 @@ when defined(linux):
       discard close(p[1])
     doAssert loop.userIoHandleCount == 0
     echo "PASS: Deferred disarms respect rearm, explicit removal and flush"
+
+proc testPendingSignalWaits(local: bool) =
+  let previous = localFutureDefaultEnabled()
+  setLocalFutureDefault(local)
+  defer: setLocalFutureDefault(previous)
+
+  when defined(cpsRuntimeStats):
+    let before = getRuntimeStats()
+  let signal = newCpsVoidFuture()
+  var order: seq[int]
+  proc mark(i: int): proc() {.closure.} =
+    result = proc() = order.add(i)
+
+  var pending: array[64, CpsVoidFuture]
+  for i in 0 ..< pending.len:
+    pending[i] = sleepOrSignal(60_000, signal)
+  let duplicate = mark(0)
+  signal.addCallback(duplicate)
+  let first = sleepOrSignal(60_000, signal)
+  first.addCallback(mark(1))
+  signal.addCallback(duplicate)
+
+  # Withdraw in registration order. Insert more waiters between removals.
+  for i, wait in pending:
+    if i mod 4 == 2:
+      let input = newCpsFuture[int]()
+      let gate = waitAllOrSignal([input], 60_000, signal)
+      input.complete(i)
+      gate.read()
+    wait.cancel()
+    doAssert wait.isCancelled
+  signal.detachSignalCallback(duplicate)
+  doAssert not first.finished and not signal.finished and order.len == 0
+
+  # Once completion claims the stack, cancellation may win inside another
+  # callback. The first wait must still notify its observer exactly once.
+  let last = sleepOrSignal(60_000, signal)
+  last.addCallback(proc() =
+    order.add(2)
+    first.cancel())
+  signal.complete()
+  last.read()
+  doAssert first.isCancelled and order == @[2, 1, 0]
+  discard getEventLoop().poll()
+  doAssert getEventLoop().pendingTimerCount() == 0
+  when defined(cpsRuntimeStats):
+    let after = getRuntimeStats()
+    doAssert after.callbackNodesAllocated - before.callbackNodesAllocated ==
+      after.callbackNodesFreed - before.callbackNodesFreed
+
+testPendingSignalWaits(false)
+testPendingSignalWaits(true)
+echo "PASS: Pending signal withdrawals preserve order and nested cancellation"

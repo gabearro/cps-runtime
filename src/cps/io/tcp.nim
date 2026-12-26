@@ -3,10 +3,11 @@
 ## Provides TCP client (TcpStream) and server (TcpListener) sockets
 ## integrated with the CPS event loop.
 
-import std/[nativesockets, net, os]
+import std/[monotimes, nativesockets, net, os]
 when defined(linux):
   from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY,
-    accept4, SOCK_CLOEXEC, O_NONBLOCK
+    sysconf, SC_OPEN_MAX
+  from std/bitops import fastLog2
 elif defined(posix):
   from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY
 else:
@@ -16,8 +17,9 @@ import ../runtime
 when not defined(posix):
   import ../transform
 import ../eventloop
-import ../private/platform
+import ../private/platform except AF_INET, AF_INET6, IPPROTO_TCP, IPPROTO_IPV6, SOCK_STREAM
 import ../private/socket_stream
+import ../private/turn_budget
 import ./streams
 import ./dns
 import ./timeouts
@@ -43,11 +45,8 @@ proc setSoNosigpipe(fd: SocketHandle) {.inline.} =
 
 # Ensure SIGPIPE is ignored at module init — before any socket I/O.
 when defined(posix):
-  proc c_signal(sig: cint, handler: pointer): pointer
-    {.importc: "signal", header: "<signal.h>".}
-  const SIG_IGN_PTR = cast[pointer](1)
-  const SIGPIPE_C = 13.cint
-  discard c_signal(SIGPIPE_C, SIG_IGN_PTR)
+  from std/posix import signal, SIGPIPE, SIG_IGN
+  posix.signal(SIGPIPE, SIG_IGN)
 
 # ============================================================
 # TcpStream - connected TCP socket as AsyncStream
@@ -70,6 +69,32 @@ proc waitReadable*(s: TcpStream, timeoutMs: int = 0): CpsVoidFuture =
   ## with TimeoutError. Only one read or read wait may be pending per socket.
   ## Keep the stream on its reactor and close it through the stream API.
   s.waitSocketReadable(timeoutMs)
+
+proc startWritevBorrowed*(s: TcpStream, first: string, second: pointer,
+                          size: int, pending: var CpsVoidFuture) {.inline.} =
+  ## Poll directly into an empty slot. On immediate success it remains nil.
+  ## Otherwise keep both buffers alive and unchanged until completion.
+  s.startSocketWritev(first, second, size, pending)
+
+proc pollWritevBorrowed*(s: TcpStream, first: string,
+                         second: pointer, size: int): CpsVoidFuture =
+  ## Poll a two-part write. A nil result indicates synchronous success. Otherwise keep both buffers
+  ## valid until the returned future finishes, including on partial writes.
+  s.startWritevBorrowed(first, second, size, result)
+
+proc waitReadableFrame*(s: TcpStream, timeoutMs: int = 0): auto =
+  ## Await input or EOF from a CPS frame. A local reactor can arm the
+  ## frame directly. Cancelling the task releases its own pending wait on
+  ## the socket's reactor. Use waitReadable for an independent future.
+  s.socketReadableFrame(timeoutMs)
+
+proc driveReadableFrame*(s: TcpStream, timeoutMs: int, drive: ReadDriver): auto =
+  ## Wait for input. On the owning reactor, drive one synchronous step
+  ## when ready. Returning true requests another wait with a fresh deadline.
+  ## On false, on fallback or if rearm is declined, resume the awaiting task.
+  ## The driver must record its progress before returning, check done after
+  ## invoking user code, and own any buffers passed to a pending operation.
+  s.socketReadableFrame(timeoutMs, drive)
 
 when not defined(posix):
   proc tcpStreamWritevBorrowed(s: AsyncStream, first: pointer, firstLen: int,
@@ -141,7 +166,11 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
     fut.fail(newException(streams.AsyncIoError, "Failed to create socket"))
     return fut
 
-  fd.setBlocking(false)
+  try:
+    fd.prepareSocket()
+  except AsyncIoError as err:
+    fut.fail(err)
+    return fut
   fd.setSoNosigpipe()
 
   var writeRegistered = false
@@ -183,7 +212,7 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
     return fut
 
   let errCode = osLastError()
-  if errCode.isInProgress():
+  if errCode.isInProgress() or errCode.isInterrupted():
     writeRegistered = true
     loop.registerWrite(fd, proc() =
       # A queued readiness hint can outlive cancellation or handoff. Never
@@ -197,19 +226,19 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
       if fut.finished:
         closePendingFd()
         return
-      var optVal: cint = 0
-      var optLen: SockLen = sizeof(optVal).SockLen
-      let r = getsockopt(fd, SOL_SOCKET.cint, SO_ERROR.cint,
-                          cast[pointer](addr optVal), addr optLen)
-      if r != 0 or optVal != 0:
+      let error = finishConnect(fd, errCode.isInterrupted())
+      if error.int != 0:
         closePendingFd()
-        fut.fail(newException(streams.AsyncIoError,
-          "Connection failed: " & osErrorMsg(OSErrorCode(optVal))))
+        fut.fail(newException(AsyncIoError, "Connection failed: " & osErrorMsg(error)))
       elif fut.tryClaimHandoff():
         fdClosed = true
         fut.completeHandoff(newTcpStream(fd, domain))
       else:
         closePendingFd()
+    , proc(msg: string) =
+      writeRegistered = false
+      closePendingFd()
+      fut.fail(newException(AsyncIoError, "Cannot wait for connect: " & msg))
     )
   else:
     closePendingFd()
@@ -307,9 +336,32 @@ type
     closed*: bool
     noDelay: bool
     persistentAccept: bool
+    retryAcceptTimer: TimerHandle
+
+  TcpAcceptPressureError* = object of AsyncIoError
+    ## A persistent listener is backing off after a temporary resource
+    ## shortage. The reactor will retry automatically unless it is closed.
 
   TcpAcceptHandler* = proc(client: TcpStream) {.closure.}
   TcpAcceptErrorHandler* = proc(err: ref CatchableError) {.closure.}
+
+when defined(linux):
+  proc prepareAcceptCapacity(fd: SocketHandle, backlog: int) =
+    # Expanding Linux's shared fd table during accept4 can park every
+    # worker behind one RCU grace period. Grow it before publishing the
+    # listener. Use the backlog as a hint and bound the process-wide cost.
+    const MaxSlots = 4096
+    if not isSchedulerWorker or backlog <= 64: return
+    let slots = min(min(backlog, MaxSlots), sysconf(SC_OPEN_MAX))
+    if slots <= 64: return
+    # Linux grows this table in powers of two. Ask for the start of the
+    # new half so concurrent listeners don't push each other past its end.
+    let first = 1 shl fastLog2(slots - 1)
+    if fd.int >= first: return
+    # F_DUPFD_CLOEXEC only uses a free slot. Failure to reserve space
+    # must not prevent a listener from serving within the current limit.
+    let probe = duplicateSocket(fd, first.cint)
+    if probe >= 0: SocketHandle(probe).close()
 
 proc tcpListen*(host: string, port: int, backlog: int = 4096,
                 domain: Domain = AF_INET, dualStack: bool = false,
@@ -365,7 +417,7 @@ proc tcpListen*(host: string, port: int, backlog: int = 4096,
         fd.close()
         raise newException(streams.AsyncIoError, "Failed to set TCP_DEFER_ACCEPT")
 
-  fd.setBlocking(false)
+  fd.prepareSocket()
 
   let aiList = getAddrInfo(host, Port(port), domain)
   if aiList == nil:
@@ -379,6 +431,9 @@ proc tcpListen*(host: string, port: int, backlog: int = 4096,
     raise newException(streams.AsyncIoError, "Bind failed: " & osErrorMsg(err))
 
   freeAddrInfo(aiList)
+
+  when defined(linux):
+    prepareAcceptCapacity(fd, backlog)
 
   if nativesockets.listen(fd, backlog.cint) != 0:
     let err = osLastError()
@@ -416,17 +471,16 @@ proc peerEndpoint*(stream: TcpStream): tuple[ip: string, port: uint16] =
     return (ip, 0'u16)
   (ip, uint16(port))
 
-proc acceptNative(listener: TcpListener): SocketHandle {.inline.} =
-  when defined(linux):
-    accept4(listener.fd, cast[ptr SockAddr](nil), cast[ptr SockLen](nil),
-            SOCK_CLOEXEC or O_NONBLOCK)
+proc acceptPressure(err: OSErrorCode): bool {.inline.} =
+  when defined(posix):
+    err.cint in [EMFILE, ENFILE, ENOBUFS, ENOMEM]
   else:
-    accept(listener.fd, cast[ptr SockAddr](nil), cast[ptr SockLen](nil))
+    false
 
 proc prepareAccepted(listener: TcpListener,
                      clientFd: SocketHandle): TcpStream {.inline.} =
   when not defined(linux):
-    clientFd.setBlocking(false)
+    clientFd.prepareSocket()
     if listener.noDelay:
       var yes: cint = 1
       discard setsockopt(clientFd, ipprotoTcp(), TCP_NODELAY,
@@ -447,21 +501,29 @@ proc accept*(listener: TcpListener): CpsFuture[TcpStream] =
   listener.pendingAccept = fut
 
   proc tryAccept() =
-    let clientFd = listener.acceptNative()
+    let clientFd = acceptSocket(listener.fd)
     if clientFd == osInvalidSocket:
       let err = osLastError()
-      if err.isWouldBlock():
+      if err.isWouldBlock() or err.retryAccept():
         loop.registerRead(listener.fd, proc() =
           if listener.closed or listener.pendingAccept != fut: return
           loop.disarm(listener.fd)
           if not fut.finished: tryAccept()
+        , proc(msg: string) =
+          if listener.pendingAccept == fut: listener.pendingAccept = nil
+          fut.fail(newException(AsyncIoError, "Cannot wait for accept: " & msg))
         )
       else:
         listener.pendingAccept = nil
         fut.fail(newException(streams.AsyncIoError, "Accept failed: " & osErrorMsg(err)))
       return
     listener.pendingAccept = nil
-    let client = listener.prepareAccepted(clientFd)
+    var client: TcpStream
+    try:
+      client = listener.prepareAccepted(clientFd)
+    except AsyncIoError as err:
+      fut.fail(err)
+      return
     if fut.tryClaimHandoff():
       fut.completeHandoff(client)
     else:
@@ -484,8 +546,11 @@ proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
   ## This is intended for servers that continuously consume a listener. It
   ## avoids constructing and completing a Future for every accepted socket,
   ## while bounding each readiness callback so established connections and
-  ## timers still get reactor time. The default deliberately favors a short
-  ## reactor turn; callers with unusually cheap callbacks can raise `maxBatch`.
+  ## timers still get reactor time. Each batch ends after `maxBatch`
+  ## sockets or when the time budget is spent, whichever comes first.
+  ## A callback is always allowed to finish. On file descriptor or
+  ## memory pressure the listener suspends readiness and retries after
+  ## 1 to 64 ms. `onError` still receives each failed attempt.
   ## A listener must have only one active accept consumer (`accept` or
   ## `acceptEach`) at a time.
   if listener.isNil or listener.closed:
@@ -499,29 +564,65 @@ proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
   let loop = getEventLoop()
   let batchLimit = max(1, maxBatch)
 
+  var queued = false
+  var delayMs = 1
   proc acceptReady()
+  proc armListener()
+
+  proc backoff() =
+    # With a full accept queue and no free descriptors, a level-triggered
+    # listener otherwise wakes every poll. Disarm before calling onError,
+    # which can drive a nested loop or close the listener.
+    loop.unregister(listener.fd)
+    listener.retryAcceptTimer = loop.registerTimer(delayMs, armListener)
+    delayMs = min(64, delayMs * 2)
 
   proc queueAccept() =
+    # The listener is level-triggered. Several polls can observe it
+    # before the ready queue reaches this listener's previous callback.
+    if queued: return
+    queued = true
     # Do not accept and recycle descriptor numbers while processIo is still
     # walking the readiness batch that made the listener readable. Deferring
     # until the ready phase prevents a stale event later in that batch from
     # being mistaken for a newly accepted socket that reused the same fd.
     loop.scheduleCallback(acceptReady)
 
+  proc armListener() =
+    if listener.closed: return
+    loop.registerRead(listener.fd, queueAccept, proc(msg: string) =
+      listener.persistentAccept = false
+      let failure = newException(AsyncIoError, "Cannot wait for accept: " & msg)
+      if onError != nil: onError(failure)
+      else: raise failure
+    )
+
   proc acceptReady() =
+    queued = false
     if listener.closed:
       return
+    let started = if batchLimit > 1: getMonoTime().ticks else: 0'i64
     var accepted = 0
     while accepted < batchLimit and not listener.closed:
-      let clientFd = listener.acceptNative()
+      let clientFd = acceptSocket(listener.fd)
       if clientFd == osInvalidSocket:
         let err = osLastError()
-        if not err.isWouldBlock() and onError != nil:
-          onError(newException(streams.AsyncIoError,
-            "Accept failed: " & osErrorMsg(err)))
+        if err.isWouldBlock() or err.retryAccept(): return
+        backoff()
+        if onError != nil:
+          let msg = "Accept failed: " & osErrorMsg(err)
+          if err.acceptPressure(): onError(newException(TcpAcceptPressureError, msg))
+          else: onError(newException(AsyncIoError, msg))
         return
 
-      let client = listener.prepareAccepted(clientFd)
+      var client: TcpStream
+      try:
+        client = listener.prepareAccepted(clientFd)
+      except AsyncIoError as err:
+        backoff()
+        if onError != nil: onError(err)
+        return
+      delayMs = 1
       try:
         onAccept(client)
       except CatchableError as err:
@@ -529,14 +630,22 @@ proc acceptEach*(listener: TcpListener, onAccept: TcpAcceptHandler,
         if onError != nil:
           onError(err)
       inc accepted
+      # onAccept may execute a handler synchronously. A busy listener
+      # stays readable so it can continue on a later reactor turn.
+      if accepted < batchLimit and getMonoTime().ticks - started >= ReactorSliceNs:
+        return
 
+  # A cancelled one-shot accept may still have its cleanup queued.
+  # Relinquish its slot before installing the replacement registration.
+  listener.pendingAccept = nil
   listener.persistentAccept = true
-  loop.registerRead(listener.fd, queueAccept)
+  armListener()
 
 proc close*(listener: TcpListener) =
   ## Close the listening socket.
   if not listener.closed:
     listener.closed = true
+    listener.retryAcceptTimer.cancel()
     try:
       let loop = getEventLoop()
       loop.unregister(listener.fd)

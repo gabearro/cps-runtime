@@ -44,6 +44,14 @@ block testCompletionBeforeWait:
   doAssert loop.getStats().wakeSignalsSent == 1
   echo "PASS: completions before manual wait leave one coalesced wake"
 
+template driveBoth(a, b: untyped) =
+  # A failed peer cannot satisfy the remaining accept/read. Surface the
+  # first error while we still know which operation failed.
+  while not a.finished or not b.finished:
+    if a.finished and a.hasError: raise a.getError()
+    if b.finished and b.hasError: raise b.getError()
+    loop.tick()
+
 # A worker may already be suspending or finishing the continuation when
 # its submitter returns. Exercise that overlap repeatedly under ORC.
 const EchoRounds = when compileOption("gc", "orc"): 512 else: 8
@@ -71,8 +79,7 @@ for _ in 1 .. EchoRounds:
 
   let sf = serverTask(listener)
   let cf = clientTask(port)
-  while not sf.finished or not cf.finished:
-    loop.tick()
+  driveBoth(sf, cf)
   let serverData = sf.read()
   let clientReply = cf.read()
   assert serverData == "hello mt-tcp", "Server got: " & serverData
@@ -102,8 +109,7 @@ block testMtUdp:
 
   let rf = receiver(recvSock)
   let sf = sender(sendSock, port)
-  while not rf.finished or not sf.finished:
-    loop.tick()
+  driveBoth(rf, sf)
   let data = rf.read()
   assert data == "udp mt test", "Expected 'udp mt test', got: " & data
   recvSock.close()
@@ -146,8 +152,7 @@ block testMtTcpBlocking:
 
   let sf = server(listener)
   let cf = client(port)
-  while not sf.finished or not cf.finished:
-    loop.tick()
+  driveBoth(sf, cf)
   let serverResult = sf.read()
   let clientReply = cf.read()
   assert serverResult == "HELLO", "Server processed: " & serverResult
@@ -250,6 +255,53 @@ block testMtDeferredRegisterWritePreexisting:
     doAssert fired.read() == 0, "write registration survived handoff"
     inc iter
   echo "PASS: MT deferred registerWrite handles pre-existing writability"
+
+block testDeferredReplacement:
+  # Queue both registrations and the optional removal before polling. A
+  # byte is already waiting when the owner processes the first request.
+  var oldCalls, newCalls: int
+  proc exercise(writing, remove: bool) =
+    var ends: array[2, cint]
+    doAssert posix.pipe(ends) == 0
+    var c = 'r'
+    doAssert posix.write(ends[1], addr c, 1) == 1
+    let fd = SocketHandle(ends[ord(writing)])
+    oldCalls = 0
+    newCalls = 0
+    let posted = spawnBlocking(proc(): int {.gcsafe.} =
+      {.cast(gcsafe).}:
+        let ev = getEventLoop()
+        doAssert ev.shouldProxyToReactor()
+        # Transfer a fresh callback. No closure owned by the submitting
+        # thread should be captured by a wait that outlives this job.
+        proc create(target: SocketHandle): proc() {.closure.} =
+          let owner = getEventLoop()
+          result = proc() =
+            inc newCalls
+            owner.unregister(target)
+        proc old() = inc oldCalls
+        if writing:
+          ev.registerWrite(fd, old)
+          ev.registerWrite(fd, create(fd))
+        else:
+          ev.registerRead(fd, old)
+          ev.registerRead(fd, create(fd))
+        if remove: ev.unregister(fd)
+      return 1
+    )
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while not posted.finished:
+      doAssert getMonoTime() < deadline
+      os.sleep(1)
+    doAssert posted.read() == 1
+    for i in 0 ..< 4: discard loop.poll()
+    doAssert oldCalls == 0 and newCalls == ord(not remove)
+    doAssert loop.userIoHandleCount == 0
+    for value in ends: doAssert posix.close(value) == 0
+
+  for writing in [false, true]:
+    for remove in [false, true]: exercise(writing, remove)
+  echo "PASS: Deferred replacement and removal retire the old socket wait"
 
 block testDeferredCallbackOwnership:
   # A fresh closure allocated on a blocking worker is retired on the

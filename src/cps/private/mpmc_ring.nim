@@ -65,8 +65,8 @@ proc tryDequeue*[T](q: var MpmcRingQueue[T], value: var T): bool {.inline.} =
     if dif == 0:
       var expected = pos
       if q.dequeuePos.compareExchange(expected, pos + 1, moAcquireRelease, moRelaxed):
-        value = slot.value
-        slot.value = default(T)
+        # Only the winning consumer can see this slot until publication.
+        value = move(slot.value)
         slot.seqNum.store(pos + q.capacity, moRelease)
         return true
       pos = expected

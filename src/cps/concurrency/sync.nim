@@ -73,7 +73,6 @@ proc newAsyncSemaphore*(permits: int): AsyncSemaphore =
     returnPermit: returnSemaphorePermit,
     permits: permits,
     maxPermits: permits,
-    waiters: initDeque[CpsVoidFuture](),
     closed: false,
     mtEnabled: runtimeMtEnabled()
   )
@@ -130,17 +129,15 @@ proc availablePermits*(sem: AsyncSemaphore): int =
 
 proc close*(sem: AsyncSemaphore) =
   ## Close the semaphore. All pending waiters are failed with SyncClosed.
-  var pending: seq[CpsVoidFuture]
+  var pending: Deque[CpsVoidFuture]
   withOptLock(sem.lock, sem.mtEnabled):
     sem.closed = true
-    while sem.waiters.len > 0:
-      let waiter = sem.waiters.popFirst()
-      if not waiter.finished:
-        pending.add(waiter)
-  # Fail outside lock
+    pending = move(sem.waiters)
+  if pending.len == 0: return
   let err = newException(SyncClosed, "Semaphore is closed")
-  for f in pending:
-    fail(f, err)
+  while pending.len > 0:
+    let waiter = pending.popFirst()
+    if not waiter.finished: fail(waiter, err)
 
 # ============================================================
 # AsyncMutex
@@ -164,7 +161,6 @@ proc newAsyncMutex*(): AsyncMutex =
   result = AsyncMutex(
     returnPermit: returnMutexPermit,
     locked: false,
-    waiters: initDeque[CpsVoidFuture](),
     closed: false,
     mtEnabled: runtimeMtEnabled()
   )
@@ -236,16 +232,15 @@ proc isLocked*(m: AsyncMutex): bool =
 
 proc close*(m: AsyncMutex) =
   ## Close the mutex. All pending waiters are failed with SyncClosed.
-  var pending: seq[CpsVoidFuture]
+  var pending: Deque[CpsVoidFuture]
   withOptLock(m.lock, m.mtEnabled):
     m.closed = true
-    while m.waiters.len > 0:
-      let waiter = m.waiters.popFirst()
-      if not waiter.finished:
-        pending.add(waiter)
+    pending = move(m.waiters)
+  if pending.len == 0: return
   let err = newException(SyncClosed, "Mutex is closed")
-  for f in pending:
-    fail(f, err)
+  while pending.len > 0:
+    let waiter = pending.popFirst()
+    if not waiter.finished: fail(waiter, err)
 
 # ============================================================
 # AsyncEvent
@@ -312,6 +307,7 @@ proc close*(ev: AsyncEvent) =
     ev.closed = true
     pending = move(ev.waiters)
     ev.waiters = @[]
+  if pending.len == 0: return
   let err = newException(SyncClosed, "Event is closed")
   for f in pending:
     fail(f, err)

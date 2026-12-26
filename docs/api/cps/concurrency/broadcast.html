@@ -299,7 +299,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#send%2CBroadcastChannel%5BT%5D%2CT"><span class="Identifier">send</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
   <dd>
     
-    Send a value to all receivers. This is non-blocking for the sender. Each receiver either gets direct delivery (if waiting), gets the value buffered, or drops its oldest message if its buffer is full.
+    Send a value to all receivers in subscription order.
     
   </dd>
 </div>
@@ -348,7 +348,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#unsubscribe%2CBroadcastChannel%5BT%5D%2CBroadcastReceiver%5BT%5D"><span class="Identifier">unsubscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
     
-    Remove a receiver from the broadcast channel.
+    Remove a receiver from this channel. Ignore stale or foreign handles.
     
   </dd>
 </div>
@@ -364,7 +364,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:36 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:18 UTC</small>
       </div>
     </div>
   </div>

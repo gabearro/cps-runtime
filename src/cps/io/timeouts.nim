@@ -32,7 +32,12 @@ proc raceTimeout[F](inner, output: F, ms: int): F =
 
   proc afterHandoff(pending, dest: F): proc() {.closure.} =
     result = proc() =
-      passResult(pending, dest)
+      if pending.isCancelled:
+        # A nonblocking syscall returned without completing the transfer
+        # and acknowledged the timer's cancellation request.
+        dest.fail(newException(TimeoutError, "Operation timed out"))
+      else:
+        passResult(pending, dest)
 
   proc onTimer(state: TimeoutState[F]): proc() {.closure.} =
     result = proc() =

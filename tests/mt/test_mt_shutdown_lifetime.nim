@@ -50,6 +50,38 @@ template waitFor(condition: untyped) =
       doAssert attempts < 3000, "timed out waiting for " & astToStr(condition)
       sleep(1)
 
+# Delay consumption until the submitting thread has exited. The receiver
+# must own the complete call, including argument storage and queue node.
+var held, proceed: Atomic[bool]
+var delivered: Atomic[int]
+
+proc holdWorker(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  held.store(true, moRelease)
+  waitFor proceed.load(moAcquire)
+
+proc verifyCall(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  doAssert worker == 0 and currentWorkerId == worker
+  doAssert delivered.fetchAdd(1, moAcquireRelease) == cast[int](ctx)
+
+proc sendThenExit(ctx: pointer) {.thread.} =
+  let scheduler {.cursor.} = cast[Scheduler](ctx)
+  for i in 0 ..< 128:
+    doAssert scheduler.schedulePinnedCall(0, verifyCall, cast[pointer](i))
+
+block testQueuedCallsAfterSenderExits:
+  let runtime = newCurrentThreadRuntime()
+  let scheduler = newScheduler(runtime, numWorkers = 1, pinWorkers = false)
+  doAssert scheduler.schedulePinnedCall(0, holdWorker, nil)
+  waitFor held.load(moAcquire)
+  var sender: Thread[pointer]
+  createThread(sender, sendThenExit, cast[pointer](scheduler))
+  joinThread(sender)
+  doAssert delivered.load(moAcquire) == 0
+  proceed.store(true, moRelease)
+  waitFor delivered.load(moAcquire) == 128
+  scheduler.shutdownScheduler()
+  echo "PASS: queued calls survive sender exit and preserve FIFO order"
+
 # A closure invoked on a different worker is still owned by its creator.
 # Shutdown must keep the idle creator alive until the release comes back.
 var remoteInvocations, ownerReleases: Atomic[int]

@@ -5,6 +5,8 @@
 ## chunked I/O.
 
 from std/strutils import find
+when not (defined(js) or defined(nimdoc) or defined(nimscript)):
+  from system/ansi_c import c_memchr
 import ../runtime
 import ../eventloop
 import ./streams
@@ -69,20 +71,17 @@ proc atEof*(br: BufferedReader): bool {.inline.} =
 
 proc extract(br: BufferedReader, count: int): string {.inline.} =
   ## Extract `count` bytes from the buffer at the current position and advance.
-  result = newString(count)
+  when declared(newStringUninit):
+    result = newStringUninit(count)
+  else:
+    result = newString(count)
   if count > 0:
     copyMem(addr result[0], addr br.buf[br.pos], count)
   br.pos += count
 
 proc extractRemaining(br: BufferedReader): string {.inline.} =
   ## Extract all remaining buffered data.
-  let avail = br.available
-  if avail > 0:
-    result = newString(avail)
-    copyMem(addr result[0], addr br.buf[br.pos], avail)
-    br.pos = br.cap
-  else:
-    result = ""
+  br.extract(br.available)
 
 proc drainBuffer*(br: BufferedReader): string =
   ## Return any unconsumed buffered data and reset the buffer.
@@ -97,19 +96,6 @@ proc compact(br: BufferedReader) {.inline.} =
       moveMem(addr br.buf[0], addr br.buf[br.pos], avail)
     br.pos = 0
     br.cap = avail
-
-var gFillTrueFut {.threadvar.}: CpsFuture[bool]
-var gFillFalseFut {.threadvar.}: CpsFuture[bool]
-
-proc completedBoolTrue(): CpsFuture[bool] {.inline.} =
-  if gFillTrueFut.isNil:
-    gFillTrueFut = completedFuture(true)
-  gFillTrueFut
-
-proc completedBoolFalse(): CpsFuture[bool] {.inline.} =
-  if gFillFalseFut.isNil:
-    gFillFalseFut = completedFuture(false)
-  gFillFalseFut
 
 proc ensureSpace(br: BufferedReader) {.inline.} =
   ## Ensure buffer has room for at least bufSize bytes after cap.
@@ -146,18 +132,8 @@ proc takeFillError*(br: BufferedReader): ref streams.AsyncIoError =
   if result == nil:
     result = newException(streams.AsyncIoError, "Read failed")
 
-proc waitFillBuffer*(br: BufferedReader): CpsFuture[bool] =
-  ## Wait for readability, then fill the buffer without a speculative read.
-  ##
-  ## Call this after ``pollFillBuffer`` returns ``bfpWouldBlock``. Separating
-  ## the two operations lets protocol drivers inspect buffered data first and
-  ## avoids issuing the same non-blocking read twice before arming readiness.
-  if br.eof:
-    return completedBoolFalse()
-  if br.stream.readIntoProc == nil or br.stream.waitReadableProc == nil:
-    return failedFuture[bool](newException(streams.AsyncIoError,
-      "Stream does not support readiness-based buffered reads"))
-
+proc fillWhenReadable(br: BufferedReader): CpsFuture[bool] =
+  # Capture the pending operation only for a transport with readiness.
   let fut = newCpsFuture[bool]()
   var waitFut: CpsVoidFuture
   proc arm()
@@ -188,7 +164,7 @@ proc waitFillBuffer*(br: BufferedReader): CpsFuture[bool] =
 
   arm()
   if not fut.finished:
-    fut.addCallback(proc() =
+    fut.addFailureCallback(proc() =
       if fut.isCancelled: waitFut.cancel()
     )
   result = fut
@@ -206,7 +182,7 @@ template readAfterFill(br, fut, consume: untyped) =
         fill = br.fillBuffer()
         if not fill.finished:
           if pending == nil:
-            fut.addCallback(proc() =
+            fut.addFailureCallback(proc() =
               if fut.isCancelled: pending.cancel()
             )
           pending = fill
@@ -229,7 +205,7 @@ proc appendReadData(br: BufferedReader, data: string) {.inline.} =
 proc finishPendingFill(br: BufferedReader, streamFut: CpsFuture[string]): CpsFuture[bool] =
   # Keep the fallback callback environment off synchronous fills.
   let fut = newCpsFuture[bool]()
-  fut.addCallback(proc() =
+  fut.addFailureCallback(proc() =
     if fut.isCancelled: streamFut.cancel()
   )
   streamFut.addCallback(proc() =
@@ -247,22 +223,28 @@ proc finishPendingFill(br: BufferedReader, streamFut: CpsFuture[string]): CpsFut
   )
   result = fut
 
-proc fillBuffer*(br: BufferedReader): CpsFuture[bool] =
-  ## Read a chunk from the underlying stream into the buffer.
-  ## Returns true if data was read, false on EOF.
-  case br.pollFillBuffer()
-  of bfpData:
-    return completedBoolTrue()
-  of bfpEof:
-    return completedBoolFalse()
-  of bfpError:
-    return failedFuture[bool](br.takeFillError())
-  of bfpWouldBlock:
-    if br.stream.waitReadableProc != nil:
-      return br.waitFillBuffer()
-    # No waitReadable — fall through to allocating read() path.
-  of bfpUnsupported:
-    discard
+proc waitFillBuffer*(br: BufferedReader): CpsFuture[bool] =
+  ## Wait for readability, then fill the buffer without a speculative read.
+  ##
+  ## Call this after ``pollFillBuffer`` returns ``bfpWouldBlock``. Separating
+  ## the two operations lets protocol drivers inspect buffered data first and
+  ## avoids issuing the same non-blocking read twice before arming readiness.
+  if br.eof:
+    return cachedCompletedFuture(false)
+  if br.stream.readIntoProc == nil or br.stream.waitReadableProc == nil:
+    return failedFuture[bool](newException(streams.AsyncIoError,
+      "Stream does not support readiness-based buffered reads"))
+
+  br.fillWhenReadable()
+
+proc fillAfterPoll*(br: BufferedReader): CpsFuture[bool] =
+  ## Continue a fill after a non-blocking read would block. Avoid repeating
+  ## the probe. For a stream without a readiness hook, use its regular
+  ## asynchronous read, just as fillBuffer does for that stream.
+  if br.eof:
+    return cachedCompletedFuture(false)
+  if br.stream.readIntoProc != nil and br.stream.waitReadableProc != nil:
+    return br.fillWhenReadable()
 
   # Allocating fallback: use stream.read() (creates temp string + CpsFuture)
   let streamFut = br.stream.read(br.bufSize)
@@ -273,30 +255,69 @@ proc fillBuffer*(br: BufferedReader): CpsFuture[bool] =
     let data {.cursor.} = streamFut.readBorrowed()
     if data.len == 0:
       br.eof = true
-      return completedBoolFalse()
+      return cachedCompletedFuture(false)
     br.appendReadData(data)
-    return completedBoolTrue()
+    return cachedCompletedFuture(true)
 
   br.finishPendingFill(streamFut)
+
+proc fillBuffer*(br: BufferedReader): CpsFuture[bool] =
+  ## Read a chunk from the underlying stream into the buffer.
+  ## Returns true if data was read, false on EOF.
+  case br.pollFillBuffer()
+  of bfpData: cachedCompletedFuture(true)
+  of bfpEof: cachedCompletedFuture(false)
+  of bfpError: failedFuture[bool](br.takeFillError())
+  of bfpWouldBlock, bfpUnsupported: br.fillAfterPoll()
+
+proc findByte(br: BufferedReader, value: char, first, last: int): int {.inline.} =
+  # Both callers have already bounded this nonempty slice by the end
+  # of the live bytes. The buffer may contain NULs and unused capacity.
+  when declared(c_memchr):
+    let hit = c_memchr(unsafeAddr br.buf[first], cint(value), csize_t(last - first + 1))
+    if hit == nil: return -1
+    cast[int](hit) -% cast[int](unsafeAddr br.buf[0])
+  else:
+    br.buf.find(value, first, last)
+
+proc findDelimiter(br: BufferedReader, delimiter: string, offset = 0): int {.inline.} =
+  ## Returns the buffer index where delimiter starts, or -1.
+  if delimiter.len == 0 or offset > br.available - delimiter.len:
+    return -1
+  # No match can end before the last byte of the delimiter. Check
+  # the first possible endpoint and let the bounded substring search
+  # handle repeated partial matches without rescanning the prefix.
+  let last = delimiter.high
+  let pos = br.findByte(delimiter[last], br.pos + offset + last, br.cap - 1)
+  if pos < 0: return -1
+  let first = pos - last
+  if last == 0 or equalMem(addr br.buf[first], unsafeAddr delimiter[0], last):
+    return first
+  br.buf.find(delimiter, first + 1, br.cap - 1)
+
+proc readPendingLine(br: BufferedReader, delimiter: string,
+                     maxLen: int): CpsFuture[string] =
+  # Only newly read bytes and a delimiter-length overlap need scanning.
+  # Use a relative offset because filling may compact the buffer.
+  var scanFrom = max(0, br.available - delimiter.len + 1)
+  let fut = newCpsFuture[string]()
+  readAfterFill(br, fut):
+    let found = br.findDelimiter(delimiter, scanFrom)
+    if found >= 0:
+      let line = br.extract(found - br.pos)
+      br.pos += delimiter.len
+      fut.completeOwned(line)
+      return
+    if br.available >= maxLen or br.eof:
+      fut.completeOwned(br.extractRemaining())
+      return
+    scanFrom = max(0, br.available - delimiter.len + 1)
+  result = fut
 
 proc readLine*(br: BufferedReader, delimiter: string = "\r\n",
                maxLen: int = 65536): CpsFuture[string] =
   ## Read until `delimiter` is found. Returns the line without the delimiter.
   ## Returns "" on EOF (with no data remaining).
-
-  proc findDelimiter(br: BufferedReader, delimiter: string, offset = 0): int {.inline.} =
-    ## Returns the buffer index where delimiter starts, or -1.
-    let avail = br.available
-    if avail <= 0 or delimiter.len <= 0: return -1
-    let searchEnd = br.pos + avail - delimiter.len
-    for i in br.pos + offset .. searchEnd:
-      var found = true
-      for j in 0 ..< delimiter.len:
-        if br.buf[i + j] != delimiter[j]:
-          found = false
-          break
-      if found: return i
-    return -1
 
   # Fast path: delimiter already in buffer
   let idx = br.findDelimiter(delimiter)
@@ -304,45 +325,55 @@ proc readLine*(br: BufferedReader, delimiter: string = "\r\n",
     let lineLen = idx - br.pos
     let line = br.extract(lineLen)
     br.pos += delimiter.len  # skip delimiter
-    return completedFuture(line)
+    return completedFutureOwned(line)
 
   let avail = br.available
   if avail >= maxLen:
-    return completedFuture(br.extract(avail))
+    return completedFutureOwned(br.extract(avail))
   if br.eof:
-    return completedFuture(br.extractRemaining())
+    return completedFutureOwned(br.extractRemaining())
 
-  # Only newly read bytes and a delimiter-length overlap need scanning.
-  # Use a relative offset because filling may compact the buffer.
-  var scanFrom = max(0, avail - delimiter.len + 1)
-  let fut = newCpsFuture[string]()
-  readAfterFill(br, fut):
-    let found = br.findDelimiter(delimiter, scanFrom)
-    if found >= 0:
-      let line = br.extract(found - br.pos)
-      br.pos += delimiter.len
-      fut.complete(line)
-      return
-    if br.available >= maxLen or br.eof:
-      fut.complete(br.extractRemaining())
-      return
-    scanFrom = max(0, br.available - delimiter.len + 1)
-  result = fut
+  br.readPendingLine(delimiter, maxLen)
 
-proc searchHeaderEndOffset*(br: BufferedReader, start: int): int {.inline.} =
+proc scanHeaderEnd[N: static int](br: BufferedReader, start: int,
+                                  ends: var array[N, int]): int {.inline.} =
   ## Find the next CRLF CRLF at or after a relative offset, or return -1.
   ## To continue after a fill, retain three bytes of overlap for split delimiters.
+  when N > 0:
+    var recorded = 0
+    ends[0] = -1
   let offset = max(0, start)
   if offset > br.available - 4: return -1
   let last = br.cap - 4
   var i = br.pos + offset
   while i <= last:
-    i = br.buf.find('\r', i, last)
+    i = br.findByte('\r', i, last)
     if i < 0: return -1
-    if br.buf[i+1] == '\n' and br.buf[i+2] == '\r' and br.buf[i+3] == '\n':
-      return i - br.pos
-    inc i
+    if br.buf[i+1] == '\n':
+      when N > 0:
+        if recorded < N:
+          ends[recorded] = i - br.pos
+          inc recorded
+      if br.buf[i+2] == '\r' and br.buf[i+3] == '\n':
+        return i - br.pos
+      inc i, 2
+    else:
+      inc i
   -1
+
+proc searchHeaderEndOffset*[N: static int](br: BufferedReader,
+                                           ends: var array[N, int]): int {.inline.} =
+  ## Locate the next complete header and save the first N line endings.
+  ## On success each recorded offset points at a CR relative to the first
+  ## unread byte. Stop at the returned offset or the end of the array.
+  ## Ignore the offsets if the header is incomplete.
+  br.scanHeaderEnd(0, ends)
+
+proc searchHeaderEndOffset*(br: BufferedReader, start: int): int {.inline.} =
+  ## Find the next CRLF CRLF at or after a relative offset, or return -1.
+  ## To continue after a fill, retain three bytes of overlap for split delimiters.
+  var unused: array[0, int]
+  br.scanHeaderEnd(start, unused)
 
 proc searchHeaderEndOffset*(br: BufferedReader): int {.inline.} =
   ## Search from the first unread byte and return a relative offset or -1.
@@ -368,6 +399,20 @@ proc extractHeaderBlock*(br: BufferedReader, endIdx: int): string {.inline.} =
   result = br.extract(blockLen)
   br.pos += 4  # skip \r\n\r\n (extract already advanced by blockLen)
 
+proc readPendingHeader(br: BufferedReader, maxLen: int): CpsFuture[string] =
+  var scanFrom = max(0, br.available - 3)
+  let fut = newCpsFuture[string]()
+  readAfterFill(br, fut):
+    let foundIdx = br.searchHeaderEndOffset(scanFrom)
+    if foundIdx >= 0:
+      fut.completeOwned(br.extractHeaderBlock(br.pos + foundIdx))
+      return
+    if br.available >= maxLen or br.eof:
+      fut.completeOwned(br.extractRemaining())
+      return
+    scanFrom = max(0, br.available - 3)
+  result = fut
+
 proc readUntilHeaderEnd*(br: BufferedReader,
                          maxLen: int = 65536): CpsFuture[string] =
   ## Read until \r\n\r\n is found. Returns the complete header block WITHOUT
@@ -375,36 +420,18 @@ proc readUntilHeaderEnd*(br: BufferedReader,
 
   let idx = br.searchHeaderEnd()
   if idx >= 0:
-    return completedFuture(br.extractHeaderBlock(idx))
+    return completedFutureOwned(br.extractHeaderBlock(idx))
   if br.eof or br.available >= maxLen:
-    return completedFuture(br.extractRemaining())
+    return completedFutureOwned(br.extractRemaining())
 
-  var scanFrom = max(0, br.available - 3)
-  let fut = newCpsFuture[string]()
-  readAfterFill(br, fut):
-    let foundIdx = br.searchHeaderEndOffset(scanFrom)
-    if foundIdx >= 0:
-      fut.complete(br.extractHeaderBlock(br.pos + foundIdx))
-      return
-    if br.available >= maxLen or br.eof:
-      fut.complete(br.extractRemaining())
-      return
-    scanFrom = max(0, br.available - 3)
-  result = fut
+  br.readPendingHeader(maxLen)
 
-proc readExactImpl(br: BufferedReader, size: int, boundary: static bool): CpsFuture[string] =
-  if size < 0:
-    return failedFuture[string](newException(ValueError, "Negative read size"))
-
-  # Fast path: already buffered
-  if br.available >= size:
-    return completedFuture(br.extract(size))
-
+proc readPendingExact(br: BufferedReader, size: int, boundary: static bool): CpsFuture[string] =
   let fut = newCpsFuture[string]()
 
   readAfterFill(br, fut):
     if br.available >= size:
-      fut.complete(br.extract(size))
+      fut.completeOwned(br.extract(size))
       return
     if br.eof:
       when boundary:
@@ -416,6 +443,16 @@ proc readExactImpl(br: BufferedReader, size: int, boundary: static bool): CpsFut
       return
   result = fut
 
+proc readExactImpl(br: BufferedReader, size: int, boundary: static bool): CpsFuture[string] =
+  if size < 0:
+    return failedFuture[string](newException(ValueError, "Negative read size"))
+
+  # Fast path: already buffered
+  if br.available >= size:
+    return completedFutureOwned(br.extract(size))
+
+  br.readPendingExact(size, boundary)
+
 proc readExact*(br: BufferedReader, size: int): CpsFuture[string] {.inline.} =
   ## Read exactly `size` bytes. Fails with ConnectionClosedError on short read.
   br.readExactImpl(size, false)
@@ -426,18 +463,7 @@ proc readExactOrEof*(br: BufferedReader, size: int): CpsFuture[string] {.inline.
   ## readExact for a payload once a length or header has been received.
   br.readExactImpl(size, true)
 
-proc ensureBuffered*(br: BufferedReader, size: int): CpsFuture[bool] =
-  ## Ensure at least `size` unread bytes are available without extracting or
-  ## copying them. A successful caller may inspect `bufferData` and must call
-  ## `consumeBuffered` after it finishes using the borrowed bytes.
-  if size < 0:
-    return failedFuture[bool](newException(ValueError,
-      "buffered byte count cannot be negative"))
-  if br.available >= size:
-    return completedBoolTrue()
-  if br.eof:
-    return completedBoolFalse()
-
+proc ensurePendingBytes(br: BufferedReader, size: int): CpsFuture[bool] =
   let fut = newCpsFuture[bool]()
   readAfterFill(br, fut):
     if br.available >= size:
@@ -448,6 +474,32 @@ proc ensureBuffered*(br: BufferedReader, size: int): CpsFuture[bool] =
       return
   fut
 
+proc ensureBuffered*(br: BufferedReader, size: int): CpsFuture[bool] =
+  ## Ensure at least `size` unread bytes are available without extracting or
+  ## copying them. A successful caller may inspect `bufferData` and must call
+  ## `consumeBuffered` after it finishes using the borrowed bytes.
+  if size < 0:
+    return failedFuture[bool](newException(ValueError,
+      "buffered byte count cannot be negative"))
+  if br.available >= size:
+    return cachedCompletedFuture(true)
+  if br.eof:
+    return cachedCompletedFuture(false)
+
+  br.ensurePendingBytes(size)
+
+proc readPendingData(br: BufferedReader, size: int): CpsFuture[string] =
+  let fut = newCpsFuture[string]()
+
+  readAfterFill(br, fut):
+    if br.available > 0:
+      fut.completeOwned(br.extract(min(size, br.available)))
+      return
+    if br.eof:
+      fut.complete("")
+      return
+  result = fut
+
 proc read*(br: BufferedReader, size: int): CpsFuture[string] =
   ## Read up to `size` bytes. Returns "" on EOF.
   if size < 0:
@@ -456,20 +508,11 @@ proc read*(br: BufferedReader, size: int): CpsFuture[string] =
 
   # Fast path: data already buffered
   if br.available > 0:
-    return completedFuture(br.extract(min(size, br.available)))
+    return completedFutureOwned(br.extract(min(size, br.available)))
   if br.eof:
     return completedFuture("")
 
-  let fut = newCpsFuture[string]()
-
-  readAfterFill(br, fut):
-    if br.available > 0:
-      fut.complete(br.extract(min(size, br.available)))
-      return
-    if br.eof:
-      fut.complete("")
-      return
-  result = fut
+  br.readPendingData(size)
 
 # ============================================================
 # BufferedWriter

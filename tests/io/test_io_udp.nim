@@ -5,9 +5,32 @@ import cps/transform
 import cps/eventloop
 import cps/io/streams
 import cps/io/udp
-import std/nativesockets
+import std/[monotimes, nativesockets, times]
 from std/posix import Sockaddr_in, Sockaddr_storage, getsockname, getsockopt,
                       SockLen, SOL_SOCKET, SO_REUSEPORT, pipe, read, write, close
+
+# A fast poll may run many times before loopback delivery. Bound the wait
+# by time, then assert the exact sequence and number of callbacks below.
+template driveUntil(done: untyped) =
+  block:
+    let deadline = getMonoTime() + initDuration(seconds = 2)
+    while not (done):
+      doAssert getMonoTime() < deadline, "UDP callback deadline exceeded"
+      discard getEventLoop().poll()
+
+when defined(macosx):
+  let queueLength {.importc: "SO_NUMRCVPKT", header: "<sys/socket.h>".}: cint
+
+proc waitForBacklog(sock: UdpSocket, count: int) =
+  # The drain tests require an existing backlog. Darwin delivers loopback
+  # packets asynchronously, even after sendto has returned successfully.
+  when defined(macosx):
+    let deadline = getMonoTime() + initDuration(seconds = 2)
+    var queued: cint
+    while queued < count:
+      var size = SockLen(sizeof(queued))
+      doAssert getsockopt(sock.fd, SOL_SOCKET, queueLength, addr queued, addr size) == 0
+      doAssert getMonoTime() < deadline, "UDP backlog did not arrive"
 
 # Helper: get the port assigned to a bound UDP socket
 proc getBoundPort(sock: UdpSocket): int =
@@ -261,9 +284,8 @@ proc testReceiveFairness(bounded: bool) =
     receiver.onRecv(64, receive)
   for i in 0 ..< Initial:
     doAssert sender.trySendToAddr($i, "127.0.0.1", port)
-  for i in 0 ..< 10000:
-    discard loop.poll()
-    if received == Total and pipeAt > 0 and readyAt > 0: break
+  receiver.waitForBacklog(Initial)
+  driveUntil(received == Total and pipeAt > 0 and readyAt > 0)
   doAssert ok and received == Total
   if bounded:
     doAssert readyAt in 1 .. Limit
@@ -296,14 +318,43 @@ block testBurstEnd:
   receiver.onRecvBurst(64, 2, receive, finish)
   for i in 1 .. 3:
     doAssert sender.trySendToAddr($i, "127.0.0.1", port)
-  for i in 0 ..< 32: discard getEventLoop().poll()
+  receiver.waitForBacklog(3)
+  driveUntil(received >= 3)
   doAssert ends == @[2, 3] # budget reached, then socket drained
   for i in 4 .. 5:
     doAssert sender.trySendToAddr($i, "127.0.0.1", port)
-  for i in 0 ..< 32: discard getEventLoop().poll()
+  receiver.waitForBacklog(2)
+  driveUntil(receiver.closed)
   doAssert ends == @[2, 3, 4] and receiver.closed
   sender.close()
   echo "PASS: UDP burst completion runs once at the limit, drain and close"
+
+block testSlowReceive:
+  # A single slow packet must not turn a 64-packet allowance into dozens
+  # of blocked callbacks. Exercise the exception and ordinary rearm paths.
+  let receiver = newUdpSocket()
+  receiver.bindAddr("127.0.0.1", 0)
+  let sender = newUdpSocket()
+  let loop = getEventLoop()
+  var ends: seq[int]
+  var received, readyAt: int
+  proc receive(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+    inc received
+    doAssert data == $received
+    if received == 1:
+      loop.scheduleCallback(proc() = readyAt = received)
+      let until = getMonoTime() + initDuration(milliseconds = 2)
+      while getMonoTime() < until: discard
+      raise newException(ValueError, "slow callback")
+  proc finish() = ends.add(received)
+  receiver.onRecvBurst(64, 64, receive, finish, maxBurstUs = 1000)
+  for i in 1 .. 4: doAssert sender.trySendToAddr($i, "127.0.0.1", receiver.getBoundPort())
+  receiver.waitForBacklog(4)
+  driveUntil(received == 4 and readyAt > 0)
+  doAssert readyAt == 1 and ends[0] == 1 and ends[^1] == 4
+  sender.close()
+  receiver.close()
+  echo "PASS: slow UDP callbacks flush the partial burst and yield without losing datagrams"
 
 block testCloseDuringBurst:
   let receiver = newUdpSocket()
@@ -317,7 +368,8 @@ block testCloseDuringBurst:
   )
   doAssert sender.trySendToAddr("a", "127.0.0.1", port)
   doAssert sender.trySendToAddr("b", "127.0.0.1", port)
-  for i in 0 ..< 32: discard getEventLoop().poll()
+  receiver.waitForBacklog(2)
+  driveUntil(receiver.closed)
   doAssert received == 1 and receiver.closed
   sender.close()
   echo "PASS: closing a UDP receiver during a burst stops callbacks and rearming"
@@ -477,5 +529,65 @@ block testFillSockaddrIpInvalid:
     gotError = true
   assert gotError, "fillSockaddrIp should raise on invalid IP"
   echo "PASS: fillSockaddrIp rejects invalid IP"
+
+block pendingReadOwnership:
+  let sock = newUdpSocket()
+  sock.bindAddr("127.0.0.1", 0)
+  let original = sock.recvFrom()
+  let other = sock.recvFrom()
+  doAssert other.finished and other.getError() of AsyncIoError
+  sock.cancelOnRecv() # Only persistent registrations can be cancelled this way.
+  let sender = newUdpSocket()
+  doAssert sender.trySendToAddr("kept", "127.0.0.1", sock.localPort())
+  doAssert runCps(original).data == "kept"
+  let pending = sock.recvFrom()
+  sock.close()
+  doAssert pending.finished and pending.getError() of ConnectionClosedError
+  doAssert sock.recvFrom().getError() of ConnectionClosedError
+  doAssert sock.sendToAddr("a", "127.0.0.1", 1234).getError() of ConnectionClosedError
+  sender.close()
+  echo "PASS: UDP one-shot read ownership and close"
+
+block replacePersistent:
+  let receiver = newUdpSocket()
+  receiver.bindAddr("127.0.0.1", 0)
+  let sender = newUdpSocket()
+  var packets: seq[string]
+  proc replacement(data: string, sa: Sockaddr_storage, length: SockLen) =
+    packets.add("new-" & data)
+    receiver.cancelOnRecv()
+  receiver.onRecv(32, proc(data: string, sa: Sockaddr_storage, length: SockLen) =
+    packets.add("old-" & data)
+    receiver.onRecvBurst(32, 1, replacement)
+  )
+  doAssert receiver.recvFrom(32).getError() of AsyncIoError
+  for s in ["a", "b", "c"]:
+    doAssert sender.trySendToAddr(s, "127.0.0.1", receiver.localPort())
+  receiver.waitForBacklog(3)
+  driveUntil(packets.len >= 2)
+  doAssert packets == @["old-a", "new-b"]
+  doAssert runCps(receiver.recvFrom(32)).data == "c"
+  receiver.close()
+  sender.close()
+  echo "PASS: UDP callbacks can replace and cancel themselves during a drain"
+
+block emptyPackets:
+  let sock = newUdpSocket()
+  sock.bindAddr("127.0.0.1", 0)
+  let peer = newUdpSocket()
+  var sizes: seq[int]
+  sock.onRecvBorrowed(32, proc(data: openArray[byte], sa: Sockaddr_storage, n: SockLen) =
+    sizes.add(data.len)
+    sock.cancelOnRecv()
+  )
+  doAssert peer.trySendToAddr("", "127.0.0.1", sock.localPort())
+  runCps(peer.sendToAddr("", "127.0.0.1", sock.localPort()))
+  sock.waitForBacklog(2)
+  driveUntil(sizes.len > 0)
+  doAssert sizes == @[0]
+  doAssert runCps(sock.recvFrom(32)).data.len == 0
+  sock.close()
+  peer.close()
+  echo "PASS: an empty UDP datagram is data, including on borrowed callbacks"
 
 echo "All UDP tests passed!"

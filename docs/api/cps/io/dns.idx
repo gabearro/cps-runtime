@@ -1,13 +1,15 @@
 nimTitle	dns	cps/io/dns.html	module cps/io/dns		0
 nim	DnsError	cps/io/dns.html#DnsError	object DnsError		31
-nim	DnsCache	cps/io/dns.html#DnsCache	type DnsCache		39
-nim	initDnsCache	cps/io/dns.html#initDnsCache,int	proc initDnsCache(ttlSeconds: int = 300): DnsCache		392
-nim	getDnsCache	cps/io/dns.html#getDnsCache	proc getDnsCache(): DnsCache		396
-nim	clearDnsCache	cps/io/dns.html#clearDnsCache	proc clearDnsCache()		403
-nim	setDnsCacheTtl	cps/io/dns.html#setDnsCacheTtl,int	proc setDnsCacheTtl(ttlSeconds: int)		409
-nim	isIpAddress	cps/io/dns.html#isIpAddress,string	proc isIpAddress(host: string): bool		438
-nim	resetDnsResolver	cps/io/dns.html#resetDnsResolver	proc resetDnsResolver()		501
-nim	initDnsResolver	cps/io/dns.html#initDnsResolver,int	proc initDnsResolver(numThreads: int = 2)		515
-nim	deinitDnsResolver	cps/io/dns.html#deinitDnsResolver	proc deinitDnsResolver()		519
-nim	asyncResolve	cps/io/dns.html#asyncResolve,string,Port,Domain	proc asyncResolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[\n    seq[string]]		737
-nim	resolve	cps/io/dns.html#resolve,string,Port,Domain	proc resolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[\n    seq[string]]		2814
+nim	DnsSocketFactory	cps/io/dns.html#DnsSocketFactory	type DnsSocketFactory		34
+nim	DnsCache	cps/io/dns.html#DnsCache	type DnsCache		42
+nim	initDnsCache	cps/io/dns.html#initDnsCache,int	proc initDnsCache(ttlSeconds: int = 300): DnsCache		396
+nim	getDnsCache	cps/io/dns.html#getDnsCache	proc getDnsCache(): DnsCache		400
+nim	clearDnsCache	cps/io/dns.html#clearDnsCache	proc clearDnsCache()		407
+nim	setDnsCacheTtl	cps/io/dns.html#setDnsCacheTtl,int	proc setDnsCacheTtl(ttlSeconds: int)		413
+nim	isIpAddress	cps/io/dns.html#isIpAddress,string	proc isIpAddress(host: string): bool		442
+nim	resetDnsResolver	cps/io/dns.html#resetDnsResolver	proc resetDnsResolver()		505
+nim	initDnsResolver	cps/io/dns.html#initDnsResolver,int	proc initDnsResolver(numThreads: int = 2)		519
+nim	deinitDnsResolver	cps/io/dns.html#deinitDnsResolver	proc deinitDnsResolver()		523
+nim	resolveScoped	cps/io/dns.html#resolveScoped,string,Domain,DnsSocketFactory	proc resolveScoped(host: string; family: Domain; factory: DnsSocketFactory): CpsFuture[\n    seq[string]]		798
+nim	asyncResolve	cps/io/dns.html#asyncResolve,string,Port,Domain	proc asyncResolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[\n    seq[string]]		808
+nim	resolve	cps/io/dns.html#resolve,string,Port,Domain	proc resolve(host: string; port: Port = Port(0); family: Domain = AF_INET): CpsFuture[\n    seq[string]]		824

@@ -1,3 +1,5 @@
 nimTitle	transform	cps/transform.html	module cps/transform		0
-nim	cpsFutureMode	cps/transform.html#cpsFutureMode.t,untyped	template cpsFutureMode(mode: untyped)		15
-nim	cps	cps/transform.html#cps.m,untyped	macro cps(prc: untyped): untyped		1102
+nim	cpsFutureMode	cps/transform.html#cpsFutureMode.t,untyped	template cpsFutureMode(mode: untyped)		17
+nim	cpsIfUsed	cps/transform.html#cpsIfUsed.t	template cpsIfUsed()		21
+nim	tryPollCpsCall	cps/transform.html#tryPollCpsCall,NimNode	proc tryPollCpsCall(call: NimNode): NimNode		1339
+nim	cps	cps/transform.html#cps.m,untyped	macro cps(prc: untyped): untyped		1365

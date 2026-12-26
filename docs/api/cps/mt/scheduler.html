@@ -75,7 +75,7 @@
     <summary><a class="reference reference-toplevel" href="#12" id="62">Procs</a></summary>
     <ul class="simple simple-toc-section">
       <ul class="simple nested-toc-section">newScheduler
-  <li><a class="reference" href="#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool" title="newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
+  <li><a class="reference" href="#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool%2Cbool" title="newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
              maxGlobalQueue: int = DefaultGlobalQueueCapacity;
              reactorCtx: pointer = nil;
              reactorSetup: SchedulerReactorHook = nil;
@@ -84,7 +84,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true): Scheduler">newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
+             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler">newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
              maxGlobalQueue: int = DefaultGlobalQueueCapacity;
              reactorCtx: pointer = nil;
              reactorSetup: SchedulerReactorHook = nil;
@@ -93,7 +93,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true): Scheduler</a></li>
+             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">schedule
@@ -145,7 +145,7 @@
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../private/chase_lev.html">../private/chase_lev</a>, <a class="reference external" href="../private/mpsc_queue.html">../private/mpsc_queue</a>, <a class="reference external" href="../private/mpsc_ring.html">../private/mpsc_ring</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="../private/atomic_parker.html">../private/atomic_parker</a>, <a class="reference external" href="../private/cross_thread_closure.html">../private/cross_thread_closure</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../private/chase_lev.html">../private/chase_lev</a>, <a class="reference external" href="../private/mpsc_queue.html">../private/mpsc_queue</a>, <a class="reference external" href="../private/mpsc_ring.html">../private/mpsc_ring</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="../private/turn_budget.html">../private/turn_budget</a>, <a class="reference external" href="../private/atomic_parker.html">../private/atomic_parker</a>, <a class="reference external" href="../private/cross_thread_closure.html">../private/cross_thread_closure</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -208,8 +208,8 @@
   <h1><a class="toc-backref" href="#12">Procs</a></h1>
   <dl class="item">
     <div id="newScheduler-procs-all">
-  <div id="newScheduler,CpsRuntime,int,int,pointer,SchedulerReactorHook,SchedulerReactorHook,SchedulerReactorPollHook,SchedulerReactorPredicateHook,SchedulerReactorHook,SchedulerReactorHook,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool"><span class="Identifier">newScheduler</span></a><span class="Other">(</span><span class="Identifier">runtime</span><span class="Other">:</span> <a href="../runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a><span class="Other">;</span> <span class="Identifier">numWorkers</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+  <div id="newScheduler,CpsRuntime,int,int,pointer,SchedulerReactorHook,SchedulerReactorHook,SchedulerReactorPollHook,SchedulerReactorPredicateHook,SchedulerReactorHook,SchedulerReactorHook,bool,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool%2Cbool"><span class="Identifier">newScheduler</span></a><span class="Other">(</span><span class="Identifier">runtime</span><span class="Other">:</span> <a href="../runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a><span class="Other">;</span> <span class="Identifier">numWorkers</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                   <span class="Identifier">maxGlobalQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="Identifier">DefaultGlobalQueueCapacity</span><span class="Other">;</span>
                   <span class="Identifier">reactorCtx</span><span class="Other">:</span> <span class="Identifier">pointer</span> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                   <span class="Identifier">reactorSetup</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorHook"><span class="Identifier">SchedulerReactorHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
@@ -218,11 +218,11 @@
                   <span class="Identifier">reactorShouldDrain</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorPredicateHook"><span class="Identifier">SchedulerReactorPredicateHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                   <span class="Identifier">reactorWake</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorHook"><span class="Identifier">SchedulerReactorHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                   <span class="Identifier">reactorTeardown</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorHook"><span class="Identifier">SchedulerReactorHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
-                  <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="scheduler.html#Scheduler"><span class="Identifier">Scheduler</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ResourceExhaustedError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                  <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">waitForSetup</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="scheduler.html#Scheduler"><span class="Identifier">Scheduler</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Create a new scheduler. Non-positive queue capacities use the bounded default.
+    Create a new scheduler. Set <tt class="docutils literal"><span class="pre"><span class="Identifier">waitForSetup</span></span></tt> for independent reactor setup hooks that must all succeed before accepting work. Non-positive queue capacities use the bounded default.
     
   </dd>
 </div>
@@ -234,7 +234,7 @@
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Schedule a task for execution. If called from a worker thread, pushes to the local deque (lock-free). Otherwise, routes to a per-worker injection shard and wakes its owner.
+    Schedule a task for execution. If called from a worker thread, pushes to the local deque (lock-free). Otherwise, routes to a per-worker injection shard and wakes its owner. Managed captures supplied by an external thread must stay valid through task retirement. With a thread-local allocator, the producer must also stay alive through retirement. The callback body can finish before its worker has released the closure.
     
   </dd>
 </div>
@@ -326,7 +326,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:46 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:00 UTC</small>
       </div>
     </div>
   </div>

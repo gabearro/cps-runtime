@@ -9,6 +9,7 @@ when not compileOption("gc", "atomicArc"):
 import std/[atomics, os, sysatomics]
 import cps/private/mpsc_queue
 import cps/private/mpsc_ring
+import cps/private/mpmc_ring
 import cps/private/chase_lev
 import cps/runtime
 import cps/eventloop
@@ -25,10 +26,16 @@ type CallbackMpscQueue = MpscQueue[CrossThreadCallback]
 var gMpscQ: CallbackMpscQueue
 var mpscTotalReceived: Atomic[int]
 
+proc countReceived() {.nimcall, gcsafe.} =
+  discard mpscTotalReceived.fetchAdd(1, moRelaxed)
+
 proc mpscProducer(args: (ptr CallbackMpscQueue, int)) {.thread.} =
   let q = args[0]
   for i in 0 ..< MpscItemsPerProducer:
-    var cb: CrossThreadCallback = proc() {.closure, gcsafe.} = discard
+    # Let each producer exit as soon as its final node is linked.
+    # A top-level function carries no sender-owned closure environment.
+    var cb: CrossThreadCallback = countReceived
+    doAssert rawEnv(cb) == nil
     let node = allocNode(cb)
     enqueue(q[], node)
 
@@ -49,8 +56,9 @@ proc testMpscQueue() =
   while received < expected:
     let node = dequeue(gMpscQ)
     if node != nil:
-      var cb {.used.} = takePayload(node)
+      let cb = takePayload(node)
       freeNode(node)
+      cb()
       inc received
       spinCount = 0
     else:
@@ -59,6 +67,7 @@ proc testMpscQueue() =
         sleep(0)  # yield to OS
         spinCount = 0
 
+  doAssert mpscTotalReceived.load(moRelaxed) == expected
   for i in 0 ..< MpscProducerCount:
     joinThread(threads[i])
 
@@ -170,7 +179,9 @@ proc testChaseLevDeque() =
   var pushed = 0
   for i in 1 .. ChaseLevTotalItems:  # Use 1-based to distinguish from default(0)
     var item = i
-    discard push(clDeque, item)
+    while not push(clDeque, item):
+      doAssert item == i
+      cpuRelax()
     inc pushed
     # When batch is full, drain the local deque before pushing more
     if pushed mod batchSize == 0:
@@ -210,6 +221,47 @@ proc testChaseLevDeque() =
   echo "PASS: Chase-Lev deque - " & $ChaseLevTotalItems & " items (owner=" &
     $ownerPopped & ", stolen=" & $totalStolen & ")"
 
+# Fill every slot and wrap repeatedly while thieves are still moving
+# earlier items. A lost item can leave a scheduled future pending forever.
+const WrapCount = ChaseLevCapacity * 24
+type Ticket = object
+  number, check: int
+var seen: array[WrapCount + 1, Atomic[bool]]
+var finishedPushing: Atomic[bool]
+
+proc takeTicket(q: ptr ChaseLevDeque[Ticket]) {.thread.} =
+  while true:
+    let ticket = q[].steal()
+    if ticket.number == 0:
+      if finishedPushing.load(moAcquire) and q[].isEmpty(): return
+      cpuRelax()
+    else:
+      doAssert ticket.number in 1 .. WrapCount
+      doAssert ticket.check == -ticket.number
+      doAssert not seen[ticket.number].exchange(true, moRelaxed)
+
+proc testDequeWrap() =
+  var q: ChaseLevDeque[Ticket]
+  q.initChaseLevDeque()
+  for i in 1 .. ChaseLevCapacity:
+    var ticket = Ticket(number: i, check: -i)
+    doAssert q.push(ticket)
+  var extra = Ticket(number: 1, check: -1)
+  doAssert not q.push(extra) and extra.number == 1
+  var thieves: array[3, Thread[ptr ChaseLevDeque[Ticket]]]
+  for t in mitems(thieves): createThread(t, takeTicket, addr q)
+  for i in ChaseLevCapacity + 1 .. WrapCount:
+    var ticket = Ticket(number: i, check: -i)
+    while not q.push(ticket):
+      doAssert ticket.number == i and ticket.check == -i
+      cpuRelax()
+  finishedPushing.store(true, moRelease)
+  for t in mitems(thieves): joinThread(t)
+  doAssert q.isEmpty()
+  for i in 1 .. WrapCount: doAssert seen[i].load(moRelaxed)
+  q.destroyChaseLevDeque()
+  echo "PASS: wrapped deque delivers each ticket exactly once"
+
 # ============================================================
 # Lock-free futures: racing addCallback vs complete
 # ============================================================
@@ -222,6 +274,7 @@ var futCallbacksFired: Atomic[int]
 type
   FutureTestArg = object
     futures: ptr UncheckedArray[CpsVoidFuture]
+    failures: ptr UncheckedArray[ref CatchableError]
     count: int
 
 proc futureCallbackAdder(arg: FutureTestArg) {.thread.} =
@@ -430,7 +483,7 @@ proc futureFailerThird(arg: FutureTestArg) {.thread.} =
   {.cast(gcsafe).}:
     for i in countup(1, arg.count - 1, 3):
       let fut = arg.futures[i]
-      fail(fut, newException(CatchableError, "boom"))
+      fail(fut, arg.failures[i])
 
 proc futureCancellerThird(arg: FutureTestArg) {.thread.} =
   {.cast(gcsafe).}:
@@ -447,7 +500,13 @@ proc testTerminalMixRace() =
     futures[i] = newCpsVoidFuture()
 
   let buf = cast[ptr UncheckedArray[CpsVoidFuture]](addr futures[0])
-  let arg = FutureTestArg(futures: buf, count: FutureTestCount)
+  # A user-provided exception retains its identity. Allocate the payload
+  # on the observing thread so its storage outlives the short-lived sender.
+  var failures: array[FutureTestCount, ref CatchableError]
+  for i in countup(1, FutureTestCount - 1, 3):
+    failures[i] = newException(CatchableError, "boom")
+  let arg = FutureTestArg(futures: buf, count: FutureTestCount,
+    failures: cast[ptr UncheckedArray[ref CatchableError]](addr failures[0]))
 
   var adders: array[FutureCallbackThreads, Thread[FutureTestArg]]
   for i in 0 ..< FutureCallbackThreads:
@@ -478,10 +537,17 @@ proc testTerminalMixRace() =
     of 0:
       assert not fut.hasError()
     of 1:
-      assert fut.hasError()
+      assert fut.hasError() and fut.getError() == failures[i]
       assert not fut.isCancelled()
     else:
-      assert fut.isCancelled()
+      assert fut.isCancelled() and fut.hasError()
+      let failure = fut.getError()
+      doAssert failure of CancellationError
+      try:
+        fut.read()
+        doAssert false
+      except CatchableError as e:
+        doAssert e == failure
   echo "PASS: addCallback vs complete/fail/cancel race"
 
 # ============================================================
@@ -603,6 +669,41 @@ proc testCallbackNodeLifecycleNoLeak() =
 testMpscQueue()
 testMpscRing()
 testChaseLevDeque()
+
+block testQuiescentDrain:
+  var ring: ChaseLevDeque[seq[int]]
+  ring.initChaseLevDeque()
+  defer: ring.destroyChaseLevDeque()
+  for i in 0 .. 2:
+    var payload = @[i]
+    var empty: seq[int]
+    doAssert ring.push(payload) and ring.push(empty)
+    ring.drainAll()
+    doAssert ring.isEmpty and ring.len == 0
+  echo "PASS: default values do not stop the work-stealing deque drain"
+
+block testConsumerTakesPayload:
+  var ring: MpmcRingQueue[seq[int]]
+  ring.initMpmcRingQueue(2)
+  defer: ring.deinitMpmcRingQueue()
+  var payload = @[1, 2, 3]
+  var received: seq[int]
+  for i in 0 .. 7:
+    payload[0] = i
+    doAssert ring.tryEnqueue(payload)
+    payload[0] = -1
+    when defined(nimAllocStats):
+      let before = getAllocStats()
+    doAssert ring.tryDequeue(received)
+    when defined(nimAllocStats):
+      let after = getAllocStats()
+      for key, value in fieldPairs(after - before):
+        when key == "allocCount": doAssert value == 0
+    doAssert received == @[i, 2, 3]
+    doAssert not ring.tryDequeue(received)
+  echo "PASS: bounded multi-consumer queue transfers the stored payload"
+
+testDequeWrap()
 testLockFreeFutures()
 testSignalWaitRace()
 testCallbackProducerExit()

@@ -37,6 +37,49 @@ proc testSteal() =
   sched.shutdownScheduler()
   echo "PASS: an idle worker considers every victim before parking"
 
+# The sparse reactor skips the opportunistic poll before a steal.
+# Keep the owner occupied until its peer drains the entire deque.
+const StolenJobs = 256
+var stealReady: Atomic[bool]
+var stolenJobsRun, firstProbe: Atomic[int]
+
+proc awaitBatch(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  if worker == 1: waitFor stealReady.load(moAcquire)
+
+proc sparselyRegistered(ctx: pointer, worker: int): bool {.nimcall, gcsafe.} =
+  false
+
+proc probeSteals(ctx: pointer, worker: int): bool {.nimcall, gcsafe.} =
+  if worker == 1 and firstProbe.load(moRelaxed) == 0:
+    firstProbe.store(stolenJobsRun.load(moRelaxed), moRelease)
+  false
+
+proc stolenStep() {.gcsafe.} =
+  doAssert currentWorkerId == 1
+  if stolenJobsRun.fetchAdd(1, moAcquireRelease) == 0:
+    # Exceed the time slice even with a large configured task quantum.
+    sleep(1)
+
+proc offerBatch(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let sched {.cursor.} = cast[Scheduler](ctx)
+    for i in 0 ..< StolenJobs:
+      sched.schedule(stolenStep)
+    stealReady.store(true, moRelease)
+    waitFor stolenJobsRun.load(moAcquire) == StolenJobs
+
+proc testStealProgress() =
+  let rt = newCurrentThreadRuntime()
+  let sched = newScheduler(rt, 2, reactorSetup = awaitBatch,
+    reactorShouldDrain = sparselyRegistered, reactorPollNow = probeSteals,
+    pinWorkers = false)
+  doAssert sched.schedulePinnedCall(0, offerBatch, cast[pointer](sched))
+  waitFor stolenJobsRun.load(moAcquire) == StolenJobs
+  sched.shutdownScheduler()
+  doAssert firstProbe.load(moAcquire) in 1 .. 8,
+    "the worker must check its reactor while stealing"
+  echo "PASS: a stream of stolen tasks still yields to a sparse reactor"
+
 var ownersReady, sent, callbacks, localRuns: Atomic[int]
 
 proc rendezvous() {.gcsafe.} =
@@ -147,6 +190,7 @@ proc testReactorShutdown() =
 
 when isMainModule:
   testSteal()
+  testStealProgress()
   testRemoteRelease()
   testCpuProgress()
   testShutdown()

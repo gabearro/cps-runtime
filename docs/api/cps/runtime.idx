@@ -1,192 +1,203 @@
 nimTitle	runtime	cps/runtime.html	module cps/runtime		0
-nim	CancellationError	cps/runtime.html#CancellationError	object CancellationError		28
-nim	CpsContractError	cps/runtime.html#CpsContractError	object CpsContractError		31
-nim	fpSharedSafe	cps/runtime.html#fpSharedSafe	FuturePerfMode.fpSharedSafe		34
-nim	fpLocalFast	cps/runtime.html#fpLocalFast	FuturePerfMode.fpLocalFast		34
-nim	FuturePerfMode	cps/runtime.html#FuturePerfMode	enum FuturePerfMode		34
-nim	csRunning	cps/runtime.html#csRunning	ContinuationState.csRunning		38
-nim	csSuspended	cps/runtime.html#csSuspended	ContinuationState.csSuspended		38
-nim	csFinished	cps/runtime.html#csFinished	ContinuationState.csFinished		38
-nim	csError	cps/runtime.html#csError	ContinuationState.csError		38
-nim	ContinuationState	cps/runtime.html#ContinuationState	enum ContinuationState		38
-nim	PermitSource	cps/runtime.html#PermitSource	type PermitSource		44
-nim	Continuation	cps/runtime.html#Continuation	type Continuation		49
-nim	rfCurrentThread	cps/runtime.html#rfCurrentThread	RuntimeFlavor.rfCurrentThread		58
-nim	rfMultiThread	cps/runtime.html#rfMultiThread	RuntimeFlavor.rfMultiThread		58
-nim	RuntimeFlavor	cps/runtime.html#RuntimeFlavor	enum RuntimeFlavor		58
-nim	RuntimeConfig	cps/runtime.html#RuntimeConfig	object RuntimeConfig		62
-nim	CpsRuntime	cps/runtime.html#CpsRuntime	type CpsRuntime		70
-nim	RuntimeHandle	cps/runtime.html#RuntimeHandle	object RuntimeHandle		97
-nim	RuntimeGuard	cps/runtime.html#RuntimeGuard	object RuntimeGuard		102
-nim	RuntimeAffinityError	cps/runtime.html#RuntimeAffinityError	object RuntimeAffinityError		107
-nim	Trampoline	cps/runtime.html#Trampoline	object Trampoline		110
-nim	CpsFuture	cps/runtime.html#CpsFuture	type CpsFuture		125
-nim	CpsVoidFuture	cps/runtime.html#CpsVoidFuture	type CpsVoidFuture		152
-nim	MainReactorCallbackWorker	cps/runtime.html#MainReactorCallbackWorker	const MainReactorCallbackWorker		186
-nim	RuntimeStats	cps/runtime.html#RuntimeStats	object RuntimeStats		191
-nim	ensureShared	cps/runtime.html#ensureShared,CpsFuture[T]	proc ensureShared[T](fut: CpsFuture[T])		209
-nim	ensureShared	cps/runtime.html#ensureShared,CpsVoidFuture	proc ensureShared(fut: CpsVoidFuture)		211
-nim	complete	cps/runtime.html#complete,CpsFuture[T],T	proc complete[T](fut: CpsFuture[T]; val: T)		213
-nim	complete	cps/runtime.html#complete,CpsVoidFuture	proc complete(fut: CpsVoidFuture)		215
-nim	completeTransferred	cps/runtime.html#completeTransferred,CpsFuture[T],sinkT	proc completeTransferred[T](fut: CpsFuture[T]; valArg: sink T)		217
-nim	fail	cps/runtime.html#fail,CpsFuture[T],ref.CatchableError	proc fail[T](fut: CpsFuture[T]; err: ref CatchableError)		219
-nim	fail	cps/runtime.html#fail,CpsVoidFuture,ref.CatchableError	proc fail(fut: CpsVoidFuture; err: ref CatchableError)		221
-nim	failTransferred	cps/runtime.html#failTransferred,CpsFuture[T],	proc failTransferred[T](fut: CpsFuture[T]; errArg: sink ref CatchableError)		223
-nim	failTransferred	cps/runtime.html#failTransferred,CpsVoidFuture,	proc failTransferred(fut: CpsVoidFuture; errArg: sink ref CatchableError)		225
-nim	getRuntimeStats	cps/runtime.html#getRuntimeStats	proc getRuntimeStats(): RuntimeStats		244
-nim	resetRuntimeStats	cps/runtime.html#resetRuntimeStats	proc resetRuntimeStats()		259
-nim	currentSchedulerPtr	cps/runtime.html#currentSchedulerPtr	var currentSchedulerPtr		289
-nim	currentEventLoopPtr	cps/runtime.html#currentEventLoopPtr	var currentEventLoopPtr		290
-nim	currentEventLoopRuntimePtr	cps/runtime.html#currentEventLoopRuntimePtr	var currentEventLoopRuntimePtr		291
-nim	currentIoShardId	cps/runtime.html#currentIoShardId	var currentIoShardId		292
-nim	mtModeEnabled	cps/runtime.html#mtModeEnabled	var mtModeEnabled		294
-nim	mtDispatcher	cps/runtime.html#mtDispatcher	var mtDispatcher		295
-nim	mtCallbackDispatcher	cps/runtime.html#mtCallbackDispatcher	var mtCallbackDispatcher		296
-nim	mtYieldDispatcher	cps/runtime.html#mtYieldDispatcher	var mtYieldDispatcher		297
-nim	mtWakeReactor	cps/runtime.html#mtWakeReactor	var mtWakeReactor		298
-nim	isSchedulerWorker	cps/runtime.html#isSchedulerWorker	var isSchedulerWorker		299
-nim	currentWorkerId	cps/runtime.html#currentWorkerId	var currentWorkerId		300
-nim	isReactorThread	cps/runtime.html#isReactorThread	var isReactorThread		301
-nim	currentThreadIdentity	cps/runtime.html#currentThreadIdentity	proc currentThreadIdentity(): pointer		303
-nim	bindCurrentEventLoop	cps/runtime.html#bindCurrentEventLoop,CpsRuntime,pointer,int	proc bindCurrentEventLoop(rt: CpsRuntime; loopPtr: pointer; shardId: int)		307
-nim	clearCurrentEventLoop	cps/runtime.html#clearCurrentEventLoop	proc clearCurrentEventLoop()		314
-nim	defaultRuntimeConfig	cps/runtime.html#defaultRuntimeConfig	proc defaultRuntimeConfig(): RuntimeConfig		353
-nim	toHandle	cps/runtime.html#toHandle,CpsRuntime	proc toHandle(rt: CpsRuntime): RuntimeHandle		364
-nim	isNil	cps/runtime.html#isNil,RuntimeHandle	proc isNil(h: RuntimeHandle): bool		368
-nim	runtimeId	cps/runtime.html#runtimeId,RuntimeHandle	proc runtimeId(h: RuntimeHandle): int64		372
-nim	runtimeFlavor	cps/runtime.html#runtimeFlavor,RuntimeHandle	proc runtimeFlavor(h: RuntimeHandle): RuntimeFlavor		376
-nim	setCurrentRuntime	cps/runtime.html#setCurrentRuntime,CpsRuntime	proc setCurrentRuntime(rt: CpsRuntime)		380
-nim	setCurrentRuntimeBorrowed	cps/runtime.html#setCurrentRuntimeBorrowed,CpsRuntime	proc setCurrentRuntimeBorrowed(rt: CpsRuntime)		395
-nim	tryCurrentRuntime	cps/runtime.html#tryCurrentRuntime	proc tryCurrentRuntime(): RuntimeHandle		402
-nim	newCurrentThreadRuntime	cps/runtime.html#newCurrentThreadRuntime	proc newCurrentThreadRuntime(): CpsRuntime		406
-nim	registerMtRuntimeFactory	cps/runtime.html#registerMtRuntimeFactory,MtRuntimeFactoryProc	proc registerMtRuntimeFactory(factory: MtRuntimeFactoryProc)		431
-nim	newMultiThreadRuntime	cps/runtime.html#newMultiThreadRuntime,int,int,int,int,bool	proc newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n                      maxSchedulerQueue: int = DefaultSchedulerQueueCap;\n                      maxBlockingQueue: int = DefaultBlockingQueueCap;\n                      pinWorkers: bool = true): CpsRuntime		435
-nim	newRuntime	cps/runtime.html#newRuntime,RuntimeConfig	proc newRuntime(config: RuntimeConfig): CpsRuntime		453
-nim	setMainRuntime	cps/runtime.html#setMainRuntime,CpsRuntime	proc setMainRuntime(rt: CpsRuntime)		485
-nim	mainRuntime	cps/runtime.html#mainRuntime	proc mainRuntime(): RuntimeHandle		500
-nim	currentRuntime	cps/runtime.html#currentRuntime	proc currentRuntime(): RuntimeHandle		504
-nim	currentRuntimePointer	cps/runtime.html#currentRuntimePointer	proc currentRuntimePointer(): pointer		515
-nim	deferCurrentWorker	cps/runtime.html#deferCurrentWorker,sinkproc)	proc deferCurrentWorker(cbArg: sink proc () {.closure.}): bool		525
-nim	setLocalFutureDefault	cps/runtime.html#setLocalFutureDefault,bool	proc setLocalFutureDefault(enabled: bool)		539
-nim	localFutureDefaultEnabled	cps/runtime.html#localFutureDefaultEnabled	proc localFutureDefaultEnabled(): bool		546
-nim	enter	cps/runtime.html#enter,RuntimeHandle	proc enter(handle: RuntimeHandle): RuntimeGuard		550
-nim	leave	cps/runtime.html#leave,RuntimeGuard	proc leave(guard: var RuntimeGuard)		558
-nim	withRuntime	cps/runtime.html#withRuntime.t,RuntimeHandle,untyped	template withRuntime(handle: RuntimeHandle; body: untyped): untyped		565
-nim	runCpsWaitEnter	cps/runtime.html#runCpsWaitEnter,CpsRuntime	proc runCpsWaitEnter(rt: CpsRuntime)		587
-nim	runCpsWaitLeave	cps/runtime.html#runCpsWaitLeave,CpsRuntime	proc runCpsWaitLeave(rt: CpsRuntime)		593
-nim	runCpsWaitEnter	cps/runtime.html#runCpsWaitEnter	proc runCpsWaitEnter()		598
-nim	runCpsWaitLeave	cps/runtime.html#runCpsWaitLeave	proc runCpsWaitLeave()		603
-nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsRuntime,CpsFuture[T]	proc waitRunCpsSignal[T](rt: CpsRuntime; fut: CpsFuture[T])		608
-nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsRuntime,CpsVoidFuture	proc waitRunCpsSignal(rt: CpsRuntime; fut: CpsVoidFuture)		630
-nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsFuture[T]	proc waitRunCpsSignal[T](fut: CpsFuture[T])		652
-nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsVoidFuture	proc waitRunCpsSignal(fut: CpsVoidFuture)		658
-nim	newContinuation	cps/runtime.html#newContinuation,typedesc[Continuation],proc(sinkContinuation)	proc newContinuation(T: typedesc[Continuation];\n                fn: proc (c: sink Continuation): Continuation {.nimcall.}): T:type		668
-nim	pass	cps/runtime.html#pass,sinkContinuation	proc pass(c: sink Continuation): Continuation		676
-nim	halt	cps/runtime.html#halt,sinkContinuation	proc halt(c: sink Continuation): Continuation		680
-nim	suspend	cps/runtime.html#suspend,sinkContinuation	proc suspend(c: sink Continuation): Continuation		686
-nim	fail	cps/runtime.html#fail,sinkContinuation,ref.CatchableError	proc fail(c: sink Continuation; err: ref CatchableError): Continuation		692
-nim	isRunning	cps/runtime.html#isRunning,Continuation	proc isRunning(c: Continuation): bool		698
-nim	isFinished	cps/runtime.html#isFinished,Continuation	proc isFinished(c: Continuation): bool		702
-nim	isSuspended	cps/runtime.html#isSuspended,Continuation	proc isSuspended(c: Continuation): bool		706
-nim	initTrampoline	cps/runtime.html#initTrampoline,sinkContinuation	proc initTrampoline(c: sink Continuation): Trampoline		714
-nim	bounce	cps/runtime.html#bounce,Trampoline	proc bounce(t: var Trampoline): bool		718
-nim	run	cps/runtime.html#run,sinkContinuation	proc run(c: sink Continuation): Continuation		730
-nim	runUntilSuspend	cps/runtime.html#runUntilSuspend,sinkContinuation	proc runUntilSuspend(c: sink Continuation): Continuation		758
-nim	isLocalFast	cps/runtime.html#isLocalFast,CpsFuture[T]	proc isLocalFast[T](fut: CpsFuture[T]): bool		870
-nim	isLocalFast	cps/runtime.html#isLocalFast,CpsVoidFuture	proc isLocalFast(fut: CpsVoidFuture): bool		874
-nim	isSharedSafe	cps/runtime.html#isSharedSafe,CpsFuture[T]	proc isSharedSafe[T](fut: CpsFuture[T]): bool		878
-nim	isSharedSafe	cps/runtime.html#isSharedSafe,CpsVoidFuture	proc isSharedSafe(fut: CpsVoidFuture): bool		882
-nim	newCpsFuture	cps/runtime.html#newCpsFuture	proc newCpsFuture[T](): CpsFuture[T]		886
-nim	newCpsVoidFuture	cps/runtime.html#newCpsVoidFuture	proc newCpsVoidFuture(): CpsVoidFuture		903
-nim	newLocalCpsFuture	cps/runtime.html#newLocalCpsFuture	proc newLocalCpsFuture[T](): CpsFuture[T]		920
-nim	newLocalCpsVoidFuture	cps/runtime.html#newLocalCpsVoidFuture	proc newLocalCpsVoidFuture(): CpsVoidFuture		935
-nim	completedLocalFuture	cps/runtime.html#completedLocalFuture,T	proc completedLocalFuture[T](val: T): CpsFuture[T]		950
-nim	completedLocalVoidFuture	cps/runtime.html#completedLocalVoidFuture	proc completedLocalVoidFuture(): CpsVoidFuture		955
-nim	failedLocalFuture	cps/runtime.html#failedLocalFuture,ref.CatchableError	proc failedLocalFuture[T](err: ref CatchableError): CpsFuture[T]		960
-nim	failedLocalVoidFuture	cps/runtime.html#failedLocalVoidFuture,ref.CatchableError	proc failedLocalVoidFuture(err: ref CatchableError): CpsVoidFuture		965
-nim	completedFuture	cps/runtime.html#completedFuture,T	proc completedFuture[T](val: T): CpsFuture[T]		970
-nim	completedVoidFuture	cps/runtime.html#completedVoidFuture	proc completedVoidFuture(): CpsVoidFuture		984
-nim	cachedCompletedVoidFuture	cps/runtime.html#cachedCompletedVoidFuture	proc cachedCompletedVoidFuture(): CpsVoidFuture		998
-nim	failedFuture	cps/runtime.html#failedFuture,ref.CatchableError	proc failedFuture[T](err: ref CatchableError): CpsFuture[T]		1006
-nim	failedVoidFuture	cps/runtime.html#failedVoidFuture,ref.CatchableError	proc failedVoidFuture(err: ref CatchableError): CpsVoidFuture		1019
-nim	finished	cps/runtime.html#finished,CpsFuture[T]	proc finished[T](fut: CpsFuture[T]): bool		1032
-nim	finished	cps/runtime.html#finished,CpsVoidFuture	proc finished(fut: CpsVoidFuture): bool		1039
-nim	futureRuntime	cps/runtime.html#futureRuntime,CpsFuture[T]	proc futureRuntime[T](fut: CpsFuture[T]): RuntimeHandle		1052
-nim	futureRuntime	cps/runtime.html#futureRuntime,CpsVoidFuture	proc futureRuntime(fut: CpsVoidFuture): RuntimeHandle		1056
-nim	bindFutureRuntime	cps/runtime.html#bindFutureRuntime,CpsFuture[T],RuntimeHandle	proc bindFutureRuntime[T](fut: CpsFuture[T]; handle: RuntimeHandle)		1060
-nim	bindFutureRuntime	cps/runtime.html#bindFutureRuntime,CpsVoidFuture,RuntimeHandle	proc bindFutureRuntime(fut: CpsVoidFuture; handle: RuntimeHandle)		1068
-nim	setFutureRootContinuation	cps/runtime.html#setFutureRootContinuation,CpsFuture[T],Continuation	proc setFutureRootContinuation[T](fut: CpsFuture[T]; c: Continuation)		1076
-nim	setFutureRootContinuation	cps/runtime.html#setFutureRootContinuation,CpsVoidFuture,Continuation	proc setFutureRootContinuation(fut: CpsVoidFuture; c: Continuation)		1082
-nim	pinFutureRuntime	cps/runtime.html#pinFutureRuntime,CpsFuture[T]	proc pinFutureRuntime[T](fut: CpsFuture[T])		1088
-nim	pinFutureRuntime	cps/runtime.html#pinFutureRuntime,CpsVoidFuture	proc pinFutureRuntime(fut: CpsVoidFuture)		1106
-nim	isRuntimePinned	cps/runtime.html#isRuntimePinned,CpsFuture[T]	proc isRuntimePinned[T](fut: CpsFuture[T]): bool		1124
-nim	isRuntimePinned	cps/runtime.html#isRuntimePinned,CpsVoidFuture	proc isRuntimePinned(fut: CpsVoidFuture): bool		1128
-nim	pinFutureWaitWorker	cps/runtime.html#pinFutureWaitWorker,CpsFuture[T]	proc pinFutureWaitWorker[T](fut: CpsFuture[T])		1132
-nim	pinFutureWaitWorker	cps/runtime.html#pinFutureWaitWorker,CpsVoidFuture	proc pinFutureWaitWorker(fut: CpsVoidFuture)		1137
-nim	tryMigrateTo	cps/runtime.html#tryMigrateTo,CpsFuture[T],RuntimeHandle	proc tryMigrateTo[T](fut: CpsFuture[T]; handle: RuntimeHandle): bool		1142
-nim	tryMigrateTo	cps/runtime.html#tryMigrateTo,CpsVoidFuture,RuntimeHandle	proc tryMigrateTo(fut: CpsVoidFuture; handle: RuntimeHandle): bool		1156
-nim	migrateTo	cps/runtime.html#migrateTo,CpsFuture[T],RuntimeHandle	proc migrateTo[T](fut: CpsFuture[T]; handle: RuntimeHandle)		1170
-nim	migrateTo	cps/runtime.html#migrateTo,CpsVoidFuture,RuntimeHandle	proc migrateTo(fut: CpsVoidFuture; handle: RuntimeHandle)		1177
-nim	tryClaimHandoff	cps/runtime.html#tryClaimHandoff,F	proc tryClaimHandoff[F: CpsFuture | CpsVoidFuture](fut: F): bool		1419
-nim	completeHandoff	cps/runtime.html#completeHandoff,CpsVoidFuture	proc completeHandoff(fut: CpsVoidFuture)		1444
-nim	grantPermit	cps/runtime.html#grantPermit,CpsVoidFuture,PermitSource	proc grantPermit(fut: CpsVoidFuture; source: PermitSource)		1449
-nim	preparePermitResume	cps/runtime.html#preparePermitResume,Continuation,CpsVoidFuture	proc preparePermitResume(c: Continuation; fut: CpsVoidFuture)		1455
-nim	acceptResumePermit	cps/runtime.html#acceptResumePermit,Continuation	proc acceptResumePermit(c: Continuation)		1464
-nim	abandonResumePermit	cps/runtime.html#abandonResumePermit,Continuation	proc abandonResumePermit(c: Continuation)		1487
-nim	completeHandoff	cps/runtime.html#completeHandoff,CpsFuture[T],sinkT	proc completeHandoff[T](fut: CpsFuture[T]; val: sink T)		1492
-nim	hasError	cps/runtime.html#hasError,CpsFuture[T]	proc hasError[T](fut: CpsFuture[T]): bool		1675
-nim	hasError	cps/runtime.html#hasError,CpsVoidFuture	proc hasError(fut: CpsVoidFuture): bool		1681
-nim	getError	cps/runtime.html#getError,CpsFuture[T]	proc getError[T](fut: CpsFuture[T]): ref CatchableError		1687
-nim	getError	cps/runtime.html#getError,CpsVoidFuture	proc getError(fut: CpsVoidFuture): ref CatchableError		1693
-nim	readBorrowed	cps/runtime.html#readBorrowed,CpsFuture[T]	proc readBorrowed[T](fut: CpsFuture[T]): lent T		1699
-nim	read	cps/runtime.html#read,CpsFuture[T]	proc read[T](fut: CpsFuture[T]): T		1715
-nim	read	cps/runtime.html#read,CpsVoidFuture	proc read(fut: CpsVoidFuture)		1719
-nim	addCallbackOn	cps/runtime.html#addCallbackOn,CpsFuture[T],RuntimeHandle,sinkproc)	proc addCallbackOn[T](fut: CpsFuture[T]; rt: RuntimeHandle;\n                 cb: sink proc () {.closure.})		1960
-nim	addCallbackOn	cps/runtime.html#addCallbackOn,CpsVoidFuture,RuntimeHandle,sinkproc)	proc addCallbackOn(fut: CpsVoidFuture; rt: RuntimeHandle; cb: sink proc () {.closure.})		1965
-nim	addCallback	cps/runtime.html#addCallback,CpsFuture[T],sinkproc)	proc addCallback[T](fut: CpsFuture[T]; cb: sink proc () {.closure.})		1970
-nim	addCallback	cps/runtime.html#addCallback,CpsVoidFuture,sinkproc)	proc addCallback(fut: CpsVoidFuture; cb: sink proc () {.closure.})		1976
-nim	detachSignalCallback	cps/runtime.html#detachSignalCallback,CpsVoidFuture,proc)	proc detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})		1982
-nim	addFailureCallback	cps/runtime.html#addFailureCallback,F,sinkproc)	proc addFailureCallback[F: CpsFuture | CpsVoidFuture](fut: F;\n    cb: sink proc () {.closure.})		2032
-nim	isCancelled	cps/runtime.html#isCancelled,CpsFuture[T]	proc isCancelled[T](fut: CpsFuture[T]): bool		2100
-nim	isCancelled	cps/runtime.html#isCancelled,CpsVoidFuture	proc isCancelled(fut: CpsVoidFuture): bool		2107
-nim	linkCancellationSource	cps/runtime.html#linkCancellationSource,F,F	proc linkCancellationSource[F: CpsFuture | CpsVoidFuture](wrapper, source: F)		2114
-nim	cancel	cps/runtime.html#cancel,CpsFuture[T]	proc cancel[T](fut: CpsFuture[T])		2176
-nim	completeFrom	cps/runtime.html#completeFrom,CpsFuture[T],CpsFuture[T]	proc completeFrom[T](dest, source: CpsFuture[T])		2197
-nim	cancel	cps/runtime.html#cancel,CpsVoidFuture	proc cancel(fut: CpsVoidFuture)		2225
-nim	AtomicCounter	cps/runtime.html#AtomicCounter	object AtomicCounter		2237
-nim	newAtomicCounter	cps/runtime.html#newAtomicCounter,int	proc newAtomicCounter(initial: int): ptr AtomicCounter		2241
-nim	freeAtomicCounter	cps/runtime.html#freeAtomicCounter,ptr.AtomicCounter	proc freeAtomicCounter(c: ptr AtomicCounter)		2247
-nim	setContinuation	cps/runtime.html#setContinuation.t,Continuation,untyped	template setContinuation(env: Continuation; nextFn: untyped)		2255
-nim	race	cps/runtime.html#race,varargs[CpsFuture[T]]	proc race[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]		2273
-nim	race	cps/runtime.html#race,varargs[CpsVoidFuture]	proc race(futures: varargs[CpsVoidFuture]): CpsVoidFuture		2309
-nim	select	cps/runtime.html#select,varargs[CpsFuture[T]]	proc select[T](futures: varargs[CpsFuture[T]]): CpsFuture[tuple[index: int, value: T]]		2341
-nim	raceCancel	cps/runtime.html#raceCancel,varargs[CpsFuture[T]]	proc raceCancel[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]		2374
-nim	raceCancel	cps/runtime.html#raceCancel,varargs[CpsVoidFuture]	proc raceCancel(futures: varargs[CpsVoidFuture]): CpsVoidFuture		2421
-nimgrp	fail	cps/runtime.html#fail-procs-all	proc		219
-nimgrp	setfuturerootcontinuation	cps/runtime.html#setFutureRootContinuation-procs-all	proc		1076
-nimgrp	ensureshared	cps/runtime.html#ensureShared-procs-all	proc		209
-nimgrp	isruntimepinned	cps/runtime.html#isRuntimePinned-procs-all	proc		1124
-nimgrp	migrateto	cps/runtime.html#migrateTo-procs-all	proc		1170
-nimgrp	pinfutureruntime	cps/runtime.html#pinFutureRuntime-procs-all	proc		1088
-nimgrp	complete	cps/runtime.html#complete-procs-all	proc		213
-nimgrp	futureruntime	cps/runtime.html#futureRuntime-procs-all	proc		1052
-nimgrp	issharedsafe	cps/runtime.html#isSharedSafe-procs-all	proc		878
-nimgrp	bindfutureruntime	cps/runtime.html#bindFutureRuntime-procs-all	proc		1060
-nimgrp	haserror	cps/runtime.html#hasError-procs-all	proc		1675
-nimgrp	cancel	cps/runtime.html#cancel-procs-all	proc		2176
-nimgrp	geterror	cps/runtime.html#getError-procs-all	proc		1687
-nimgrp	race	cps/runtime.html#race-procs-all	proc		2273
-nimgrp	completehandoff	cps/runtime.html#completeHandoff-procs-all	proc		1444
-nimgrp	waitruncpssignal	cps/runtime.html#waitRunCpsSignal-procs-all	proc		608
-nimgrp	trymigrateto	cps/runtime.html#tryMigrateTo-procs-all	proc		1142
-nimgrp	racecancel	cps/runtime.html#raceCancel-procs-all	proc		2374
-nimgrp	islocalfast	cps/runtime.html#isLocalFast-procs-all	proc		870
-nimgrp	addcallbackon	cps/runtime.html#addCallbackOn-procs-all	proc		1960
-nimgrp	addcallback	cps/runtime.html#addCallback-procs-all	proc		1970
-nimgrp	pinfuturewaitworker	cps/runtime.html#pinFutureWaitWorker-procs-all	proc		1132
-nimgrp	failtransferred	cps/runtime.html#failTransferred-procs-all	proc		223
-nimgrp	runcpswaitleave	cps/runtime.html#runCpsWaitLeave-procs-all	proc		593
-nimgrp	runcpswaitenter	cps/runtime.html#runCpsWaitEnter-procs-all	proc		587
-nimgrp	finished	cps/runtime.html#finished-procs-all	proc		1032
-nimgrp	read	cps/runtime.html#read-procs-all	proc		1715
-nimgrp	iscancelled	cps/runtime.html#isCancelled-procs-all	proc		2100
+nim	cpsAwaitVia	cps/runtime.html#cpsAwaitVia.t,typed	template cpsAwaitVia(adapter: typed)		22
+nim	CancellationError	cps/runtime.html#CancellationError	object CancellationError		34
+nim	CpsContractError	cps/runtime.html#CpsContractError	object CpsContractError		37
+nim	fpSharedSafe	cps/runtime.html#fpSharedSafe	FuturePerfMode.fpSharedSafe		40
+nim	fpLocalFast	cps/runtime.html#fpLocalFast	FuturePerfMode.fpLocalFast		40
+nim	FuturePerfMode	cps/runtime.html#FuturePerfMode	enum FuturePerfMode		40
+nim	csRunning	cps/runtime.html#csRunning	ContinuationState.csRunning		44
+nim	csSuspended	cps/runtime.html#csSuspended	ContinuationState.csSuspended		44
+nim	csFinished	cps/runtime.html#csFinished	ContinuationState.csFinished		44
+nim	csError	cps/runtime.html#csError	ContinuationState.csError		44
+nim	ContinuationState	cps/runtime.html#ContinuationState	enum ContinuationState		44
+nim	PermitSource	cps/runtime.html#PermitSource	type PermitSource		50
+nim	Continuation	cps/runtime.html#Continuation	type Continuation		55
+nim	rfCurrentThread	cps/runtime.html#rfCurrentThread	RuntimeFlavor.rfCurrentThread		64
+nim	rfMultiThread	cps/runtime.html#rfMultiThread	RuntimeFlavor.rfMultiThread		64
+nim	RuntimeFlavor	cps/runtime.html#RuntimeFlavor	enum RuntimeFlavor		64
+nim	RuntimeConfig	cps/runtime.html#RuntimeConfig	object RuntimeConfig		68
+nim	CpsRuntime	cps/runtime.html#CpsRuntime	type CpsRuntime		76
+nim	RuntimeHandle	cps/runtime.html#RuntimeHandle	object RuntimeHandle		110
+nim	RuntimeGuard	cps/runtime.html#RuntimeGuard	object RuntimeGuard		115
+nim	RuntimeAffinityError	cps/runtime.html#RuntimeAffinityError	object RuntimeAffinityError		120
+nim	Trampoline	cps/runtime.html#Trampoline	object Trampoline		123
+nim	CpsFuture	cps/runtime.html#CpsFuture	type CpsFuture		142
+nim	CpsVoidFuture	cps/runtime.html#CpsVoidFuture	type CpsVoidFuture		170
+nim	MainReactorCallbackWorker	cps/runtime.html#MainReactorCallbackWorker	const MainReactorCallbackWorker		216
+nim	RuntimeStats	cps/runtime.html#RuntimeStats	object RuntimeStats		221
+nim	ensureShared	cps/runtime.html#ensureShared,CpsFuture[T]	proc ensureShared[T](fut: CpsFuture[T])		239
+nim	ensureShared	cps/runtime.html#ensureShared,CpsVoidFuture	proc ensureShared(fut: CpsVoidFuture)		241
+nim	complete	cps/runtime.html#complete,CpsFuture[T],T	proc complete[T](fut: CpsFuture[T]; val: T)		243
+nim	complete	cps/runtime.html#complete,CpsVoidFuture	proc complete(fut: CpsVoidFuture)		245
+nim	completeTransferred	cps/runtime.html#completeTransferred,CpsFuture[T],sinkT	proc completeTransferred[T](fut: CpsFuture[T]; valArg: sink T)		247
+nim	fail	cps/runtime.html#fail,CpsFuture[T],ref.CatchableError	proc fail[T](fut: CpsFuture[T]; err: ref CatchableError)		249
+nim	fail	cps/runtime.html#fail,CpsVoidFuture,ref.CatchableError	proc fail(fut: CpsVoidFuture; err: ref CatchableError)		251
+nim	failTransferred	cps/runtime.html#failTransferred,CpsFuture[T],	proc failTransferred[T](fut: CpsFuture[T]; errArg: sink ref CatchableError)		253
+nim	failTransferred	cps/runtime.html#failTransferred,CpsVoidFuture,	proc failTransferred(fut: CpsVoidFuture; errArg: sink ref CatchableError)		255
+nim	getRuntimeStats	cps/runtime.html#getRuntimeStats	proc getRuntimeStats(): RuntimeStats		274
+nim	resetRuntimeStats	cps/runtime.html#resetRuntimeStats	proc resetRuntimeStats()		289
+nim	currentSchedulerPtr	cps/runtime.html#currentSchedulerPtr	var currentSchedulerPtr		319
+nim	currentEventLoopPtr	cps/runtime.html#currentEventLoopPtr	var currentEventLoopPtr		320
+nim	currentEventLoopRuntimePtr	cps/runtime.html#currentEventLoopRuntimePtr	var currentEventLoopRuntimePtr		321
+nim	currentIoShardId	cps/runtime.html#currentIoShardId	var currentIoShardId		322
+nim	mtModeEnabled	cps/runtime.html#mtModeEnabled	var mtModeEnabled		324
+nim	mtDispatcher	cps/runtime.html#mtDispatcher	var mtDispatcher		325
+nim	mtCallbackDispatcher	cps/runtime.html#mtCallbackDispatcher	var mtCallbackDispatcher		326
+nim	mtYieldDispatcher	cps/runtime.html#mtYieldDispatcher	var mtYieldDispatcher		327
+nim	mtWakeReactor	cps/runtime.html#mtWakeReactor	var mtWakeReactor		328
+nim	isSchedulerWorker	cps/runtime.html#isSchedulerWorker	var isSchedulerWorker		329
+nim	currentWorkerId	cps/runtime.html#currentWorkerId	var currentWorkerId		330
+nim	isReactorThread	cps/runtime.html#isReactorThread	var isReactorThread		331
+nim	currentThreadIdentity	cps/runtime.html#currentThreadIdentity	proc currentThreadIdentity(): pointer		333
+nim	bindCurrentEventLoop	cps/runtime.html#bindCurrentEventLoop,CpsRuntime,pointer,int	proc bindCurrentEventLoop(rt: CpsRuntime; loopPtr: pointer; shardId: int)		337
+nim	clearCurrentEventLoop	cps/runtime.html#clearCurrentEventLoop	proc clearCurrentEventLoop()		344
+nim	defaultRuntimeConfig	cps/runtime.html#defaultRuntimeConfig	proc defaultRuntimeConfig(): RuntimeConfig		383
+nim	toHandle	cps/runtime.html#toHandle,CpsRuntime	proc toHandle(rt: CpsRuntime): RuntimeHandle		394
+nim	isNil	cps/runtime.html#isNil,RuntimeHandle	proc isNil(h: RuntimeHandle): bool		398
+nim	runtimeId	cps/runtime.html#runtimeId,RuntimeHandle	proc runtimeId(h: RuntimeHandle): int64		402
+nim	runtimeFlavor	cps/runtime.html#runtimeFlavor,RuntimeHandle	proc runtimeFlavor(h: RuntimeHandle): RuntimeFlavor		406
+nim	setCurrentRuntime	cps/runtime.html#setCurrentRuntime,CpsRuntime	proc setCurrentRuntime(rt: CpsRuntime)		410
+nim	setCurrentRuntimeBorrowed	cps/runtime.html#setCurrentRuntimeBorrowed,CpsRuntime	proc setCurrentRuntimeBorrowed(rt: CpsRuntime)		425
+nim	tryCurrentRuntime	cps/runtime.html#tryCurrentRuntime	proc tryCurrentRuntime(): RuntimeHandle		432
+nim	newCurrentThreadRuntime	cps/runtime.html#newCurrentThreadRuntime	proc newCurrentThreadRuntime(): CpsRuntime		436
+nim	registerMtRuntimeFactory	cps/runtime.html#registerMtRuntimeFactory,MtRuntimeFactoryProc	proc registerMtRuntimeFactory(factory: MtRuntimeFactoryProc)		461
+nim	newMultiThreadRuntime	cps/runtime.html#newMultiThreadRuntime,int,int,int,int,bool	proc newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n                      maxSchedulerQueue: int = DefaultSchedulerQueueCap;\n                      maxBlockingQueue: int = DefaultBlockingQueueCap;\n                      pinWorkers: bool = true): CpsRuntime		465
+nim	newRuntime	cps/runtime.html#newRuntime,RuntimeConfig	proc newRuntime(config: RuntimeConfig): CpsRuntime		483
+nim	setMainRuntime	cps/runtime.html#setMainRuntime,CpsRuntime	proc setMainRuntime(rt: CpsRuntime)		515
+nim	mainRuntime	cps/runtime.html#mainRuntime	proc mainRuntime(): RuntimeHandle		530
+nim	currentRuntime	cps/runtime.html#currentRuntime	proc currentRuntime(): RuntimeHandle		534
+nim	currentRuntimePointer	cps/runtime.html#currentRuntimePointer	proc currentRuntimePointer(): pointer		545
+nim	deferCurrentWorker	cps/runtime.html#deferCurrentWorker,sinkproc)	proc deferCurrentWorker(cbArg: sink proc () {.closure.}): bool		555
+nim	setLocalFutureDefault	cps/runtime.html#setLocalFutureDefault,bool	proc setLocalFutureDefault(enabled: bool)		569
+nim	localFutureDefaultEnabled	cps/runtime.html#localFutureDefaultEnabled	proc localFutureDefaultEnabled(): bool		576
+nim	enter	cps/runtime.html#enter,RuntimeHandle	proc enter(handle: RuntimeHandle): RuntimeGuard		580
+nim	leave	cps/runtime.html#leave,RuntimeGuard	proc leave(guard: var RuntimeGuard)		588
+nim	withRuntime	cps/runtime.html#withRuntime.t,RuntimeHandle,untyped	template withRuntime(handle: RuntimeHandle; body: untyped): untyped		595
+nim	runCpsWaitEnter	cps/runtime.html#runCpsWaitEnter,CpsRuntime	proc runCpsWaitEnter(rt: CpsRuntime)		617
+nim	runCpsWaitLeave	cps/runtime.html#runCpsWaitLeave,CpsRuntime	proc runCpsWaitLeave(rt: CpsRuntime)		697
+nim	runCpsWaitEnter	cps/runtime.html#runCpsWaitEnter	proc runCpsWaitEnter()		702
+nim	runCpsWaitLeave	cps/runtime.html#runCpsWaitLeave	proc runCpsWaitLeave()		707
+nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsRuntime,CpsFuture[T]	proc waitRunCpsSignal[T](rt: CpsRuntime; fut: CpsFuture[T])		712
+nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsRuntime,CpsVoidFuture	proc waitRunCpsSignal(rt: CpsRuntime; fut: CpsVoidFuture)		734
+nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsFuture[T]	proc waitRunCpsSignal[T](fut: CpsFuture[T])		756
+nim	waitRunCpsSignal	cps/runtime.html#waitRunCpsSignal,CpsVoidFuture	proc waitRunCpsSignal(fut: CpsVoidFuture)		762
+nim	newContinuation	cps/runtime.html#newContinuation,typedesc[Continuation],proc(sinkContinuation)	proc newContinuation(T: typedesc[Continuation];\n                fn: proc (c: sink Continuation): Continuation {.nimcall.}): T:type		772
+nim	pass	cps/runtime.html#pass,sinkContinuation	proc pass(c: sink Continuation): Continuation		780
+nim	halt	cps/runtime.html#halt,sinkContinuation	proc halt(c: sink Continuation): Continuation		784
+nim	suspend	cps/runtime.html#suspend,sinkContinuation	proc suspend(c: sink Continuation): Continuation		790
+nim	fail	cps/runtime.html#fail,sinkContinuation,ref.CatchableError	proc fail(c: sink Continuation; err: ref CatchableError): Continuation		796
+nim	isRunning	cps/runtime.html#isRunning,Continuation	proc isRunning(c: Continuation): bool		802
+nim	isFinished	cps/runtime.html#isFinished,Continuation	proc isFinished(c: Continuation): bool		806
+nim	isSuspended	cps/runtime.html#isSuspended,Continuation	proc isSuspended(c: Continuation): bool		810
+nim	initTrampoline	cps/runtime.html#initTrampoline,sinkContinuation	proc initTrampoline(c: sink Continuation): Trampoline		818
+nim	bounce	cps/runtime.html#bounce,Trampoline	proc bounce(t: var Trampoline): bool		822
+nim	runInlineIfLocal	cps/runtime.html#runInlineIfLocal.t,Continuation,untyped	template runInlineIfLocal(frame: Continuation; body: untyped)		857
+nim	run	cps/runtime.html#run,sinkContinuation	proc run(c: sink Continuation): Continuation		867
+nim	runUntilSuspend	cps/runtime.html#runUntilSuspend,sinkContinuation	proc runUntilSuspend(c: sink Continuation): Continuation		882
+nim	isLocalFast	cps/runtime.html#isLocalFast,CpsFuture[T]	proc isLocalFast[T](fut: CpsFuture[T]): bool		961
+nim	isLocalFast	cps/runtime.html#isLocalFast,CpsVoidFuture	proc isLocalFast(fut: CpsVoidFuture): bool		965
+nim	isSharedSafe	cps/runtime.html#isSharedSafe,CpsFuture[T]	proc isSharedSafe[T](fut: CpsFuture[T]): bool		969
+nim	isSharedSafe	cps/runtime.html#isSharedSafe,CpsVoidFuture	proc isSharedSafe(fut: CpsVoidFuture): bool		973
+nim	newCpsFuture	cps/runtime.html#newCpsFuture	proc newCpsFuture[T](): CpsFuture[T]		977
+nim	newCpsVoidFuture	cps/runtime.html#newCpsVoidFuture	proc newCpsVoidFuture(): CpsVoidFuture		995
+nim	newLocalCpsFuture	cps/runtime.html#newLocalCpsFuture	proc newLocalCpsFuture[T](): CpsFuture[T]		1013
+nim	newLocalCpsVoidFuture	cps/runtime.html#newLocalCpsVoidFuture	proc newLocalCpsVoidFuture(): CpsVoidFuture		1028
+nim	completedLocalFuture	cps/runtime.html#completedLocalFuture,T	proc completedLocalFuture[T](val: T): CpsFuture[T]		1043
+nim	completedLocalVoidFuture	cps/runtime.html#completedLocalVoidFuture	proc completedLocalVoidFuture(): CpsVoidFuture		1048
+nim	failedLocalFuture	cps/runtime.html#failedLocalFuture,ref.CatchableError	proc failedLocalFuture[T](err: ref CatchableError): CpsFuture[T]		1053
+nim	failedLocalVoidFuture	cps/runtime.html#failedLocalVoidFuture,ref.CatchableError	proc failedLocalVoidFuture(err: ref CatchableError): CpsVoidFuture		1058
+nim	completedFutureOwned	cps/runtime.html#completedFutureOwned,sinkT	proc completedFutureOwned[T](val: sink T): CpsFuture[T]		1078
+nim	completedFuture	cps/runtime.html#completedFuture,T	proc completedFuture[T](val: T): CpsFuture[T]		1084
+nim	completedVoidFuture	cps/runtime.html#completedVoidFuture	proc completedVoidFuture(): CpsVoidFuture		1101
+nim	cachedCompletedVoidFuture	cps/runtime.html#cachedCompletedVoidFuture	proc cachedCompletedVoidFuture(): CpsVoidFuture		1136
+nim	cachedCompletedFuture	cps/runtime.html#cachedCompletedFuture,bool	proc cachedCompletedFuture(value: bool): CpsFuture[bool]		1141
+nim	failedFuture	cps/runtime.html#failedFuture,ref.CatchableError	proc failedFuture[T](err: ref CatchableError): CpsFuture[T]		1147
+nim	failedVoidFuture	cps/runtime.html#failedVoidFuture,ref.CatchableError	proc failedVoidFuture(err: ref CatchableError): CpsVoidFuture		1160
+nim	CpsPoll	cps/runtime.html#CpsPoll	object CpsPoll		1173
+nim	asFuture	cps/runtime.html#asFuture,sinkCpsPoll[T]	proc asFuture[T](outcome: sink CpsPoll[T]): CpsFuture[T]		1180
+nim	finished	cps/runtime.html#finished,CpsFuture[T]	proc finished[T](fut: CpsFuture[T]): bool		1186
+nim	finished	cps/runtime.html#finished,CpsVoidFuture	proc finished(fut: CpsVoidFuture): bool		1193
+nim	defineRunCheck	cps/runtime.html#defineRunCheck.t,untyped,typed	template defineRunCheck(name: untyped; output: typed)		1203
+nim	futureRuntime	cps/runtime.html#futureRuntime,CpsFuture[T]	proc futureRuntime[T](fut: CpsFuture[T]): RuntimeHandle		1224
+nim	futureRuntime	cps/runtime.html#futureRuntime,CpsVoidFuture	proc futureRuntime(fut: CpsVoidFuture): RuntimeHandle		1228
+nim	bindFutureRuntime	cps/runtime.html#bindFutureRuntime,CpsFuture[T],RuntimeHandle	proc bindFutureRuntime[T](fut: CpsFuture[T]; handle: RuntimeHandle)		1232
+nim	bindFutureRuntime	cps/runtime.html#bindFutureRuntime,CpsVoidFuture,RuntimeHandle	proc bindFutureRuntime(fut: CpsVoidFuture; handle: RuntimeHandle)		1240
+nim	setFutureRootContinuation	cps/runtime.html#setFutureRootContinuation,CpsFuture[T],Continuation	proc setFutureRootContinuation[T](fut: CpsFuture[T]; c: Continuation)		1248
+nim	setFutureRootContinuation	cps/runtime.html#setFutureRootContinuation,CpsVoidFuture,Continuation	proc setFutureRootContinuation(fut: CpsVoidFuture; c: Continuation)		1254
+nim	pinFutureRuntime	cps/runtime.html#pinFutureRuntime,CpsFuture[T]	proc pinFutureRuntime[T](fut: CpsFuture[T])		1260
+nim	pinFutureRuntime	cps/runtime.html#pinFutureRuntime,CpsVoidFuture	proc pinFutureRuntime(fut: CpsVoidFuture)		1278
+nim	isRuntimePinned	cps/runtime.html#isRuntimePinned,CpsFuture[T]	proc isRuntimePinned[T](fut: CpsFuture[T]): bool		1296
+nim	isRuntimePinned	cps/runtime.html#isRuntimePinned,CpsVoidFuture	proc isRuntimePinned(fut: CpsVoidFuture): bool		1300
+nim	pinFutureWaitWorker	cps/runtime.html#pinFutureWaitWorker,CpsFuture[T]	proc pinFutureWaitWorker[T](fut: CpsFuture[T])		1304
+nim	pinFutureWaitWorker	cps/runtime.html#pinFutureWaitWorker,CpsVoidFuture	proc pinFutureWaitWorker(fut: CpsVoidFuture)		1309
+nim	tryMigrateTo	cps/runtime.html#tryMigrateTo,CpsFuture[T],RuntimeHandle	proc tryMigrateTo[T](fut: CpsFuture[T]; handle: RuntimeHandle): bool		1314
+nim	tryMigrateTo	cps/runtime.html#tryMigrateTo,CpsVoidFuture,RuntimeHandle	proc tryMigrateTo(fut: CpsVoidFuture; handle: RuntimeHandle): bool		1328
+nim	migrateTo	cps/runtime.html#migrateTo,CpsFuture[T],RuntimeHandle	proc migrateTo[T](fut: CpsFuture[T]; handle: RuntimeHandle)		1342
+nim	migrateTo	cps/runtime.html#migrateTo,CpsVoidFuture,RuntimeHandle	proc migrateTo(fut: CpsVoidFuture; handle: RuntimeHandle)		1349
+nim	tryClaimHandoff	cps/runtime.html#tryClaimHandoff,F	proc tryClaimHandoff[F: CpsFuture | CpsVoidFuture](fut: F): bool		1604
+nim	completeHandoff	cps/runtime.html#completeHandoff,CpsVoidFuture	proc completeHandoff(fut: CpsVoidFuture)		1629
+nim	grantPermit	cps/runtime.html#grantPermit,CpsVoidFuture,PermitSource	proc grantPermit(fut: CpsVoidFuture; source: PermitSource)		1634
+nim	preparePermitResume	cps/runtime.html#preparePermitResume,Continuation,CpsVoidFuture	proc preparePermitResume(c: Continuation; fut: CpsVoidFuture)		1640
+nim	acceptResumePermit	cps/runtime.html#acceptResumePermit,Continuation	proc acceptResumePermit(c: Continuation)		1649
+nim	abandonResumePermit	cps/runtime.html#abandonResumePermit,Continuation	proc abandonResumePermit(c: Continuation)		1672
+nim	completeHandoff	cps/runtime.html#completeHandoff,CpsFuture[T],sinkT	proc completeHandoff[T](fut: CpsFuture[T]; val: sink T)		1683
+nim	completeOwned	cps/runtime.html#completeOwned,CpsFuture[T],sinkT	proc completeOwned[T](fut: CpsFuture[T]; val: sink T)		1781
+nim	hasError	cps/runtime.html#hasError,CpsFuture[T]	proc hasError[T](fut: CpsFuture[T]): bool		1905
+nim	hasError	cps/runtime.html#hasError,CpsVoidFuture	proc hasError(fut: CpsVoidFuture): bool		1909
+nim	getError	cps/runtime.html#getError,CpsFuture[T]	proc getError[T](fut: CpsFuture[T]): ref CatchableError		1913
+nim	getError	cps/runtime.html#getError,CpsVoidFuture	proc getError(fut: CpsVoidFuture): ref CatchableError		1917
+nim	readBorrowed	cps/runtime.html#readBorrowed,CpsFuture[T]	proc readBorrowed[T](fut: CpsFuture[T]): lent T		1933
+nim	read	cps/runtime.html#read,CpsFuture[T]	proc read[T](fut: CpsFuture[T]): T		1945
+nim	read	cps/runtime.html#read,CpsPoll[T]	proc read[T](outcome: CpsPoll[T]): T		1949
+nim	read	cps/runtime.html#read,CpsVoidFuture	proc read(fut: CpsVoidFuture)		1955
+nim	addCallbackOn	cps/runtime.html#addCallbackOn,CpsFuture[T],RuntimeHandle,sinkproc)	proc addCallbackOn[T](fut: CpsFuture[T]; rt: RuntimeHandle;\n                 cb: sink proc () {.closure.})		2114
+nim	addCallbackOn	cps/runtime.html#addCallbackOn,CpsVoidFuture,RuntimeHandle,sinkproc)	proc addCallbackOn(fut: CpsVoidFuture; rt: RuntimeHandle; cb: sink proc () {.closure.})		2119
+nim	addCallback	cps/runtime.html#addCallback,CpsFuture[T],sinkproc)	proc addCallback[T](fut: CpsFuture[T]; cb: sink proc () {.closure.})		2124
+nim	addCallback	cps/runtime.html#addCallback,CpsVoidFuture,sinkproc)	proc addCallback(fut: CpsVoidFuture; cb: sink proc () {.closure.})		2130
+nim	detachSignalCallback	cps/runtime.html#detachSignalCallback,CpsVoidFuture,proc)	proc detachSignalCallback(signal: CpsVoidFuture; cb: proc () {.closure.})		2212
+nim	addFailureCallback	cps/runtime.html#addFailureCallback,F,sinkproc)	proc addFailureCallback[F: CpsFuture | CpsVoidFuture](fut: F;\n    cb: sink proc () {.closure.})		2225
+nim	isCancelled	cps/runtime.html#isCancelled,CpsFuture[T]	proc isCancelled[T](fut: CpsFuture[T]): bool		2302
+nim	isCancelled	cps/runtime.html#isCancelled,CpsVoidFuture	proc isCancelled(fut: CpsVoidFuture): bool		2309
+nim	linkCancellationSource	cps/runtime.html#linkCancellationSource,F,F	proc linkCancellationSource[F: CpsFuture | CpsVoidFuture](wrapper, source: F)		2316
+nim	cancel	cps/runtime.html#cancel,CpsFuture[T]	proc cancel[T](fut: CpsFuture[T])		2394
+nim	completeFrom	cps/runtime.html#completeFrom,CpsFuture[T],CpsFuture[T]	proc completeFrom[T](dest, source: CpsFuture[T])		2415
+nim	cancel	cps/runtime.html#cancel,CpsVoidFuture	proc cancel(fut: CpsVoidFuture)		2443
+nim	beginIoAttempt	cps/runtime.html#beginIoAttempt,F	proc beginIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F): bool		2450
+nim	endIoAttempt	cps/runtime.html#endIoAttempt,F,bool	proc endIoAttempt[F: CpsFuture | CpsVoidFuture](fut: F; committed: bool)		2459
+nim	AtomicCounter	cps/runtime.html#AtomicCounter	object AtomicCounter		2481
+nim	newAtomicCounter	cps/runtime.html#newAtomicCounter,int	proc newAtomicCounter(initial: int): ptr AtomicCounter		2485
+nim	freeAtomicCounter	cps/runtime.html#freeAtomicCounter,ptr.AtomicCounter	proc freeAtomicCounter(c: ptr AtomicCounter)		2491
+nim	setContinuation	cps/runtime.html#setContinuation.t,Continuation,untyped	template setContinuation(env: Continuation; nextFn: untyped)		2499
+nim	race	cps/runtime.html#race,varargs[CpsFuture[T]]	proc race[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]		2517
+nim	race	cps/runtime.html#race,varargs[CpsVoidFuture]	proc race(futures: varargs[CpsVoidFuture]): CpsVoidFuture		2550
+nim	select	cps/runtime.html#select,varargs[CpsFuture[T]]	proc select[T](futures: varargs[CpsFuture[T]]): CpsFuture[tuple[index: int, value: T]]		2580
+nim	raceCancel	cps/runtime.html#raceCancel,varargs[CpsFuture[T]]	proc raceCancel[T](futures: varargs[CpsFuture[T]]): CpsFuture[T]		2657
+nim	raceCancel	cps/runtime.html#raceCancel,varargs[CpsVoidFuture]	proc raceCancel(futures: varargs[CpsVoidFuture]): CpsVoidFuture		2666
+nimgrp	fail	cps/runtime.html#fail-procs-all	proc		249
+nimgrp	setfuturerootcontinuation	cps/runtime.html#setFutureRootContinuation-procs-all	proc		1248
+nimgrp	ensureshared	cps/runtime.html#ensureShared-procs-all	proc		239
+nimgrp	isruntimepinned	cps/runtime.html#isRuntimePinned-procs-all	proc		1296
+nimgrp	migrateto	cps/runtime.html#migrateTo-procs-all	proc		1342
+nimgrp	pinfutureruntime	cps/runtime.html#pinFutureRuntime-procs-all	proc		1260
+nimgrp	complete	cps/runtime.html#complete-procs-all	proc		243
+nimgrp	futureruntime	cps/runtime.html#futureRuntime-procs-all	proc		1224
+nimgrp	issharedsafe	cps/runtime.html#isSharedSafe-procs-all	proc		969
+nimgrp	bindfutureruntime	cps/runtime.html#bindFutureRuntime-procs-all	proc		1232
+nimgrp	haserror	cps/runtime.html#hasError-procs-all	proc		1905
+nimgrp	cancel	cps/runtime.html#cancel-procs-all	proc		2394
+nimgrp	geterror	cps/runtime.html#getError-procs-all	proc		1913
+nimgrp	race	cps/runtime.html#race-procs-all	proc		2517
+nimgrp	completehandoff	cps/runtime.html#completeHandoff-procs-all	proc		1629
+nimgrp	waitruncpssignal	cps/runtime.html#waitRunCpsSignal-procs-all	proc		712
+nimgrp	trymigrateto	cps/runtime.html#tryMigrateTo-procs-all	proc		1314
+nimgrp	racecancel	cps/runtime.html#raceCancel-procs-all	proc		2657
+nimgrp	islocalfast	cps/runtime.html#isLocalFast-procs-all	proc		961
+nimgrp	addcallbackon	cps/runtime.html#addCallbackOn-procs-all	proc		2114
+nimgrp	addcallback	cps/runtime.html#addCallback-procs-all	proc		2124
+nimgrp	pinfuturewaitworker	cps/runtime.html#pinFutureWaitWorker-procs-all	proc		1304
+nimgrp	failtransferred	cps/runtime.html#failTransferred-procs-all	proc		253
+nimgrp	runcpswaitleave	cps/runtime.html#runCpsWaitLeave-procs-all	proc		697
+nimgrp	runcpswaitenter	cps/runtime.html#runCpsWaitEnter-procs-all	proc		617
+nimgrp	finished	cps/runtime.html#finished-procs-all	proc		1186
+nimgrp	read	cps/runtime.html#read-procs-all	proc		1945
+nimgrp	iscancelled	cps/runtime.html#isCancelled-procs-all	proc		2302

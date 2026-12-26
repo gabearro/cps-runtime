@@ -13,6 +13,7 @@ when not compileOption("gc", "atomicArc") and
 
 import std/[locks, atomics, sysatomics, os, cpuinfo]
 import ../runtime
+from ../runtime {.all.} as waitRuntime import initRunCpsTargets
 import ../eventloop
 import ./threadpool
 import ./scheduler
@@ -436,10 +437,9 @@ proc createMtRuntime(config: RuntimeConfig): CpsRuntime {.nimcall.} =
     let loop = newEventLoop()
     loop.mtActive = true
     loop.ownerRuntime = rt
+    loop.enableCrossThreadWake()
     GC_ref(loop)
     copyMem(addr rt.eventLoopPtr, unsafeAddr loop, sizeof(rt.eventLoopPtr))
-
-    loop.enableCrossThreadWake()
 
     let detectedProcessors =
       when defined(linux):
@@ -455,6 +455,7 @@ proc createMtRuntime(config: RuntimeConfig): CpsRuntime {.nimcall.} =
     copyMem(addr rt.ioShardSetPtr, unsafeAddr shards,
             sizeof(rt.ioShardSetPtr))
     rt.ioShardCount = workerCount
+    rt.initRunCpsTargets()
 
     # Publish every runtime hook before workers start. workerMain binds the
     # runtime immediately, so installing these after newScheduler returned
@@ -468,15 +469,27 @@ proc createMtRuntime(config: RuntimeConfig): CpsRuntime {.nimcall.} =
     rt.wakeReactor = makeWakeDispatcher(rt)
     rt.wakeIoShard = makeIoShardWakeDispatcher(rt)
 
-    let sched = newScheduler(rt, workerCount, config.maxSchedulerQueue,
-      pinWorkers = config.pinWorkers,
-      reactorCtx = cast[pointer](shards),
-      reactorSetup = ioShardSetup,
-      reactorPoll = ioShardPoll,
-      reactorPollNow = ioShardPollNow,
-      reactorShouldDrain = ioShardShouldDrain,
-      reactorWake = ioShardWake,
-      reactorTeardown = ioShardTeardown)
+    var sched: Scheduler
+    try:
+      sched = newScheduler(rt, workerCount, config.maxSchedulerQueue,
+        pinWorkers = config.pinWorkers,
+        reactorCtx = cast[pointer](shards),
+        reactorSetup = ioShardSetup,
+        reactorPoll = ioShardPoll,
+        reactorPollNow = ioShardPollNow,
+        reactorShouldDrain = ioShardShouldDrain,
+        reactorWake = ioShardWake,
+        reactorTeardown = ioShardTeardown,
+        waitForSetup = true)
+    except CatchableError:
+      # No worker can still access these resources after failed launch.
+      zeroMem(addr rt.ioShardSetPtr, sizeof(rt.ioShardSetPtr))
+      GC_unref(shards)
+      loop.disableCrossThreadWake()
+      loop.ownerRuntime = nil
+      zeroMem(addr rt.eventLoopPtr, sizeof(rt.eventLoopPtr))
+      GC_unref(loop)
+      raise
     GC_ref(sched)
     copyMem(addr rt.schedulerPtr, unsafeAddr sched, sizeof(rt.schedulerPtr))
 

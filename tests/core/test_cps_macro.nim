@@ -3,8 +3,49 @@
 import cps/runtime
 import cps/transform
 import cps/eventloop
-import std/strformat
+import cps/private/frame_wait
+import cps/concurrency/sync
+import std/[macros, strformat]
 from cps/io/streams import nil
+
+block testPromotionDuringInlineLoop:
+  # Resume a local dispatcher, then change its output mode without another
+  # suspension. A ready await still has to observe cancellation on entry.
+  type Progress = ref object
+    task: CpsFuture[int]
+    entered, finished: int
+  proc drive(p: Progress, gate, ready: CpsVoidFuture, stop: bool): CpsFuture[int] {.cps.} =
+    await gate
+    while p.entered < 5:
+      inc p.entered
+      if p.entered == 3:
+        p.task.ensureShared()
+        if stop: p.task.cancel()
+      await ready
+      inc p.finished
+    return p.finished
+
+  let initial = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    for stop in [true, false]:
+      let p = Progress()
+      let gate = newCpsVoidFuture()
+      let ready = newCpsVoidFuture()
+      ready.complete()
+      p.task = drive(p, gate, ready, stop)
+      doAssert not p.task.finished
+      when not defined(cpsSharedFuturesOnly):
+        doAssert p.task.isLocalFast == local
+      gate.complete()
+      doAssert p.task.finished and p.task.isSharedSafe
+      if stop:
+        doAssert p.task.isCancelled and p.entered == 3 and p.finished == 2
+      else:
+        doAssert p.task.read() == 5 and p.entered == 5
+      p.task = nil
+  setLocalFutureDefault(initial)
+  echo "PASS: ready awaits see promotion and cancellation during a loop"
 
 # Test 1: Simple CPS proc with no awaits
 block testSimpleProc:
@@ -105,6 +146,77 @@ block testLambdaCapture:
   assert val == 15, "Expected 15, got: " & $val
   echo "PASS: Lambda captures env variable"
 
+block testOwnedCallbacks:
+  type
+    Reader = proc(): string {.closure.}
+    Token = object
+      label: int
+  var released = 0
+
+  proc `=destroy`(token: Token) =
+    if token.label != 0: inc released
+
+  proc reader(label: int): Reader =
+    var token = new Token
+    token.label = label
+    return proc(): string = "held " & $token.label
+
+  proc fromFactory(gate: CpsVoidFuture): CpsFuture[string] {.cps.} =
+    let callback: proc(): string {.closure.} = reader(37)
+    await gate
+    return callback()
+
+  proc capture[T](value: T, gate: CpsVoidFuture): CpsFuture[Reader] {.cps.} =
+    var token = new Token
+    token.label = 24
+    var next: proc(): string {.closure.}
+    next = proc(): string = $value & ":" & $token.label
+    let read = proc(): string = next()
+    await gate
+    inc token.label
+    return read
+
+  proc counter(gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    var count = 0
+    let increment = proc() = inc count
+    let snapshot = proc(): int = count
+    increment()
+    await gate
+    count += 10
+    increment()
+    return snapshot()
+
+  let pending = newCpsVoidFuture()
+  let delayed = counter(pending)
+  let immediate = counter(completedVoidFuture())
+  doAssert immediate.future == nil and immediate.value == 12
+  pending.complete()
+  doAssert delayed.read() == 12
+
+  proc check() =
+    let gate = newCpsVoidFuture()
+    let external = fromFactory(gate)
+    let task = capture("item", gate)
+    doAssert released == 0
+    gate.complete()
+    doAssert external.read() == "held 37"
+    var saved = task.read()
+    doAssert saved() == "item:25" and released == 1
+    saved = nil
+    doAssert task.read()() == "item:25"
+
+  check()
+  doAssert released == 2
+  for cancelFirst in [true, false]:
+    let gate = newCpsVoidFuture()
+    let suspended = capture("late", gate)
+    if cancelFirst: suspended.cancel()
+    gate.fail(newException(ValueError, "stop"))
+    doAssert suspended.hasError and suspended.isCancelled == cancelFirst
+  doAssert released == 4
+  echo "PASS: callbacks own live bindings across suspension and release them at last use"
+
+
 # Test 8: Lambda parameter shadows env variable
 block testLambdaShadow:
   proc shadowTest(): CpsFuture[int] {.cps.} =
@@ -203,12 +315,19 @@ block testInferredParameterTypes:
   doAssert runCps(announce(3, 5, "c:", title = "custom")) == "c:custom"
   doAssert defaults == 2
 
-  proc choose[T](value: T, alternate = value): CpsFuture[T] {.cps.} =
-    await cpsYield()
-    return alternate
+  # Older Nim versions reject a generic default that refers to an
+  # earlier argument, even on an ordinary, non-CPS procedure.
+  when compiles(block:
+    proc ordinary[T](value: T, alternate = value): T = alternate
+    discard ordinary(7)
+    discard ordinary("original", "override")
+  ):
+    proc choose[T](value: T, alternate = value): CpsFuture[T] {.cps.} =
+      await cpsYield()
+      return alternate
 
-  doAssert runCps(choose(7)) == 7
-  doAssert runCps(choose("original", "override")) == "override"
+    doAssert runCps(choose(7)) == 7
+    doAssert runCps(choose("original", "override")) == "override"
   echo "PASS: CPS captures inferred parameter types and evaluates defaults once per call"
 
 block testConditionalAwait:
@@ -384,6 +503,61 @@ when defined(nimAllocStats):
     discard measure(1)
     doAssert measure(16) == measure(4096)
     echo "PASS: Completed awaits have a fixed allocation cost"
+
+block testForwardEdges:
+  # Expand a straight-line chain long enough to cross a dispatcher group.
+  # A suspension or failure at any point must resume exactly once.
+  type Chain = ref object
+    ready, gate: CpsVoidFuture
+    waitAt, visited, cleaned: int
+
+  proc step(c: Chain): CpsVoidFuture =
+    inc c.visited
+    if c.visited == c.waitAt: c.gate else: c.ready
+
+  macro expandChain(code: untyped): untyped =
+    proc expand(n: NimNode): NimNode =
+      result = n.copyNimNode()
+      for item in n:
+        if item.kind == nnkCall and item[0].eqIdent("repeatStep"):
+          for i in 1 .. 36: result.add item[1][0].copyNimTree()
+        else:
+          result.add expand(item)
+    expand(code)
+
+  expandChain:
+    proc walk(c: Chain): CpsPoll[int] {.cps.} =
+      defer: inc c.cleaned
+      try:
+        repeatStep:
+          await step(c)
+      except ValueError:
+        await c.ready
+        return -c.visited
+      return c.visited
+
+  let ready = completedVoidFuture()
+  for i in 0 .. 36:
+    for mode in 0 .. 2:
+      let c = Chain(ready: ready, gate: newCpsVoidFuture(), waitAt: i)
+      let task = walk(c)
+      if i == 0:
+        doAssert task.future == nil and task.read() == 36
+      else:
+        doAssert task.future != nil and c.visited == i and c.cleaned == 0
+        case mode
+        of 0:
+          c.gate.complete()
+          doAssert task.read() == 36
+        of 1:
+          c.gate.fail(newException(ValueError, "step"))
+          doAssert task.read() == -i and c.visited == i
+        else:
+          task.future.cancel()
+          c.gate.complete()
+          doAssert task.future.isCancelled and c.visited == i
+      doAssert c.cleaned == 1
+  echo "PASS: straight-line and suspended chains preserve state and cleanup"
 
 block testConditionalTransport:
   # A disabled transport can refer to an API that does not exist in this
@@ -774,5 +948,801 @@ block testContinuationFieldNames:
   doAssert runCps(pending) == 6
   doAssert runCps(recover()) == "closed"
   echo "PASS: User bindings stay distinct from continuation metadata"
+
+block testReturningAggregateValues:
+  type
+    Labels = array[3, string]
+    Data = object
+      labels: Labels
+      fields: seq[(string, string)]
+
+  const example = Data(labels: ["red", "blue", "white"],
+                       fields: @[("first", "one"), ("second", "two")])
+
+  proc readyValue(): CpsFuture[Labels] {.cps.} =
+    return ["red", "blue", "white"]
+
+  proc delayedValue(gate: CpsVoidFuture): CpsFuture[Data] {.cps.} =
+    await gate
+    return example
+
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    for i in 0 ..< 3:
+      doAssert readyValue().read() == example.labels
+      let gate = newCpsVoidFuture()
+      let answer = delayedValue(gate)
+      doAssert not answer.finished
+      gate.complete()
+      var copy = answer.read()
+      copy.fields[0][1] = "changed"
+      doAssert answer.read() == example
+      doAssert example.fields[0][1] == "one"
+  setLocalFutureDefault(previous)
+  echo "PASS: immediate and suspended returns support array and object constants"
+
+block testImmediateAndSuspendedPoll:
+  type
+    Names = array[3, string]
+    Saved = proc(): string {.closure.}
+    Settings = object
+      label: string = "initial"
+
+  proc evaluate[T](source: CpsFuture[T], gate: CpsVoidFuture): CpsPoll[T] {.cps.} =
+    let item = await source
+    await gate
+    return item
+
+  proc labels(gate: CpsVoidFuture): CpsPoll[Names] {.cps.} =
+    await gate
+    return ["red", "green", "blue"]
+
+  proc save(id: int, gate: CpsVoidFuture): CpsPoll[Saved] {.cps.} =
+    var settings: Settings
+    doAssert settings.label == "initial"
+    settings.label = "item " & $id
+    await gate
+    return (proc(): string = settings.label)
+
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    let ready = completedVoidFuture()
+    var saved: seq[Saved]
+    for i in 0 ..< 16:
+      let direct = labels(ready)
+      doAssert direct.future == nil and direct.value == ["red", "green", "blue"]
+      saved.add save(i, ready).value
+    for i, readName in saved:
+      doAssert readName() == "item " & $i
+    for firstReady in [true, false]:
+      for lastReady in [true, false]:
+        let source = newCpsFuture[string]()
+        let gate = newCpsVoidFuture()
+        if firstReady: source.complete("answer")
+        if lastReady: gate.complete()
+        let outcome = evaluate(source, gate)
+        doAssert (outcome.future == nil) == (firstReady and lastReady)
+        let task = outcome.asFuture()
+        doAssert task.finished == (firstReady and lastReady)
+        if not firstReady: source.complete("answer")
+        if not lastReady:
+          doAssert not task.finished
+          gate.complete()
+        doAssert task.read() == "answer"
+    let failure = newException(ValueError, "failed")
+    doAssert evaluate(failedFuture[int](failure), ready).asFuture().getError() == failure
+    let gate = newCpsVoidFuture()
+    let cancelled = labels(gate).asFuture()
+    cancelled.cancel()
+    gate.complete()
+    doAssert cancelled.isCancelled
+  setLocalFutureDefault(previous)
+  echo "PASS: inline results, escaping closures, errors and late completions"
+
+block testFrameRegistration:
+  # Unlike a later reactor notification, a callback inside arm can queue
+  # its next step before the registering procedure has even returned.
+  type Mode = enum immediate, failed, declined, declinedFailure, raised
+  var queued, frame: Continuation
+  var entered, cleaned: int
+  proc enqueue(c: sink Continuation) {.nimcall, gcsafe.} =
+    {.cast(gcsafe).}:
+      doAssert queued == nil
+      queued = move(c)
+  proc arm(mode: Mode, c: Continuation, resume: FrameResume): CpsVoidFuture {.nimcall.} =
+    doAssert c.isSuspended and not c.isRunning
+    case mode
+    of immediate: resume(c, nil)
+    of failed: resume(c, newException(ValueError, "during registration"))
+    of declined: return completedVoidFuture()
+    of declinedFailure: return failedVoidFuture(newException(ValueError, "declined"))
+    of raised: raise newException(ValueError, "register")
+  proc active() =
+    inc entered
+    doAssert frame.isRunning and frame.state == csRunning
+    doAssert not frame.isFinished and not frame.isSuspended
+  proc perform(mode: Mode): CpsFuture[int] {.cps.} =
+    try:
+      await FrameWait[Mode](context: mode, arm: arm)
+      active()
+      return 17
+    except ValueError:
+      active()
+      return -1
+  proc resumeOne() =
+    doAssert queued != nil and queued.isRunning
+    frame = queued
+    discard runUntilSuspend(move(queued))
+  proc ordinary(first, last: CpsVoidFuture): CpsVoidFuture {.cps.} =
+    await first
+    active()
+    await last
+  proc waiting(sem: AsyncSemaphore): CpsPoll[int] {.cps.} =
+    defer: inc cleaned
+    await sem.acquire()
+    inc entered
+    sem.release()
+    return 17
+
+  let previous = mtDispatcher
+  try:
+    mtDispatcher = enqueue
+    for mode in Mode:
+      entered = 0
+      let task = perform(mode)
+      resumeOne()
+      if mode == immediate:
+        doAssert not task.finished and entered == 0
+        doAssert queued == frame and not queued.isSuspended
+        resumeOne()
+      doAssert task.read() == (if mode in {immediate, declined}: 17 else: -1)
+      doAssert entered == 1 and queued == nil
+      doAssert frame.isFinished and not frame.isRunning
+    for failFirst in [false, true]:
+      entered = 0
+      let first = newCpsVoidFuture()
+      let last = newCpsVoidFuture()
+      let task = ordinary(first, last)
+      resumeOne()
+      doAssert frame.isSuspended and not frame.isRunning
+      if failFirst:
+        first.fail(newException(ValueError, "first"))
+        doAssert task.finished and task.getError() of ValueError and entered == 0
+      else:
+        first.complete()
+        doAssert queued == frame and not queued.isSuspended
+        resumeOne()
+        doAssert frame.isSuspended and not frame.isRunning and entered == 1
+        last.complete()
+        if queued != nil: resumeOne()
+        task.read()
+      doAssert frame.isFinished and not frame.isRunning and queued == nil
+    mtDispatcher = nil
+    entered = 0
+    for early in [false, true]:
+      cleaned = 0
+      let sem = newAsyncSemaphore(1)
+      doAssert sem.tryAcquire()
+      let task = waiting(sem).future
+      doAssert task != nil and not task.finished
+      let next = sem.acquire()
+      if early: task.cancel()
+      mtDispatcher = enqueue
+      sem.release()
+      mtDispatcher = nil
+      if not early:
+        doAssert queued != nil and not next.finished
+        task.cancel()
+      if queued != nil:
+        frame = queued
+        var trampoline = initTrampoline(move(queued))
+        # One bounded step detects a replay without spinning the test.
+        doAssert not trampoline.bounce()
+        doAssert frame.isFinished and not frame.isRunning
+      doAssert task.isCancelled and entered == 0 and cleaned == 1
+      doAssert next.finished and not next.hasError and not sem.tryAcquire()
+      sem.release()
+      doAssert sem.availablePermits == 1
+  finally:
+    mtDispatcher = previous
+    frame = nil
+    queued = nil
+  echo "PASS: registration, resume and cancelled permits have one owner"
+
+block testCompletionDuringRegistration:
+  # Cause a real future to complete just after the readiness check.
+  # Registering its callback can immediately queue the next step.
+  type Between = object
+    source: CpsVoidFuture
+
+  proc finished(op: Between): bool =
+    result = op.source.finished
+    if not result: op.source.complete()
+  proc addCallback(op: Between, cb: sink proc() {.closure.}) =
+    op.source.addCallback(move(cb))
+  proc hasError(op: Between): bool = op.source.hasError
+  proc getError(op: Between): ref CatchableError = op.source.getError()
+
+  var scheduled: Continuation
+  proc enqueue(c: sink Continuation) {.nimcall, gcsafe.} =
+    {.cast(gcsafe).}:
+      doAssert scheduled == nil
+      scheduled = move(c)
+  proc resume() =
+    doAssert scheduled != nil and scheduled.fn != nil
+    discard runUntilSuspend(move(scheduled))
+
+  proc during(op: Between): CpsFuture[int] {.cps.} =
+    await op
+    return 17
+
+  let previous = mtDispatcher
+  mtDispatcher = enqueue
+  try:
+    let task = during(Between(source: newCpsVoidFuture()))
+    resume()
+    doAssert not task.finished
+    resume()
+    doAssert task.read() == 17 and scheduled == nil
+  finally:
+    mtDispatcher = previous
+  echo "PASS: an inline callback preserves its queued resume step"
+
+block testPollComposition:
+  type Log = ref object
+    order: string
+
+  proc child(log: Log, source: CpsFuture[int]): CpsPoll[int] {.cps.} =
+    log.order.add 'a'
+    defer: log.order.add 'b'
+    let item = await source
+    return item + 1
+
+  proc parent(log: Log, source: CpsFuture[int], gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    defer: log.order.add 'z'
+    try:
+      let value = await child(log, source)
+      log.order.add 'c'
+      await gate
+      return value
+    except ValueError:
+      return -1
+
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    for suspended in [false, true]:
+      for action in ["success", "failure", "cancel"]:
+        let log = Log()
+        let input = newCpsFuture[int]()
+        let gate = newCpsVoidFuture()
+        proc provide() =
+          if action == "failure": input.fail(newException(ValueError, "failed"))
+          else: input.complete(4)
+        if not suspended: provide()
+        if not suspended and action != "cancel": gate.complete()
+        let result = parent(log, input, gate)
+        doAssert (result.future == nil) == (not suspended and action != "cancel")
+        if suspended:
+          doAssert log.order == "a"
+          provide()
+        if action == "cancel":
+          doAssert log.order == "abc"
+          result.future.cancel()
+          gate.complete()
+          doAssert result.future.isCancelled and log.order == "abcz"
+        else:
+          if not gate.finished: gate.complete()
+          if action == "failure":
+            doAssert result.read() == -1 and log.order == "abz"
+          else:
+            doAssert result.read() == 5 and log.order == "abcz"
+  setLocalFutureDefault(previous)
+  echo "PASS: nested inline and suspended results preserve lexical cleanup"
+
+block testPollRuntimeBinding:
+  # No thread-local runtime is bound. The main runtime must still control
+  # entry into an awaiting procedure, just as it does for a normal future.
+  var scheduled: Continuation
+  var seen: seq[int64]
+  proc enqueue(c: sink Continuation) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      doAssert scheduled == nil
+      scheduled = move(c)
+  proc identify(signal: CpsVoidFuture): CpsPoll[int64] {.cps.} =
+    seen.add tryCurrentRuntime().runtimeId
+    await signal
+    return tryCurrentRuntime().runtimeId
+
+  let original = mainRuntime().runtime
+  let bound = tryCurrentRuntime().runtime
+  let previousDispatcher = mtDispatcher
+  let current = newCurrentThreadRuntime()
+  let other = newCurrentThreadRuntime()
+  let ready = completedVoidFuture()
+  try:
+    setCurrentRuntime(nil)
+    mtDispatcher = nil
+    setMainRuntime(current)
+    let immediate = identify(ready)
+    doAssert immediate.future == nil and immediate.value == current.id
+    doAssert seen == @[current.id] and tryCurrentRuntime().runtime == nil
+    current.continuationDispatcher = enqueue
+    let queued = identify(ready)
+    doAssert queued.future != nil and scheduled != nil and seen.len == 1
+    discard runUntilSuspend(move(scheduled))
+    doAssert queued.future.read() == current.id and seen == @[current.id, current.id]
+    doAssert tryCurrentRuntime().runtime == nil
+    let stopped = identify(ready)
+    stopped.future.cancel()
+    discard runUntilSuspend(move(scheduled))
+    doAssert stopped.future.isCancelled and seen.len == 2
+    setCurrentRuntime(other)
+    doAssert identify(ready).value == other.id and seen[^1] == other.id
+    doAssert scheduled == nil and tryCurrentRuntime().runtime == other
+  finally:
+    current.continuationDispatcher = nil
+    setMainRuntime(original)
+    setCurrentRuntime(bound)
+    mtDispatcher = previousDispatcher
+  echo "PASS: an inline poll honors the runtime owner and dispatcher"
+
+block testReturnInsideResumedHandler:
+  proc recover(gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    try:
+      await gate
+      return 1
+    except ValueError:
+      let answer = proc(): int =
+        return 23
+      return answer()
+  proc ordinary(gate: CpsVoidFuture): CpsFuture[int] {.cps.} =
+    try:
+      await gate
+      return 1
+    except ValueError:
+      let answer = proc(): int =
+        return 23
+      return answer()
+
+  for early in [true, false]:
+    let gate = newCpsVoidFuture()
+    if early: gate.fail(newException(ValueError, "early"))
+    let polled = recover(gate)
+    let regular = ordinary(gate)
+    if not early: gate.fail(newException(ValueError, "late"))
+    doAssert polled.read() == 23 and regular.read() == 23
+  echo "PASS: nested returns survive immediate and delayed exception handling"
+
+block testReadyAndDelayedLargeValues:
+  type Page = array[1024, int]
+  proc page(n: int): Page =
+    result[0] = n
+    result[^1] = -n
+  proc after(signal: CpsVoidFuture, n: int): CpsPoll[Page] {.cps.} =
+    await signal
+    return page(n)
+  proc waitForPage(signal: CpsVoidFuture): CpsFuture[Page] =
+    # Return from the initial caller before the suspension resolves.
+    after(signal, 77).asFuture()
+
+  let pending = newCpsVoidFuture()
+  let delayed = waitForPage(pending)
+  let signal = completedVoidFuture()
+  for i in 1 .. 64:
+    let ready = after(signal, i)
+    doAssert ready.future == nil
+    doAssert ready.value[0] == i and ready.value[^1] == -i
+  doAssert not delayed.finished
+  pending.complete()
+  doAssert delayed.read() == page(77)
+  echo "PASS: a ready return slot stays independent of suspended large values"
+
+block testPollValueOwnership:
+  type Message = tuple[label: string, parts: seq[int]]
+
+  proc makeMessage(n: int): Message =
+    ("part " & $n, @[n, n + 1])
+
+  proc child(n: int, signal: CpsVoidFuture): CpsPoll[Message] {.cps.} =
+    await signal
+    return makeMessage(n)
+
+  proc forward(n: int, signal: CpsVoidFuture): CpsPoll[Message] {.cps.} =
+    if n > 0:
+      return await child(n, signal)
+    return makeMessage(0)
+
+  proc readTwice(source: CpsPoll[Message], gate: CpsVoidFuture): CpsFuture[Message] {.cps.} =
+    var first = await source
+    first.label[0] = 'P'
+    first.parts[0] = -1
+    await gate
+    let again = await source
+    doAssert first.parts[0] == -1 and first.label[0] == 'P'
+    doAssert again.label[0] == 'p' and again.parts[0] == 7
+    return await source
+
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    for immediate in [true, false]:
+      let signal = newCpsVoidFuture()
+      if immediate: signal.complete()
+      let item = forward(7, signal)
+      doAssert (item.future == nil) == immediate
+      let gate = newCpsVoidFuture()
+      let task = readTwice(item, gate)
+      if not immediate: signal.complete()
+      doAssert not task.finished
+      doAssert item.read() == makeMessage(7)
+      gate.complete()
+      doAssert task.read() == makeMessage(7) and item.read() == makeMessage(7)
+  setLocalFutureDefault(previous)
+  echo "PASS: forwarding a temporary leaves a named poll readable across suspension"
+
+block testSinkReturn:
+  type Message = tuple[text: string, values: seq[int]]
+  var saved: proc(): Message {.closure.}
+  var cleanup: Message
+  var seen = 0
+
+  proc makeMessage(id: int): Message = ("item " & $id, @[id, id + 1])
+
+  proc typed[T](value: sink T, wait: CpsVoidFuture): CpsPoll[T] {.cps.} =
+    await wait
+    return value
+
+  proc retain(value: sink Message, wait: CpsVoidFuture): CpsPoll[Message] {.cps.} =
+    await wait
+    saved = proc(): Message = value
+    return value
+
+  proc observe(value: sink Message, wait: CpsVoidFuture): CpsPoll[Message] {.cps.} =
+    defer:
+      inc seen
+      cleanup = value
+    await wait
+    return value
+
+  let original = makeMessage(81)
+  for immediate in [true, false]:
+    let signal = newCpsVoidFuture()
+    if immediate: signal.complete()
+    seen = 0
+    let a = typed(original, signal)
+    let b = retain(original, signal)
+    let c = observe(original, signal)
+    if not immediate: signal.complete()
+    var copy = b.read()
+    copy.values[0] = -1
+    doAssert a.read() == original and c.read() == original
+    doAssert cleanup == original and seen == 1
+    doAssert saved() == makeMessage(81) and b.read() == original
+    saved = nil
+  let pending = newCpsVoidFuture()
+  let cancelled = observe(makeMessage(25), pending)
+  cancelled.future.cancel()
+  pending.complete()
+  doAssert cancelled.future.isCancelled and seen == 2 and cleanup == makeMessage(25)
+  echo "PASS: owned input survives a captured return, cleanup and cancellation"
+
+block testOptionalCaptures:
+  proc copyValue(xs: seq[int], gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    let unused {.cpsIfUsed.} = xs
+    await gate
+    return xs.len
+
+  proc keepValue(xs: seq[int], gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    let kept {.cpsIfUsed.} = xs
+    await gate
+    return kept[0]
+
+  let values = @[21, 33, 54]
+  let gate = newCpsVoidFuture()
+  let result = keepValue(values, gate)
+  gate.complete()
+  doAssert result.read() == 21 and copyValue(values, gate).read() == 3
+  when defined(nimAllocStats) and declared(isUniqueRef):
+    let before = getAllocStats()
+    for i in 0 ..< 100:
+      doAssert copyValue(values, gate).read() == 3
+    let noSnapshot = getAllocStats() - before
+    let withCopy = getAllocStats()
+    for i in 0 ..< 100:
+      doAssert keepValue(values, gate).read() == 21
+    let withSnapshot = getAllocStats() - withCopy
+    doAssert withSnapshot.allocCount >= noSnapshot.allocCount + 100
+  echo "PASS: unused optional snapshots avoid an extra copy"
+
+block testReadyFutureLifetime:
+  type Reader = proc(): string {.closure.}
+  var readers: seq[Reader]
+  var cleanups = 0
+
+  proc item(id: int, gate: CpsVoidFuture, save: bool): CpsFuture[string] {.cps.} =
+    defer: inc cleanups
+    await gate
+    let label = "value " & $id
+    if save:
+      readers.add (proc(): string = label)
+    return label
+
+  proc finish(gate: CpsVoidFuture): CpsVoidFuture {.cps.} =
+    await gate
+
+  let original = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    cleanups = 0
+    readers.setLen(0)
+    let signal = newCpsVoidFuture()
+    let late = item(43, signal, false)
+    let cancelled = item(77, signal, false)
+    cancelled.cancel()
+    let ready = completedVoidFuture()
+    var kept: seq[CpsFuture[string]]
+    var done: seq[CpsVoidFuture]
+    for id in 0 ..< 32:
+      kept.add item(id, ready, id mod 2 == 0)
+      done.add finish(ready)
+      doAssert kept[^1].finished and done[^1].finished
+      if id > 0:
+        doAssert kept[^1] != kept[^2] and done[^1] != done[^2]
+    doAssert not late.finished
+    signal.complete()
+    doAssert cancelled.isCancelled and late.read() == "value 43"
+    doAssert cleanups == 34
+    for i, task in kept:
+      doAssert task.read() == "value " & $i
+    for i, readName in readers:
+      doAssert readName() == "value " & $(2 * i)
+  setLocalFutureDefault(original)
+  echo "PASS: public future identity, escaped closures and cancellation across ready calls"
+
+block testDirectAwaits:
+  var inputCount, returned, consumed: int
+  var saved: CpsFuture[int]
+
+  proc argument(): int =
+    inc inputCount
+    return 3
+
+  proc counted(n: int, gate: CpsVoidFuture): CpsFuture[int] {.cps.} =
+    defer: inc returned
+    await gate
+    if n < 0: raise newException(ValueError, "negative")
+    return n + 4
+
+  proc consume(n: int): CpsVoidFuture {.cps.} =
+    doAssert n == 7
+    inc consumed
+
+  proc checked(gate: CpsVoidFuture): CpsVoidFuture {.cps.} =
+    let n = await counted(gate = gate, n = argument())
+    await consume(n)
+
+  proc pipeline(gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    try:
+      await checked(gate)
+      return 1
+    except ValueError as err:
+      doAssert err.msg == "failed"
+      return -1
+
+  proc named(gate: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    let f = counted(4, gate)
+    saved = f
+    return await f
+
+  proc ignored(_: int): CpsFuture[int] {.cps.} =
+    return 10
+
+  let initial = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    let ready = completedVoidFuture()
+    doAssert named(ready).read() == 8
+    let first = saved
+    doAssert named(ready).read() == 8 and saved != first
+    doAssert first.read() == 8 and ignored(9).read() == 10
+    doAssert checked(ready) != checked(ready)
+    doAssert counted(-1, ready).getError().msg == "negative"
+
+    let slow = newCpsVoidFuture()
+    let error = newCpsVoidFuture()
+    let pending = pipeline(slow)
+    let stopped = pipeline(slow)
+    let failed = pipeline(error)
+    doAssert pending.future != nil and not pending.future.finished
+    stopped.future.cancel()
+    let before = consumed
+    error.fail(newException(ValueError, "failed"))
+    doAssert failed.read() == -1 and consumed == before
+    slow.complete()
+    doAssert pending.read() == 1 and stopped.future.isCancelled
+    # Cancellation stops the outer activation. The operation supplied by
+    # the caller still owns both inner computations until they settle.
+    doAssert consumed == before + 2
+    for i in 0 ..< 16: doAssert pipeline(ready).read() == 1
+    let calls = inputCount
+    let exits = returned
+    let seen = consumed
+    when defined(nimAllocStats) and declared(isUniqueRef) and not defined(cpp):
+      let baseline = getAllocStats()
+    for i in 0 ..< 64: doAssert pipeline(ready).read() == 1
+    doAssert (inputCount, returned, consumed) == (calls + 64, exits + 64, seen + 64)
+    when defined(nimAllocStats) and declared(isUniqueRef) and not defined(cpp):
+      doAssert getAllocStats() - baseline == default(AllocStats)
+  setLocalFutureDefault(initial)
+  echo "PASS: direct, public and retained calls agree across suspension and failure"
+
+block testDispatchedChild:
+  var scheduled: Continuation
+  var calls = 0
+  proc enqueue(c: sink Continuation) {.nimcall, gcsafe.} =
+    {.cast(gcsafe).}:
+      doAssert scheduled == nil
+      scheduled = move(c)
+  proc child(signal: CpsVoidFuture): CpsFuture[int] {.cps.} =
+    inc calls
+    await signal
+    return 19
+  proc parent(signal: CpsVoidFuture): CpsPoll[int] {.cps.} =
+    mtDispatcher = enqueue
+    return await child(signal)
+
+  let previous = mtDispatcher
+  try:
+    mtDispatcher = nil
+    let task = parent(completedVoidFuture())
+    doAssert task.future != nil and not task.future.finished
+    doAssert scheduled != nil and calls == 0
+    mtDispatcher = nil
+    discard runUntilSuspend(move(scheduled))
+    doAssert task.read() == 19 and calls == 1
+  finally:
+    mtDispatcher = previous
+  echo "PASS: a directly awaited child honors a dispatcher installed by its parent"
+
+block testDirectCallbackType:
+  var dispatched, invoked: int
+  template issue(fn, argument: untyped): untyped =
+    block:
+      inc dispatched
+      let action = fn
+      let x = argument
+      var poll: CpsPoll[int]
+      if x == 0: poll.value = 12
+      else: poll.future = action(x)
+      poll
+  type
+    Selected {.cpsAwaitVia: issue.} = proc(n: int): CpsFuture[int] {.closure.}
+    Other = proc(n: int): CpsFuture[int] {.closure.}
+  let source = newCpsFuture[int]()
+  let compute: Selected = proc(n: int): CpsFuture[int] =
+    inc invoked
+    if n == 0: completedFuture(12) else: source
+  proc immediate(action: Selected, n: int): CpsPoll[int] {.cps.} =
+    let value = await action(n)
+    return value + 1
+  proc later(action: Selected): CpsPoll[int] {.cps.} =
+    let future = action(0)
+    return await future
+  proc ordinary(action: Other): CpsPoll[int] {.cps.} =
+    return await action(0)
+  doAssert immediate(compute, 0).read() == 13
+  doAssert dispatched == 1 and invoked == 0
+  doAssert later(compute).read() == 12 and ordinary(compute).read() == 12
+  doAssert dispatched == 1 and invoked == 2
+  let pending = immediate(compute, 1)
+  doAssert pending.future != nil and not pending.future.finished
+  source.complete(3)
+  doAssert pending.read() == 4 and dispatched == 2 and invoked == 3
+  echo "PASS: only directly awaited callbacks use their type's adapter"
+
+block testReturningAwaitedLocal:
+  type Message = tuple[label: string, parts: seq[int]]
+  var saved: proc(): Message {.closure.}
+  var cleanup: Message
+
+  proc direct(source: CpsFuture[Message], remember: bool): CpsPoll[Message] {.cps.} =
+    var reply = await source
+    reply.parts.add 3
+    if remember:
+      saved = proc(): Message = reply
+    return reply
+
+  proc compatible(source: CpsFuture[Message], remember: bool): CpsFuture[Message] {.cps.} =
+    var reply = await source
+    reply.parts.add 3
+    if remember:
+      saved = proc(): Message = reply
+    return reply
+
+  proc throughAdapter(source: CpsFuture[Message], remember: bool): CpsPoll[Message] {.cps.} =
+    let reply = await compatible(source, remember)
+    return reply
+
+  proc observed(source: CpsFuture[Message]): CpsPoll[Message] {.cps.} =
+    let reply = await source
+    defer: cleanup = reply
+    return reply
+
+  proc widen(source: CpsFuture[int32]): CpsPoll[int64] {.cps.} =
+    let small = await source
+    return small
+
+  let initial: Message = ("separate", @[1, 2])
+  let expected: Message = ("separate", @[1, 2, 3])
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    for immediate in [true, false]:
+      for remember in [true, false]:
+        for paired in [true, false]:
+          saved = nil
+          cleanup = default(Message)
+          let source = newCpsFuture[Message]()
+          if immediate: source.complete(initial)
+          let outp = if paired: throughAdapter(source, remember) else: direct(source, remember)
+          let after = observed(source)
+          if not immediate:
+            doAssert outp.future != nil and not outp.future.finished
+            source.complete(initial)
+          var a = outp.read()
+          doAssert a == expected
+          a.parts[1] = -1
+          a.label[0] = 'X'
+          doAssert source.read() == initial and outp.read() == expected
+          doAssert after.read() == initial and cleanup == initial
+          if remember:
+            doAssert saved != nil
+            for n in 1 .. 4:
+              discard direct(completedFuture((label: $n, parts: @[n])), false)
+              discard throughAdapter(completedFuture((label: $n, parts: @[n])), false)
+            doAssert saved() == expected
+            saved = nil
+          else:
+            doAssert saved == nil
+      let num = newCpsFuture[int32]()
+      if immediate: num.complete(27'i32)
+      let wide = widen(num)
+      if not immediate: num.complete(27'i32)
+      doAssert wide.read() == 27'i64
+  setLocalFutureDefault(previous)
+  echo "PASS: returning an awaited local preserves saved captures, conversions and deferred work"
+
+when defined(c) or defined(cpp):
+  block testImportedFrameField:
+    # The backend knows sizeof(struct tm), the Nim VM does not.
+    type NativeTime {.importc: "struct tm", header: "<time.h>".} = object
+      tm_year: cint
+    proc year(offset: cint, ready: CpsVoidFuture): CpsPoll[cint] {.cps.} =
+      var stamp: NativeTime
+      stamp.tm_year = offset
+      await ready
+      return stamp.tm_year
+
+    doAssert year(122, completedVoidFuture()).read() == 122
+    let gate = newCpsVoidFuture()
+    let suspended = year(126, gate)
+    doAssert suspended.future != nil and not suspended.future.finished
+    gate.complete()
+    doAssert runCps(suspended.future) == 126
+    echo "PASS: CPS handles imported fields of unknown compile-time size"
+
+block:
+  # Public procedure effects are inferred from the checked implementation.
+  # A forward declaration on its own would allow Exception and RootEffect.
+  proc done(n: int): CpsFuture[int] {.cps.} = return n + 1
+  proc notify(): CpsVoidFuture {.cps.} = discard
+  proc start(n: int): CpsFuture[int] {.raises: [], tags: [].} =
+    discard notify()
+    done(n)
+  doAssert start(6).read() == 7
+  echo "PASS: Inline CPS wrappers keep their exception and side effect bounds"
 
 echo "All CPS macro tests passed!"

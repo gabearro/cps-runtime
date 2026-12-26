@@ -28,7 +28,7 @@ BitTorrent live in their own packages.
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-runtime@#v1.1.1
+nimble install https://github.com/gabearro/cps-runtime@2.1.0
 ```
 
 ## Hello async

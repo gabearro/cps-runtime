@@ -75,8 +75,6 @@ proc newAsyncChannel*[T](capacity: int): AsyncChannel[T] =
     bounded: true,
     buf: newSeq[T](capacity),
     cap: capacity,
-    waitingReceivers: initDeque[WaitingReceiver[T]](),
-    waitingSenders: initDeque[WaitingSender[T]](),
   )
   if runtimeMtEnabled():
     result.mtEnabled = true
@@ -86,8 +84,6 @@ proc newAsyncChannel*[T](): AsyncChannel[T] =
   ## Create an unbounded async channel. Senders never block.
   result = AsyncChannel[T](
     unboundedBuf: initDeque[T](),
-    waitingReceivers: initDeque[WaitingReceiver[T]](),
-    waitingSenders: initDeque[WaitingSender[T]](),
   )
   if runtimeMtEnabled():
     result.mtEnabled = true
@@ -162,24 +158,21 @@ proc close*[T](ch: AsyncChannel[T]) =
   ## Close the channel. All waiting senders and receivers are woken
   ## with a ChannelClosed error. After close, trySend returns false
   ## and tryRecv drains remaining buffered items then returns none.
-  var pendingReceivers: seq[CpsFuture[T]]
-  var pendingSenders: seq[CpsVoidFuture]
+  var pendingReceivers: Deque[WaitingReceiver[T]]
+  var pendingSenders: Deque[WaitingSender[T]]
   withLock(ch.lock, ch.mtEnabled):
     ch.closed = true
-    while ch.waitingReceivers.len > 0:
-      let receiver = ch.waitingReceivers.popFirst()
-      if not receiver.fut.finished:
-        pendingReceivers.add(receiver.fut)
-    while ch.waitingSenders.len > 0:
-      let sender = ch.waitingSenders.popFirst()
-      if not sender.fut.finished:
-        pendingSenders.add(sender.fut)
-  # Fail all waiters outside the lock
+    pendingReceivers = move(ch.waitingReceivers)
+    pendingSenders = move(ch.waitingSenders)
+  # Each waiter and queued value now has a single owner outside the lock.
+  if pendingReceivers.len == 0 and pendingSenders.len == 0: return
   let err = newException(ChannelClosed, "Channel is closed")
-  for f in pendingReceivers:
-    f.fail(err)
-  for f in pendingSenders:
-    f.fail(err)
+  while pendingReceivers.len > 0:
+    let receiver = pendingReceivers.popFirst()
+    if not receiver.fut.finished: receiver.fut.fail(err)
+  while pendingSenders.len > 0:
+    let sender = pendingSenders.popFirst()
+    if not sender.fut.finished: sender.fut.fail(err)
 
 # ============================================================
 # Non-blocking operations

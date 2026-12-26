@@ -3,7 +3,7 @@ nim	UnixStream	cps/io/unix.html#UnixStream	type UnixStream		31
 nim	newUnixStream	cps/io/unix.html#newUnixStream,SocketHandle	proc newUnixStream(fd: SocketHandle): UnixStream		38
 nim	unixSocketIsReachable	cps/io/unix.html#unixSocketIsReachable,string	proc unixSocketIsReachable(path: string): bool		62
 nim	unixConnect	cps/io/unix.html#unixConnect,string	proc unixConnect(path: string): CpsFuture[UnixStream]		79
-nim	UnixListener	cps/io/unix.html#UnixListener	type UnixListener		159
-nim	unixListen	cps/io/unix.html#unixListen,string,int	proc unixListen(path: string; backlog: int = 128): UnixListener		165
-nim	accept	cps/io/unix.html#accept,UnixListener	proc accept(listener: UnixListener): CpsFuture[UnixStream]		194
-nim	close	cps/io/unix.html#close,UnixListener	proc close(listener: UnixListener)		241
+nim	UnixListener	cps/io/unix.html#UnixListener	type UnixListener		164
+nim	unixListen	cps/io/unix.html#unixListen,string,int	proc unixListen(path: string; backlog: int = 128): UnixListener		170
+nim	accept	cps/io/unix.html#accept,UnixListener	proc accept(listener: UnixListener): CpsFuture[UnixStream]		199
+nim	close	cps/io/unix.html#close,UnixListener	proc close(listener: UnixListener)		250

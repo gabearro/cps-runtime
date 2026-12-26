@@ -259,5 +259,57 @@ block testRaceCancelAlreadyCompleted:
   assert f2.isCancelled(), "f2 should be cancelled"
   echo "PASS: RaceCancel with already-completed future cancels others"
 
+# A winning callback or a cancelled input may replace the caller's
+# sequence. The original snapshot still determines the cleanup order.
+proc testRaceOwnership() =
+  block immediateMutation:
+    var inputs = @[newCpsVoidFuture(), newCpsVoidFuture(), newCpsVoidFuture()]
+    let tail = inputs[2]
+    inputs[0].addCallback(proc() = inputs.setLen(0))
+    inputs[1].complete()
+    let output = raceCancel(inputs)
+    doAssert output.finished and not output.hasError
+    doAssert tail.isCancelled and inputs.len == 0
+  block cleanupOrder:
+    var inputs = @[newCpsFuture[seq[string]](), newCpsFuture[seq[string]](),
+                   newCpsFuture[seq[string]]()]
+    let a = inputs[0]
+    let b = inputs[1]
+    let c = inputs[2]
+    var order: seq[int]
+    a.addCallback(proc() = order.add 0)
+    c.addCallback(proc() = order.add 2)
+    let output = raceCancel(inputs)
+    output.addCallback(proc() =
+      doAssert not a.finished and not c.finished
+      order.add 1
+      inputs.setLen(0))
+    b.complete(@["winner", "managed"])
+    doAssert order == @[1, 0, 2]
+    doAssert a.isCancelled and c.isCancelled and inputs.len == 0
+    doAssert output.read() == @["winner", "managed"]
+  block duplicates:
+    let a = newCpsVoidFuture()
+    let b = newCpsVoidFuture()
+    let value = raceCancel(a, b, b, a)
+    b.complete()
+    doAssert value.finished and not value.hasError
+    doAssert a.isCancelled and not b.isCancelled
+  block outputAlreadyCancelled:
+    let a = newCpsFuture[int]()
+    let b = newCpsFuture[int]()
+    let output = raceCancel(a, b)
+    output.cancel()
+    a.complete(34)
+    doAssert output.isCancelled and b.isCancelled
+
+block testRaceInputSnapshot:
+  let oldPolicy = localFutureDefaultEnabled()
+  defer: setLocalFutureDefault(oldPolicy)
+  for local in [false, true]:
+    setLocalFutureDefault(local)
+    testRaceOwnership()
+  echo "PASS: racing duplicate and reentrant callbacks"
+
 echo ""
 echo "All race/select tests passed!"

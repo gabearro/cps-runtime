@@ -18,7 +18,7 @@ import std/net except TimeoutError
 import ../runtime
 import ../transform
 import ../eventloop
-import ../private/platform
+import ../private/platform except AF_INET, AF_INET6
 import ../private/xorshift
 import ./streams
 import ./udp
@@ -260,7 +260,7 @@ proc parseIpv6(rdata: string): string =
   if rdata.len != 16:
     raise newException(DnsError, "Invalid AAAA record: " & $rdata.len & " bytes")
   var buf: array[46, char]  # INET6_ADDRSTRLEN
-  let p = inet_ntop(AF_INET6.cint, cast[pointer](unsafeAddr rdata[0]),
+  let p = inet_ntop(toInt(AF_INET6), cast[pointer](unsafeAddr rdata[0]),
                      cast[cstring](addr buf[0]), 46.int32)
   if p == nil:
     raise newException(DnsError, "inet_ntop failed for IPv6")

@@ -2,6 +2,50 @@
 
 import cps/runtime
 
+block testCompletedSignalOwner:
+  # Synchronous I/O can finish on a thread that subsequently runs
+  # another reactor. The next result must obey its own caller's policy.
+  proc bindOne(owner: CpsRuntime) =
+    withRuntime(owner.toHandle):
+      let first = cachedCompletedVoidFuture()
+      first.pinFutureRuntime()
+      doAssert first.isRuntimePinned() and first.futureRuntime().runtime == owner
+
+  proc verify(owner: CpsRuntime, local: bool) =
+    setLocalFutureDefault(local)
+    withRuntime(owner.toHandle):
+      let held = cachedCompletedVoidFuture()
+      doAssert held.finished and not held.hasError and not held.isRuntimePinned()
+      let control = completedVoidFuture()
+      doAssert held.isLocalFast() == control.isLocalFast()
+      doAssert held.futureRuntime().runtime == control.futureRuntime().runtime
+      held.pinFutureRuntime()
+      var invoked = 0
+      held.addCallback(proc() =
+        let nested = cachedCompletedVoidFuture()
+        doAssert nested != held and nested.finished and not nested.isRuntimePinned()
+        inc invoked)
+      doAssert invoked == 1 and held.isRuntimePinned()
+      let other = cachedCompletedVoidFuture()
+      doAssert other != held and not other.isRuntimePinned()
+      doAssert held.futureRuntime().runtime == owner
+      var simultaneous: array[12, CpsVoidFuture]
+      for i in 0 ..< simultaneous.len:
+        let next = cachedCompletedVoidFuture()
+        doAssert next != held and next != other and not next.isRuntimePinned()
+        for j in 0 ..< i:
+          doAssert simultaneous[j] != next and simultaneous[j].isRuntimePinned()
+        next.pinFutureRuntime()
+        simultaneous[i] = next
+
+  let initial = localFutureDefaultEnabled()
+  for local in [false, true, false]:
+    setLocalFutureDefault(not local)
+    bindOne(newCurrentThreadRuntime())
+    verify(newCurrentThreadRuntime(), local)
+  setLocalFutureDefault(initial)
+  echo "PASS: cached completions respect runtime changes and retained results"
+
 # Test basic continuation lifecycle
 block testContinuationLifecycle:
   var stepCount = 0
@@ -127,6 +171,35 @@ block testDropLastReferenceOnCompletion:
   holder.pending.complete()
   doAssert holder.pending == nil and ran
   echo "PASS: Callback delivery retains the completing future"
+
+block testTwoLocalCallbacks:
+  for promote in [false, true]:
+    for outcome in 0 .. 2:
+      let pending = newLocalCpsFuture[int]()
+      var order = ""
+      pending.addCallback(proc() = order.add 'a')
+      pending.addCallback(proc() =
+        order.add 'b'
+        pending.ensureShared()
+        pending.addCallback(proc() = order.add 'c'))
+      if promote: pending.ensureShared()
+      case outcome
+      of 0: pending.complete(41)
+      of 1: pending.cancel()
+      else: pending.fail(newException(IOError, "interrupted"))
+      doAssert order == "bca", order
+
+  when defined(nimAllocStats) and not defined(cpsSharedFuturesOnly):
+    var calls = 0
+    proc record() = inc calls
+    let item = newLocalCpsVoidFuture()
+    let before = getAllocStats()
+    item.addCallback(record)
+    item.addCallback(record)
+    let added = getAllocStats() - before
+    item.complete()
+    doAssert calls == 2 and added == default(AllocStats)
+  echo "PASS: two listeners share inline storage and preserve callback order"
 
 block testFailureCallbacks:
   for promoted in [false, true]:
@@ -295,5 +368,115 @@ block testForwardedValue:
     abandoned.completeFrom(completedFuture("late"))
     doAssert abandoned.isCancelled
   echo "PASS: forwarding retains the first completed value and preserves cancellation"
+
+block testOwnedCompletion:
+  type
+    Names = array[3, string]
+    Pair = tuple[first, second: string]
+
+  # The compiler can pass a large constant by address. Keep the public
+  # procedure type usable and never move out of the constant's storage.
+  let publish: proc(f: CpsFuture[Pair], value: sink Pair) {.nimcall.} =
+    completeTransferred[Pair]
+  let previous = localFutureDefaultEnabled()
+  for local in [true, false]:
+    setLocalFutureDefault(local)
+    let ready = completedFutureOwned(("hello", "world"))
+    doAssert ready.read() == ("hello", "world")
+    var names: Names = ["violet", "green", "gold"]
+    let copied = completedFuture(names)
+    let owned = newCpsFuture[Names]()
+    owned.completeOwned(names)
+    names[0][0] = 'V'
+    doAssert copied.read()[0] == "violet"
+    doAssert owned.read()[0] == "violet"
+    owned.completeOwned(["red", "red", "red"])
+    doAssert owned.read() == copied.read()
+    let reserved = newCpsFuture[Names]()
+    doAssert reserved.tryClaimHandoff()
+    # Claiming a handoff excludes cancellation but does not publish a result.
+    var delivered = 0
+    reserved.addCallback(proc() = inc delivered)
+    reserved.cancel()
+    doAssert not reserved.finished and not reserved.isCancelled and delivered == 0
+    reserved.completeHandoff(["violet", "green", "gold"])
+    doAssert reserved.finished and delivered == 1 and reserved.read() == copied.read()
+    let stopped = newCpsFuture[Names]()
+    stopped.cancel()
+    stopped.completeOwned(["red", "red", "red"])
+    doAssert stopped.finished and stopped.isCancelled
+    let shared = newCpsFuture[Pair]()
+    shared.ensureShared()
+    publish(shared, ("one", "two"))
+    publish(shared, ("later", "ignored"))
+    doAssert shared.read() == ("one", "two")
+  setLocalFutureDefault(previous)
+  echo "PASS: owned completions preserve constants, aliases and the first result"
+
+block testFailureCallbackTargets:
+  let a = newCurrentThreadRuntime()
+  let b = newCurrentThreadRuntime()
+
+  proc run(a, b: CpsRuntime, share, fail: bool) =
+    var trace: string
+    withRuntime(a.toHandle):
+      let pending = newLocalCpsFuture[int]()
+      pending.addFailureCallback(proc() =
+        doAssert currentRuntimePointer() == cast[pointer](a)
+        trace.add 'f')
+      pending.addCallbackOn(b.toHandle, proc() =
+        doAssert currentRuntimePointer() == cast[pointer](b)
+        trace.add 'b')
+      pending.addCallback(proc() =
+        doAssert currentRuntimePointer() == cast[pointer](a)
+        trace.add 'a')
+      if share: pending.ensureShared()
+      withRuntime(b.toHandle):
+        if fail: pending.cancel()
+        else: pending.complete(42)
+      doAssert trace == (if fail: "abf" else: "ab")
+      doAssert currentRuntimePointer() == cast[pointer](a)
+
+  for share in [true, false]:
+    for fail in [true, false]: run(a, b, share, fail)
+  echo "PASS: a failure callback keeps its original target across promotion"
+
+block testCompletionWakeTarget:
+  # The waiter is already registered when its completion callback moves
+  # the result to another runtime. The original owner must still wake up.
+  proc checkOwner(local: bool, action: int) =
+    let owner = newCurrentThreadRuntime()
+    let destination = newCurrentThreadRuntime()
+    var wakes, unrelated: int
+    owner.wakeReactor = proc() {.gcsafe.} = inc wakes
+    destination.wakeReactor = proc() {.gcsafe.} = inc unrelated
+    withRuntime(owner.toHandle):
+      var value = newLocalCpsFuture[int]()
+      if not local: value.ensureShared()
+      # runCps binds a waiter before entering the loop. A shared-only
+      # build can create an unbound future even via newLocalCpsFuture.
+      value.bindFutureRuntime(owner.toHandle)
+      var trace: string
+      value.addFailureCallback(proc() = trace.add 'f')
+      value.addCallback(proc() = trace.add 'a')
+      value.addCallback(proc() = trace.add 'b')
+      value.addCallback(proc() =
+        doAssert value.finished
+        value.bindFutureRuntime(destination.toHandle)
+        value = nil)
+      owner.runCpsWaitEnter()
+      destination.runCpsWaitEnter()
+      case action
+      of 0: value.completeOwned(7)
+      of 1: value.fail(newException(IOError, "done"))
+      else: value.cancel()
+      owner.runCpsWaitLeave()
+      destination.runCpsWaitLeave()
+      doAssert value == nil and wakes == 1 and unrelated == 0
+      doAssert trace == (if action == 0: "ba" else: "baf")
+
+  for local in [true, false]:
+    for action in 0..2: checkOwner(local, action)
+  echo "PASS: completing a future wakes its waiting runtime across rebinding"
 
 echo "All CPS core tests passed!"

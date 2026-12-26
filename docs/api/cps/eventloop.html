@@ -64,9 +64,10 @@
   wakePipeRead*: SocketHandle ## Read end of wake pipe (SocketHandle(-1) = not initialized)
   wakePipeWrite*: SocketHandle ## Write end of wake pipe (SocketHandle(-1) = not initialized)
   mtActive*: bool            ## Whether MT extensions are active
-  when defined(linux):
+  when KeepOwnedInterest:
   stats*: LoopStats">EventLoop</a></li>
 <li><a class="reference" href="#EventLoopRawProc" title="EventLoopRawProc = proc (ctx: pointer) {.nimcall, gcsafe.}">EventLoopRawProc</a></li>
+<li><a class="reference" href="#IoRegistrationErrorHandler" title="IoRegistrationErrorHandler = proc (message: string) {.closure.}">IoRegistrationErrorHandler</a></li>
 <li><a class="reference" href="#LoopStats" title="LoopStats = object
   tickCount*: int64          ## Total number of tick() calls
   totalCallbacksRun*: int64  ## Total ready-queue callbacks executed
@@ -100,6 +101,10 @@
 <ul class="simple nested-toc-section">allTasks
   <li><a class="reference" href="#allTasks%2CopenArray%5BVoidTask%5D" title="allTasks(tasks: openArray[VoidTask]): CpsVoidFuture">allTasks(tasks: openArray[VoidTask]): CpsVoidFuture</a></li>
 <li><a class="reference" href="#allTasks%2CopenArray%5BTask%5BT%5D%5D" title="allTasks[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]]">allTasks[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">armReadWatch
+  <li><a class="reference" href="#armReadWatch%2CEventLoop%2CSocketHandle%2Cproc%29" title="armReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})">armReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">blockOn
@@ -136,6 +141,10 @@
 </ul>
 <ul class="simple nested-toc-section">disarmOwned
   <li><a class="reference" href="#disarmOwned%2CEventLoop%2CSocketHandle" title="disarmOwned(loop: EventLoop; fd: SocketHandle)">disarmOwned(loop: EventLoop; fd: SocketHandle)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">disarmReadWatch
+  <li><a class="reference" href="#disarmReadWatch%2CEventLoop%2CSocketHandle" title="disarmReadWatch(loop: EventLoop; fd: SocketHandle)">disarmReadWatch(loop: EventLoop; fd: SocketHandle)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">drainCrossThreadQueue
@@ -188,6 +197,10 @@
 <li><a class="reference" href="#isCancelled%2CTask%5BT%5D" title="isCancelled[T](t: Task[T]): bool">isCancelled[T](t: Task[T]): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">isCurrentEventLoop
+  <li><a class="reference" href="#isCurrentEventLoop%2CEventLoop" title="isCurrentEventLoop(loop: EventLoop): bool">isCurrentEventLoop(loop: EventLoop): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">isCurrentThreadOwner
   <li><a class="reference" href="#isCurrentThreadOwner%2CEventLoop" title="isCurrentThreadOwner(loop: EventLoop): bool">isCurrentThreadOwner(loop: EventLoop): bool</a></li>
 
@@ -203,6 +216,10 @@
 </ul>
 <ul class="simple nested-toc-section">newEventLoop
   <li><a class="reference" href="#newEventLoop" title="newEventLoop(): EventLoop">newEventLoop(): EventLoop</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">nextReactorTurn
+  <li><a class="reference" href="#nextReactorTurn" title="nextReactorTurn(): auto">nextReactorTurn(): auto</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">pendingTimerCount
@@ -225,26 +242,56 @@
   <li><a class="reference" href="#postToEventLoop%2CEventLoop%2CsinkCrossThreadCallback" title="postToEventLoop(loop: EventLoop; cbArg: sink CrossThreadCallback)">postToEventLoop(loop: EventLoop; cbArg: sink CrossThreadCallback)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">prepareFrameStop
+  <li><a class="reference" href="#prepareFrameStop%2CEventLoop%2CFrameStop" title="prepareFrameStop(loop: EventLoop; slot: var FrameStop)">prepareFrameStop(loop: EventLoop; slot: var FrameStop)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">read
   <li><a class="reference" href="#read%2CTask%5BT%5D" title="read[T](t: Task[T]): T">read[T](t: Task[T]): T</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">rearmReadWatch
+  <li><a class="reference" href="#rearmReadWatch%2CEventLoop%2CSocketHandle%2Cproc%29%2CMonoTime" title="rearmReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};
+               started: MonoTime)">rearmReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};
+               started: MonoTime)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">recordWakeSignal
   <li><a class="reference" href="#recordWakeSignal%2CEventLoop" title="recordWakeSignal(loop: EventLoop)">recordWakeSignal(loop: EventLoop)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">registerOwnedRead
+  <li><a class="reference" href="#registerOwnedRead%2CEventLoop%2CSocketHandle%2Csinkproc%29" title="registerOwnedRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})">registerOwnedRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">registerRead
   <li><a class="reference" href="#registerRead%2CEventLoop%2Cint%2Csinkproc%29" title="registerRead(loop: EventLoop; fd: int; cb: sink proc () {.closure.})">registerRead(loop: EventLoop; fd: int; cb: sink proc () {.closure.})</a></li>
 <li><a class="reference" href="#registerRead%2CEventLoop%2CSocketHandle%2Csinkproc%29" title="registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})">registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})</a></li>
+<li><a class="reference" href="#registerRead%2CEventLoop%2CSocketHandle%2Csinkproc%29%2CsinkIoRegistrationErrorHandler" title="registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};
+             onError: sink IoRegistrationErrorHandler)">registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};
+             onError: sink IoRegistrationErrorHandler)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">registerTimer
   <li><a class="reference" href="#registerTimer%2CEventLoop%2Cint%2Csinkproc%29" title="registerTimer(loop: EventLoop; delayMs: int; cb: sink proc () {.closure.}): TimerHandle">registerTimer(loop: EventLoop; delayMs: int; cb: sink proc () {.closure.}): TimerHandle</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">registerTimerAt
+  <li><a class="reference" href="#registerTimerAt%2CEventLoop%2CMonoTime%2Csinkproc%29" title="registerTimerAt(loop: EventLoop; deadline: MonoTime; cb: sink proc () {.closure.}): TimerHandle">registerTimerAt(loop: EventLoop; deadline: MonoTime; cb: sink proc () {.closure.}): TimerHandle</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">registerWrite
   <li><a class="reference" href="#registerWrite%2CEventLoop%2Cint%2Csinkproc%29" title="registerWrite(loop: EventLoop; fd: int; cb: sink proc () {.closure.})">registerWrite(loop: EventLoop; fd: int; cb: sink proc () {.closure.})</a></li>
 <li><a class="reference" href="#registerWrite%2CEventLoop%2CSocketHandle%2Csinkproc%29" title="registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})">registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})</a></li>
+<li><a class="reference" href="#registerWrite%2CEventLoop%2CSocketHandle%2Csinkproc%29%2CsinkIoRegistrationErrorHandler" title="registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};
+              onError: sink IoRegistrationErrorHandler)">registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};
+              onError: sink IoRegistrationErrorHandler)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">replaceTimerAt
+  <li><a class="reference" href="#replaceTimerAt%2CEventLoop%2CTimerHandle%2CMonoTime%2Csinkproc%29" title="replaceTimerAt(loop: EventLoop; handle: var TimerHandle; deadline: MonoTime;
+               cb: sink proc () {.closure.})">replaceTimerAt(loop: EventLoop; handle: var TimerHandle; deadline: MonoTime;
+               cb: sink proc () {.closure.})</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">resetStats
@@ -385,7 +432,7 @@ Return whether the task's future has completed.Return the completed task value o
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="runtime.html">runtime</a>, <a class="reference external" href="private/mpsc_queue.html">private/mpsc_queue</a>, <a class="reference external" href="private/platform.html">private/platform</a>
+    <a class="reference external" href="runtime.html">runtime</a>, <a class="reference external" href="runtime.html">runtime</a>, <a class="reference external" href="private/mpsc_queue.html">private/mpsc_queue</a>, <a class="reference external" href="private/frame_wait.html">private/frame_wait</a>, <a class="reference external" href="private/turn_budget.html">private/turn_budget</a>, <a class="reference external" href="private/platform.html">private/platform</a>, <a class="reference external" href="private/socket_selector.html">private/socket_selector</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -398,7 +445,7 @@ Return whether the task's future has completed.Return the completed task value o
   <span class="Identifier">wakePipeRead</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> <span class="Comment">## Read end of wake pipe (SocketHandle(-1) = not initialized)</span>
   <span class="Identifier">wakePipeWrite</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> <span class="Comment">## Write end of wake pipe (SocketHandle(-1) = not initialized)</span>
   <span class="Identifier">mtActive</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>            <span class="Comment">## Whether MT extensions are active</span>
-  <span class="Keyword">when</span> <span class="Identifier">defined</span><span class="Other">(</span><span class="Identifier">linux</span><span class="Other">)</span><span class="Other">:</span>
+  <span class="Keyword">when</span> <span class="Identifier">KeepOwnedInterest</span><span class="Other">:</span>
   <span class="Identifier">stats</span><span class="Operator">*</span><span class="Other">:</span> <a href="eventloop.html#LoopStats"><span class="Identifier">LoopStats</span></a></pre></dt>
   <dd>
     
@@ -412,6 +459,14 @@ Return whether the task's future has completed.Return the completed task value o
     
     Unmanaged callback accepted by <tt class="docutils literal"><span class="pre">postRawToEventLoop</span></tt>.
     
+  </dd>
+</div>
+<div id="IoRegistrationErrorHandler">
+  <dt><pre><a href="eventloop.html#IoRegistrationErrorHandler"><span class="Identifier">IoRegistrationErrorHandler</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">message</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dd>
+
+    Runs on the reactor if installing a readiness callback failed.
+
   </dd>
 </div>
 <div id="LoopStats">
@@ -505,10 +560,22 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 
 </div>
+<div id="armReadWatch-procs-all">
+  <div id="armReadWatch,EventLoop,SocketHandle,proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#armReadWatch%2CEventLoop%2CSocketHandle%2Cproc%29"><span class="Identifier">armReadWatch</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Install a read on its reactor. Raises on failure. Handle it before publishing the waiter. Off-reactor callers use registerRead.
+
+  </dd>
+</div>
+
+</div>
 <div id="blockOn-procs-all">
   <div id="blockOn,RuntimeHandle,CpsVoidFuture">
   <dt><pre><span class="Keyword">proc</span> <a href="#blockOn%2CRuntimeHandle%2CCpsVoidFuture"><span class="Identifier">blockOn</span></a><span class="Other">(</span><span class="Identifier">handle</span><span class="Other">:</span> <a href="runtime.html#RuntimeHandle"><span class="Identifier">RuntimeHandle</span></a><span class="Other">;</span> <span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
+    <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
     <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -593,8 +660,8 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 <div id="disableCrossThreadWake-procs-all">
   <div id="disableCrossThreadWake,EventLoop">
-  <dt><pre><span class="Keyword">proc</span> <a href="#disableCrossThreadWake%2CEventLoop"><span class="Identifier">disableCrossThreadWake</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#disableCrossThreadWake%2CEventLoop"><span class="Identifier">disableCrossThreadWake</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Remove cross-thread control state and release its descriptors/closures.
@@ -618,7 +685,7 @@ Return whether the task's future has completed.Return the completed task value o
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Consume a one-shot callback. On an MT reactor a foreign thread may close or reuse the descriptor immediately upon receiving the result.
+    Consume a one-shot callback. Its recipient may close or reuse the descriptor immediately. Only disarmOwned permits a retained filter.
 
   </dd>
 </div>
@@ -626,11 +693,23 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 <div id="disarmOwned-procs-all">
   <div id="disarmOwned,EventLoop,SocketHandle">
-  <dt><pre><span class="Keyword">proc</span> <a href="#disarmOwned%2CEventLoop%2CSocketHandle"><span class="Identifier">disarmOwned</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#disarmOwned%2CEventLoop%2CSocketHandle"><span class="Identifier">disarmOwned</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
-    Consume a readiness notification for a descriptor kept on this reactor. The owner must use unregister before closing or handing off the fd. This allows an immediate rearm without a Linux epoll delete/add pair.
+    Consume a readiness notification for a descriptor kept on this reactor. The owner must use unregister before closing or handing off the fd. This allows immediate rearm without deleting and adding the interest.
+
+  </dd>
+</div>
+
+</div>
+<div id="disarmReadWatch-procs-all">
+  <div id="disarmReadWatch,EventLoop,SocketHandle">
+  <dt><pre><span class="Keyword">proc</span> <a href="#disarmReadWatch%2CEventLoop%2CSocketHandle"><span class="Identifier">disarmReadWatch</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Mark a reusable watch inactive while still owning its callback. No callback can run again before an explicit rearm.
     
   </dd>
 </div>
@@ -638,9 +717,8 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 <div id="drainCrossThreadQueue-procs-all">
   <div id="drainCrossThreadQueue,EventLoop">
-  <dt><pre><span class="Keyword">proc</span> <a href="#drainCrossThreadQueue%2CEventLoop"><span class="Identifier">drainCrossThreadQueue</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#drainCrossThreadQueue%2CEventLoop"><span class="Identifier">drainCrossThreadQueue</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Drain all callbacks from the lock-free MPSC queue (event loop thread only).
@@ -652,7 +730,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div id="enableCrossThreadWake-procs-all">
   <div id="enableCrossThreadWake,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#enableCrossThreadWake%2CEventLoop"><span class="Identifier">enableCrossThreadWake</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Add a wake descriptor and MPSC inbox to an event loop. Reactor pools use this for control messages while all normal I/O remains shard-local.
@@ -814,6 +892,18 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 
 </div>
+<div id="isCurrentEventLoop-procs-all">
+  <div id="isCurrentEventLoop,EventLoop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#isCurrentEventLoop%2CEventLoop"><span class="Identifier">isCurrentEventLoop</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Test the same binding as getEventLoop without creating a loop.
+
+  </dd>
+</div>
+
+</div>
 <div id="isCurrentThreadOwner-procs-all">
   <div id="isCurrentThreadOwner,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#isCurrentThreadOwner%2CEventLoop"><span class="Identifier">isCurrentThreadOwner</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -870,6 +960,17 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 
 </div>
+<div id="nextReactorTurn-procs-all">
+  <div id="nextReactorTurn">
+  <dt><pre><span class="Keyword">proc</span> <a href="#nextReactorTurn"><span class="Identifier">nextReactorTurn</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Use <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span> <span class="Identifier">nextReactorTurn</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> in a CPS procedure to resume through the reactor ready queue. This lets timers and socket events make progress between batches of synchronous work. The operation binds to the current reactor when awaited.
+
+  </dd>
+</div>
+
+</div>
 <div id="pendingTimerCount-procs-all">
   <div id="pendingTimerCount,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#pendingTimerCount%2CEventLoop"><span class="Identifier">pendingTimerCount</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -886,7 +987,7 @@ Return whether the task's future has completed.Return the completed task value o
   <div id="poll,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#poll%2CEventLoop"><span class="Identifier">poll</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span class="Identifier">discardable</span><span class="Other">,</span>
                                    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
-                                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Run one non-blocking event-loop iteration and report whether work ran.
@@ -931,6 +1032,18 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 
 </div>
+<div id="prepareFrameStop-procs-all">
+  <div id="prepareFrameStop,EventLoop,FrameStop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#prepareFrameStop%2CEventLoop%2CFrameStop"><span class="Identifier">prepareFrameStop</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">slot</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="private/frame_wait.html#FrameStop"><span class="Identifier">FrameStop</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Bind cancellation to this selector. A migrated task needs a new observer, independent of work queued on its previous reactor.
+
+  </dd>
+</div>
+
+</div>
 <div id="read-procs-all">
   <div id="read,Task[T]">
   <dt><pre><span class="Keyword">proc</span> <a href="#read%2CTask%5BT%5D"><span class="Identifier">read</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">t</span><span class="Other">:</span> <a href="eventloop.html#Task"><span class="Identifier">Task</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
@@ -938,6 +1051,19 @@ Return whether the task's future has completed.Return the completed task value o
     
     
     
+  </dd>
+</div>
+
+</div>
+<div id="rearmReadWatch-procs-all">
+  <div id="rearmReadWatch,EventLoop,SocketHandle,proc),MonoTime">
+  <dt><pre><span class="Keyword">proc</span> <a href="#rearmReadWatch%2CEventLoop%2CSocketHandle%2Cproc%29%2CMonoTime"><span class="Identifier">rearmReadWatch</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">;</span>
+                    <span class="Identifier">started</span><span class="Other">:</span> <span class="Identifier">MonoTime</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    The final action of a synchronous read callback has already taken a clock sample for the new deadline. Charge that turn immediately.
+
   </dd>
 </div>
 
@@ -950,6 +1076,19 @@ Return whether the task's future has completed.Return the completed task value o
     
     Record that a wake callback was processed on the reactor thread.
     
+  </dd>
+</div>
+
+</div>
+<div id="registerOwnedRead-procs-all">
+  <div id="registerOwnedRead,EventLoop,SocketHandle,sinkproc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#registerOwnedRead%2CEventLoop%2CSocketHandle%2Csinkproc%29"><span class="Identifier">registerOwnedRead</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span>
+                       <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Install a one-shot read on the owning reactor.
+
   </dd>
 </div>
 
@@ -973,6 +1112,17 @@ Return whether the task's future has completed.Return the completed task value o
     
   </dd>
 </div>
+<div id="registerRead,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler">
+  <dt><pre><span class="Keyword">proc</span> <a href="#registerRead%2CEventLoop%2CSocketHandle%2Csinkproc%29%2CsinkIoRegistrationErrorHandler"><span class="Identifier">registerRead</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span>
+                  <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">;</span>
+                  <span class="Identifier">onError</span><span class="Other">:</span> <span class="Identifier">sink</span> <a href="eventloop.html#IoRegistrationErrorHandler"><span class="Identifier">IoRegistrationErrorHandler</span></a><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Register a read or report an installation failure on the reactor.
+
+  </dd>
+</div>
 
 </div>
 <div id="registerTimer-procs-all">
@@ -984,6 +1134,19 @@ Return whether the task's future has completed.Return the completed task value o
     
     Register a one-shot timer with the event loop.
     
+  </dd>
+</div>
+
+</div>
+<div id="registerTimerAt-procs-all">
+  <div id="registerTimerAt,EventLoop,MonoTime,sinkproc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#registerTimerAt%2CEventLoop%2CMonoTime%2Csinkproc%29"><span class="Identifier">registerTimerAt</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">deadline</span><span class="Other">:</span> <span class="Identifier">MonoTime</span><span class="Other">;</span>
+                     <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span><span class="Other">:</span> <a href="eventloop.html#TimerHandle"><span class="Identifier">TimerHandle</span></a> {.<span class="Identifier">discardable</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Register a one-shot timer at an absolute monotonic deadline.
+
   </dd>
 </div>
 
@@ -1008,6 +1171,30 @@ Return whether the task's future has completed.Return the completed task value o
     
   </dd>
 </div>
+<div id="registerWrite,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler">
+  <dt><pre><span class="Keyword">proc</span> <a href="#registerWrite%2CEventLoop%2CSocketHandle%2Csinkproc%29%2CsinkIoRegistrationErrorHandler"><span class="Identifier">registerWrite</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span>
+                   <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">;</span>
+                   <span class="Identifier">onError</span><span class="Other">:</span> <span class="Identifier">sink</span> <a href="eventloop.html#IoRegistrationErrorHandler"><span class="Identifier">IoRegistrationErrorHandler</span></a><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Register a write or report an installation failure on the reactor.
+
+  </dd>
+</div>
+
+</div>
+<div id="replaceTimerAt-procs-all">
+  <div id="replaceTimerAt,EventLoop,TimerHandle,MonoTime,sinkproc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#replaceTimerAt%2CEventLoop%2CTimerHandle%2CMonoTime%2Csinkproc%29"><span class="Identifier">replaceTimerAt</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">handle</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="eventloop.html#TimerHandle"><span class="Identifier">TimerHandle</span></a><span class="Other">;</span>
+                    <span class="Identifier">deadline</span><span class="Other">:</span> <span class="Identifier">MonoTime</span><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Replace a timer owned by this caller. Any copy of the previous handle stays cancelled, even if its old deadline is still queued.
+
+  </dd>
+</div>
 
 </div>
 <div id="resetStats-procs-all">
@@ -1024,7 +1211,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div id="runCps-procs-all">
   <div id="runCps,CpsVoidFuture">
   <dt><pre><span class="Keyword">proc</span> <a href="#runCps%2CCpsVoidFuture"><span class="Identifier">runCps</span></a><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span>
-    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
                                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1033,8 +1220,8 @@ Return whether the task's future has completed.Return the completed task value o
   </dd>
 </div>
 <div id="runCps,VoidTask">
-  <dt><pre><span class="Keyword">proc</span> <a href="#runCps%2CVoidTask"><span class="Identifier">runCps</span></a><span class="Other">(</span><span class="Identifier">t</span><span class="Other">:</span> <a href="eventloop.html#VoidTask"><span class="Identifier">VoidTask</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span>
-                                    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#runCps%2CVoidTask"><span class="Identifier">runCps</span></a><span class="Other">(</span><span class="Identifier">t</span><span class="Other">:</span> <a href="eventloop.html#VoidTask"><span class="Identifier">VoidTask</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span>
+                                    <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
                            <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1063,7 +1250,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div id="runCpsOn-procs-all">
   <div id="runCpsOn,RuntimeHandle,CpsVoidFuture">
   <dt><pre><span class="Keyword">proc</span> <a href="#runCpsOn%2CRuntimeHandle%2CCpsVoidFuture"><span class="Identifier">runCpsOn</span></a><span class="Other">(</span><span class="Identifier">handle</span><span class="Other">:</span> <a href="runtime.html#RuntimeHandle"><span class="Identifier">RuntimeHandle</span></a><span class="Other">;</span> <span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1084,7 +1271,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div id="runForever-procs-all">
   <div id="runForever">
   <dt><pre><span class="Keyword">proc</span> <a href="#runForever"><span class="Identifier">runForever</span></a><span class="Other">(</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
-                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Run forever until it completes or is stopped.
@@ -1093,7 +1280,7 @@ Return whether the task's future has completed.Return the completed task value o
 </div>
 <div id="runForever,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#runForever%2CEventLoop"><span class="Identifier">runForever</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
-                                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Run forever until it completes or is stopped.
@@ -1226,7 +1413,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div id="tick-procs-all">
   <div id="tick,EventLoop">
   <dt><pre><span class="Keyword">proc</span> <a href="#tick%2CEventLoop"><span class="Identifier">tick</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
-                             <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                             <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Run one event-loop iteration, blocking until readiness when idle.
@@ -1293,7 +1480,7 @@ Return whether the task's future has completed.Return the completed task value o
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Return selector handles excluding the runtime's internal wake descriptor.
+    Return active registrations excluding the runtime's wake descriptor.
     
   </dd>
 </div>
@@ -1413,7 +1600,7 @@ Return whether the task's future has completed.Return the completed task value o
 <div class="section" id="19">
   <h1><a class="toc-backref" href="#19">Exports</a></h1>
   <dl class="item">
-    <a href="runtime.html#ensureShared,CpsFuture[T]"><span class="Identifier">ensureShared</span></a>, <a href="runtime.html#ensureShared,CpsVoidFuture"><span class="Identifier">ensureShared</span></a>, <a href="runtime.html#failedVoidFuture,ref.CatchableError"><span class="Identifier">failedVoidFuture</span></a>, <a href="runtime.html#cancel,CpsFuture[T]"><span class="Identifier">cancel</span></a>, <a href="runtime.html#completedVoidFuture"><span class="Identifier">completedVoidFuture</span></a>, <a href="runtime.html#completeTransferred,CpsFuture[T],sinkT"><span class="Identifier">completeTransferred</span></a>, <a href="runtime.html#newCpsFuture"><span class="Identifier">newCpsFuture</span></a>, <a href="runtime.html#leave,RuntimeGuard"><span class="Identifier">leave</span></a>, <a href="runtime.html#clearCurrentEventLoop"><span class="Identifier">clearCurrentEventLoop</span></a>, <a href="runtime.html#raceCancel,varargs[CpsFuture[T]]"><span class="Identifier">raceCancel</span></a>, <a href="runtime.html#freeAtomicCounter,ptr.AtomicCounter"><span class="Identifier">freeAtomicCounter</span></a>, <a href="runtime.html#cancel,CpsVoidFuture"><span class="Identifier">cancel</span></a>, <a href="runtime.html#fail,CpsFuture[T],ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#finished,CpsVoidFuture"><span class="Identifier">finished</span></a>, <a href="private/cross_thread_closure.html#runClosureTask,OwnedClosureTask,typedesc[T]"><span class="Identifier">runClosureTask</span></a>, <a href="runtime.html#finished,CpsFuture[T]"><span class="Identifier">finished</span></a>, <a href="runtime.html#detachSignalCallback,CpsVoidFuture,proc)"><span class="Identifier">detachSignalCallback</span></a>, <a href="runtime.html#tryCurrentRuntime"><span class="Identifier">tryCurrentRuntime</span></a>, <a href="runtime.html#pinFutureRuntime,CpsFuture[T]"><span class="Identifier">pinFutureRuntime</span></a>, <a href="private/cross_thread_closure.html#ClosureReturnRoute"><span class="Identifier">ClosureReturnRoute</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsRuntime,CpsFuture[T]"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#mtCallbackDispatcher"><span class="Identifier">mtCallbackDispatcher</span></a>, <a href="runtime.html#tryClaimHandoff,F"><span class="Identifier">tryClaimHandoff</span></a>, <a href="runtime.html#newCpsVoidFuture"><span class="Identifier">newCpsVoidFuture</span></a>, <a href="runtime.html#toHandle,CpsRuntime"><span class="Identifier">toHandle</span></a>, <a href="runtime.html#hasError,CpsFuture[T]"><span class="Identifier">hasError</span></a>, <a href="runtime.html#CpsContractError"><span class="Identifier">CpsContractError</span></a>, <a href="runtime.html#ContinuationState"><span class="Identifier">ContinuationState</span></a>, <a href="runtime.html#addCallbackOn,CpsVoidFuture,RuntimeHandle,sinkproc)"><span class="Identifier">addCallbackOn</span></a>, <a href="runtime.html#addCallback,CpsVoidFuture,sinkproc)"><span class="Identifier">addCallback</span></a>, <a href="runtime.html#readBorrowed,CpsFuture[T]"><span class="Identifier">readBorrowed</span></a>, <a href="runtime.html#tryMigrateTo,CpsVoidFuture,RuntimeHandle"><span class="Identifier">tryMigrateTo</span></a>, <a href="runtime.html#raceCancel,varargs[CpsVoidFuture]"><span class="Identifier">raceCancel</span></a>, <a href="private/cross_thread_closure.html#currentClosureReturnRoute"><span class="Identifier">currentClosureReturnRoute</span></a>, <a href="runtime.html#pass,sinkContinuation"><span class="Identifier">pass</span></a>, <a href="runtime.html#bindCurrentEventLoop,CpsRuntime,pointer,int"><span class="Identifier">bindCurrentEventLoop</span></a>, <a href="runtime.html#newRuntime,RuntimeConfig"><span class="Identifier">newRuntime</span></a>, <a href="runtime.html#failTransferred,CpsVoidFuture,"><span class="Identifier">failTransferred</span></a>, <a href="runtime.html#pinFutureWaitWorker,CpsFuture[T]"><span class="Identifier">pinFutureWaitWorker</span></a>, <a href="runtime.html#completedLocalFuture,T"><span class="Identifier">completedLocalFuture</span></a>, <a href="runtime.html#isSchedulerWorker"><span class="Identifier">isSchedulerWorker</span></a>, <a href="runtime.html#tryMigrateTo,CpsFuture[T],RuntimeHandle"><span class="Identifier">tryMigrateTo</span></a>, <a href="runtime.html#halt,sinkContinuation"><span class="Identifier">halt</span></a>, <a href="runtime.html#isSuspended,Continuation"><span class="Identifier">isSuspended</span></a>, <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a>, <a href="runtime.html#currentWorkerId"><span class="Identifier">currentWorkerId</span></a>, <a href="runtime.html#setFutureRootContinuation,CpsFuture[T],Continuation"><span class="Identifier">setFutureRootContinuation</span></a>, <a href="runtime.html#read,CpsVoidFuture"><span class="Identifier">read</span></a>, <a href="runtime.html#AtomicCounter"><span class="Identifier">AtomicCounter</span></a>, <a href="runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a>, <a href="runtime.html#setLocalFutureDefault,bool"><span class="Identifier">setLocalFutureDefault</span></a>, <a href="runtime.html#select,varargs[CpsFuture[T]]"><span class="Identifier">select</span></a>, <a href="runtime.html#isFinished,Continuation"><span class="Identifier">isFinished</span></a>, <a href="runtime.html#cachedCompletedVoidFuture"><span class="Identifier">cachedCompletedVoidFuture</span></a>, <a href="runtime.html#newCurrentThreadRuntime"><span class="Identifier">newCurrentThreadRuntime</span></a>, <a href="runtime.html#linkCancellationSource,F,F"><span class="Identifier">linkCancellationSource</span></a>, <a href="private/cross_thread_closure.html#prepareCrossThreadClosure,T"><span class="Identifier">prepareCrossThreadClosure</span></a>, <a href="runtime.html#MainReactorCallbackWorker"><span class="Identifier">MainReactorCallbackWorker</span></a>, <a href="runtime.html#runCpsWaitLeave,CpsRuntime"><span class="Identifier">runCpsWaitLeave</span></a>, <a href="runtime.html#deferCurrentWorker,sinkproc)"><span class="Identifier">deferCurrentWorker</span></a>, <a href="runtime.html#fail,CpsVoidFuture,ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#defaultRuntimeConfig"><span class="Identifier">defaultRuntimeConfig</span></a>, <a href="runtime.html#runtimeFlavor,RuntimeHandle"><span class="Identifier">runtimeFlavor</span></a>, <a href="runtime.html#abandonResumePermit,Continuation"><span class="Identifier">abandonResumePermit</span></a>, <a href="runtime.html#bounce,Trampoline"><span class="Identifier">bounce</span></a>, <a href="runtime.html#migrateTo,CpsFuture[T],RuntimeHandle"><span class="Identifier">migrateTo</span></a>, <a href="runtime.html#grantPermit,CpsVoidFuture,PermitSource"><span class="Identifier">grantPermit</span></a>, <a href="runtime.html#currentRuntimePointer"><span class="Identifier">currentRuntimePointer</span></a>, <a href="runtime.html#complete,CpsVoidFuture"><span class="Identifier">complete</span></a>, <a href="runtime.html#setFutureRootContinuation,CpsVoidFuture,Continuation"><span class="Identifier">setFutureRootContinuation</span></a>, <a href="runtime.html#pinFutureWaitWorker,CpsVoidFuture"><span class="Identifier">pinFutureWaitWorker</span></a>, <a href="runtime.html#currentThreadIdentity"><span class="Identifier">currentThreadIdentity</span></a>, <a href="runtime.html#completeFrom,CpsFuture[T],CpsFuture[T]"><span class="Identifier">completeFrom</span></a>, <a href="private/cross_thread_closure.html#takeClosureTask,T"><span class="Identifier">takeClosureTask</span></a>, <a href="runtime.html#run,sinkContinuation"><span class="Identifier">run</span></a>, <a href="runtime.html#runUntilSuspend,sinkContinuation"><span class="Identifier">runUntilSuspend</span></a>, <a href="runtime.html#withRuntime.t,RuntimeHandle,untyped"><span class="Identifier">withRuntime</span></a>, <a href="runtime.html#failedLocalFuture,ref.CatchableError"><span class="Identifier">failedLocalFuture</span></a>, <a href="runtime.html#currentEventLoopRuntimePtr"><span class="Identifier">currentEventLoopRuntimePtr</span></a>, <a href="runtime.html#FuturePerfMode"><span class="Identifier">FuturePerfMode</span></a>, <a href="runtime.html#isRuntimePinned,CpsVoidFuture"><span class="Identifier">isRuntimePinned</span></a>, <a href="runtime.html#runCpsWaitLeave"><span class="Identifier">runCpsWaitLeave</span></a>, <a href="runtime.html#getRuntimeStats"><span class="Identifier">getRuntimeStats</span></a>, <a href="runtime.html#complete,CpsFuture[T],T"><span class="Identifier">complete</span></a>, <a href="runtime.html#setMainRuntime,CpsRuntime"><span class="Identifier">setMainRuntime</span></a>, <a href="runtime.html#pinFutureRuntime,CpsVoidFuture"><span class="Identifier">pinFutureRuntime</span></a>, <a href="runtime.html#Trampoline"><span class="Identifier">Trampoline</span></a>, <a href="runtime.html#isCancelled,CpsFuture[T]"><span class="Identifier">isCancelled</span></a>, <a href="runtime.html#isNil,RuntimeHandle"><span class="Identifier">isNil</span></a>, <a href="runtime.html#initTrampoline,sinkContinuation"><span class="Identifier">initTrampoline</span></a>, <a href="runtime.html#preparePermitResume,Continuation,CpsVoidFuture"><span class="Identifier">preparePermitResume</span></a>, <a href="runtime.html#registerMtRuntimeFactory,MtRuntimeFactoryProc"><span class="Identifier">registerMtRuntimeFactory</span></a>, <a href="runtime.html#bindFutureRuntime,CpsFuture[T],RuntimeHandle"><span class="Identifier">bindFutureRuntime</span></a>, <a href="runtime.html#enter,RuntimeHandle"><span class="Identifier">enter</span></a>, <a href="runtime.html#runCpsWaitEnter,CpsRuntime"><span class="Identifier">runCpsWaitEnter</span></a>, <a href="runtime.html#acceptResumePermit,Continuation"><span class="Identifier">acceptResumePermit</span></a>, <a href="private/cross_thread_closure.html#OwnedClosureTask"><span class="Identifier">OwnedClosureTask</span></a>, <a href="runtime.html#isSharedSafe,CpsFuture[T]"><span class="Identifier">isSharedSafe</span></a>, <a href="runtime.html#setCurrentRuntime,CpsRuntime"><span class="Identifier">setCurrentRuntime</span></a>, <a href="runtime.html#mtDispatcher"><span class="Identifier">mtDispatcher</span></a>, <a href="runtime.html#completeHandoff,CpsFuture[T],sinkT"><span class="Identifier">completeHandoff</span></a>, <a href="runtime.html#mtYieldDispatcher"><span class="Identifier">mtYieldDispatcher</span></a>, <a href="runtime.html#RuntimeStats"><span class="Identifier">RuntimeStats</span></a>, <a href="runtime.html#completedFuture,T"><span class="Identifier">completedFuture</span></a>, <a href="runtime.html#RuntimeGuard"><span class="Identifier">RuntimeGuard</span></a>, <a href="runtime.html#CancellationError"><span class="Identifier">CancellationError</span></a>, <a href="runtime.html#isCancelled,CpsVoidFuture"><span class="Identifier">isCancelled</span></a>, <a href="runtime.html#read,CpsFuture[T]"><span class="Identifier">read</span></a>, <a href="runtime.html#RuntimeFlavor"><span class="Identifier">RuntimeFlavor</span></a>, <a href="runtime.html#runtimeId,RuntimeHandle"><span class="Identifier">runtimeId</span></a>, <a href="runtime.html#mainRuntime"><span class="Identifier">mainRuntime</span></a>, <a href="runtime.html#resetRuntimeStats"><span class="Identifier">resetRuntimeStats</span></a>, <a href="runtime.html#failTransferred,CpsFuture[T],"><span class="Identifier">failTransferred</span></a>, <a href="runtime.html#isRuntimePinned,CpsFuture[T]"><span class="Identifier">isRuntimePinned</span></a>, <a href="runtime.html#race,varargs[CpsVoidFuture]"><span class="Identifier">race</span></a>, <a href="runtime.html#completedLocalVoidFuture"><span class="Identifier">completedLocalVoidFuture</span></a>, <a href="runtime.html#currentRuntime"><span class="Identifier">currentRuntime</span></a>, <a href="runtime.html#isReactorThread"><span class="Identifier">isReactorThread</span></a>, <a href="runtime.html#hasError,CpsVoidFuture"><span class="Identifier">hasError</span></a>, <a href="runtime.html#isLocalFast,CpsVoidFuture"><span class="Identifier">isLocalFast</span></a>, <a href="private/cross_thread_closure.html#releaseClosureTask,OwnedClosureTask,typedesc[T]"><span class="Identifier">releaseClosureTask</span></a>, <a href="runtime.html#race,varargs[CpsFuture[T]]"><span class="Identifier">race</span></a>, <a href="runtime.html#isRunning,Continuation"><span class="Identifier">isRunning</span></a>, <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a>, <a href="runtime.html#getError,CpsVoidFuture"><span class="Identifier">getError</span></a>, <a href="runtime.html#newAtomicCounter,int"><span class="Identifier">newAtomicCounter</span></a>, <a href="runtime.html#RuntimeAffinityError"><span class="Identifier">RuntimeAffinityError</span></a>, <a href="runtime.html#newLocalCpsFuture"><span class="Identifier">newLocalCpsFuture</span></a>, <a href="runtime.html#suspend,sinkContinuation"><span class="Identifier">suspend</span></a>, <a href="runtime.html#RuntimeConfig"><span class="Identifier">RuntimeConfig</span></a>, <a href="runtime.html#fail,sinkContinuation,ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#getError,CpsFuture[T]"><span class="Identifier">getError</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsRuntime,CpsVoidFuture"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#isLocalFast,CpsFuture[T]"><span class="Identifier">isLocalFast</span></a>, <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a>, <a href="runtime.html#newContinuation,typedesc[Continuation],proc(sinkContinuation)"><span class="Identifier">newContinuation</span></a>, <a href="runtime.html#failedLocalVoidFuture,ref.CatchableError"><span class="Identifier">failedLocalVoidFuture</span></a>, <a href="runtime.html#runCpsWaitEnter"><span class="Identifier">runCpsWaitEnter</span></a>, <a href="runtime.html#futureRuntime,CpsVoidFuture"><span class="Identifier">futureRuntime</span></a>, <a href="runtime.html#addCallbackOn,CpsFuture[T],RuntimeHandle,sinkproc)"><span class="Identifier">addCallbackOn</span></a>, <a href="runtime.html#setContinuation.t,Continuation,untyped"><span class="Identifier">setContinuation</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsVoidFuture"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#failedFuture,ref.CatchableError"><span class="Identifier">failedFuture</span></a>, <a href="runtime.html#addFailureCallback,F,sinkproc)"><span class="Identifier">addFailureCallback</span></a>, <a href="runtime.html#newLocalCpsVoidFuture"><span class="Identifier">newLocalCpsVoidFuture</span></a>, <a href="runtime.html#migrateTo,CpsVoidFuture,RuntimeHandle"><span class="Identifier">migrateTo</span></a>, <a href="runtime.html#bindFutureRuntime,CpsVoidFuture,RuntimeHandle"><span class="Identifier">bindFutureRuntime</span></a>, <a href="runtime.html#isSharedSafe,CpsVoidFuture"><span class="Identifier">isSharedSafe</span></a>, <a href="runtime.html#completeHandoff,CpsVoidFuture"><span class="Identifier">completeHandoff</span></a>, <a href="runtime.html#currentIoShardId"><span class="Identifier">currentIoShardId</span></a>, <a href="runtime.html#currentEventLoopPtr"><span class="Identifier">currentEventLoopPtr</span></a>, <a href="runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a>, <a href="runtime.html#currentSchedulerPtr"><span class="Identifier">currentSchedulerPtr</span></a>, <a href="runtime.html#setCurrentRuntimeBorrowed,CpsRuntime"><span class="Identifier">setCurrentRuntimeBorrowed</span></a>, <a href="runtime.html#newMultiThreadRuntime,int,int,int,int,bool"><span class="Identifier">newMultiThreadRuntime</span></a>, <a href="runtime.html#mtModeEnabled"><span class="Identifier">mtModeEnabled</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsFuture[T]"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#localFutureDefaultEnabled"><span class="Identifier">localFutureDefaultEnabled</span></a>, <a href="runtime.html#RuntimeHandle"><span class="Identifier">RuntimeHandle</span></a>, <a href="runtime.html#mtWakeReactor"><span class="Identifier">mtWakeReactor</span></a>, <a href="runtime.html#futureRuntime,CpsFuture[T]"><span class="Identifier">futureRuntime</span></a>, <a href="runtime.html#addCallback,CpsFuture[T],sinkproc)"><span class="Identifier">addCallback</span></a>
+    <a href="runtime.html#ensureShared,CpsFuture[T]"><span class="Identifier">ensureShared</span></a>, <a href="runtime.html#ensureShared,CpsVoidFuture"><span class="Identifier">ensureShared</span></a>, <a href="runtime.html#completedVoidFuture"><span class="Identifier">completedVoidFuture</span></a>, <a href="runtime.html#pinFutureRuntime,CpsFuture[T]"><span class="Identifier">pinFutureRuntime</span></a>, <a href="runtime.html#asFuture,sinkCpsPoll[T]"><span class="Identifier">asFuture</span></a>, <a href="runtime.html#leave,RuntimeGuard"><span class="Identifier">leave</span></a>, <a href="runtime.html#cachedCompletedFuture,bool"><span class="Identifier">cachedCompletedFuture</span></a>, <a href="runtime.html#fail,CpsFuture[T],ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#migrateTo,CpsFuture[T],RuntimeHandle"><span class="Identifier">migrateTo</span></a>, <a href="runtime.html#setContinuation.t,Continuation,untyped"><span class="Identifier">setContinuation</span></a>, <a href="runtime.html#tryCurrentRuntime"><span class="Identifier">tryCurrentRuntime</span></a>, <a href="runtime.html#pinFutureRuntime,CpsVoidFuture"><span class="Identifier">pinFutureRuntime</span></a>, <a href="runtime.html#freeAtomicCounter,ptr.AtomicCounter"><span class="Identifier">freeAtomicCounter</span></a>, <a href="runtime.html#newCpsVoidFuture"><span class="Identifier">newCpsVoidFuture</span></a>, <a href="runtime.html#toHandle,CpsRuntime"><span class="Identifier">toHandle</span></a>, <a href="runtime.html#futureRuntime,CpsFuture[T]"><span class="Identifier">futureRuntime</span></a>, <a href="runtime.html#newContinuation,typedesc[Continuation],proc(sinkContinuation)"><span class="Identifier">newContinuation</span></a>, <a href="runtime.html#addCallbackOn,CpsFuture[T],RuntimeHandle,sinkproc)"><span class="Identifier">addCallbackOn</span></a>, <a href="runtime.html#failedLocalFuture,ref.CatchableError"><span class="Identifier">failedLocalFuture</span></a>, <a href="runtime.html#pass,sinkContinuation"><span class="Identifier">pass</span></a>, <a href="runtime.html#bindCurrentEventLoop,CpsRuntime,pointer,int"><span class="Identifier">bindCurrentEventLoop</span></a>, <a href="runtime.html#pinFutureWaitWorker,CpsVoidFuture"><span class="Identifier">pinFutureWaitWorker</span></a>, <a href="runtime.html#tryMigrateTo,CpsVoidFuture,RuntimeHandle"><span class="Identifier">tryMigrateTo</span></a>, <a href="runtime.html#AtomicCounter"><span class="Identifier">AtomicCounter</span></a>, <a href="runtime.html#PermitSource"><span class="Identifier">PermitSource</span></a>, <a href="runtime.html#isFinished,Continuation"><span class="Identifier">isFinished</span></a>, <a href="runtime.html#cachedCompletedVoidFuture"><span class="Identifier">cachedCompletedVoidFuture</span></a>, <a href="runtime.html#linkCancellationSource,F,F"><span class="Identifier">linkCancellationSource</span></a>, <a href="runtime.html#MainReactorCallbackWorker"><span class="Identifier">MainReactorCallbackWorker</span></a>, <a href="runtime.html#runCpsWaitLeave,CpsRuntime"><span class="Identifier">runCpsWaitLeave</span></a>, <a href="runtime.html#deferCurrentWorker,sinkproc)"><span class="Identifier">deferCurrentWorker</span></a>, <a href="runtime.html#fail,CpsVoidFuture,ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a>, <a href="runtime.html#runtimeFlavor,RuntimeHandle"><span class="Identifier">runtimeFlavor</span></a>, <a href="runtime.html#abandonResumePermit,Continuation"><span class="Identifier">abandonResumePermit</span></a>, <a href="runtime.html#bounce,Trampoline"><span class="Identifier">bounce</span></a>, <a href="runtime.html#migrateTo,CpsVoidFuture,RuntimeHandle"><span class="Identifier">migrateTo</span></a>, <a href="runtime.html#grantPermit,CpsVoidFuture,PermitSource"><span class="Identifier">grantPermit</span></a>, <a href="runtime.html#completeHandoff,CpsVoidFuture"><span class="Identifier">completeHandoff</span></a>, <a href="runtime.html#complete,CpsFuture[T],T"><span class="Identifier">complete</span></a>, <a href="runtime.html#setFutureRootContinuation,CpsVoidFuture,Continuation"><span class="Identifier">setFutureRootContinuation</span></a>, <a href="private/cross_thread_closure.html#takeClosureTask,T"><span class="Identifier">takeClosureTask</span></a>, <a href="runtime.html#runUntilSuspend,sinkContinuation"><span class="Identifier">runUntilSuspend</span></a>, <a href="runtime.html#withRuntime.t,RuntimeHandle,untyped"><span class="Identifier">withRuntime</span></a>, <a href="runtime.html#mtCallbackDispatcher"><span class="Identifier">mtCallbackDispatcher</span></a>, <a href="runtime.html#readBorrowed,CpsFuture[T]"><span class="Identifier">readBorrowed</span></a>, <a href="runtime.html#currentEventLoopRuntimePtr"><span class="Identifier">currentEventLoopRuntimePtr</span></a>, <a href="runtime.html#FuturePerfMode"><span class="Identifier">FuturePerfMode</span></a>, <a href="runtime.html#endIoAttempt,F,bool"><span class="Identifier">endIoAttempt</span></a>, <a href="runtime.html#isRuntimePinned,CpsVoidFuture"><span class="Identifier">isRuntimePinned</span></a>, <a href="runtime.html#getRuntimeStats"><span class="Identifier">getRuntimeStats</span></a>, <a href="runtime.html#complete,CpsVoidFuture"><span class="Identifier">complete</span></a>, <a href="runtime.html#setMainRuntime,CpsRuntime"><span class="Identifier">setMainRuntime</span></a>, <a href="runtime.html#Trampoline"><span class="Identifier">Trampoline</span></a>, <a href="runtime.html#race,varargs[CpsFuture[T]]"><span class="Identifier">race</span></a>, <a href="runtime.html#enter,RuntimeHandle"><span class="Identifier">enter</span></a>, <a href="runtime.html#runCpsWaitEnter,CpsRuntime"><span class="Identifier">runCpsWaitEnter</span></a>, <a href="private/cross_thread_closure.html#OwnedClosureTask"><span class="Identifier">OwnedClosureTask</span></a>, <a href="runtime.html#setCurrentRuntime,CpsRuntime"><span class="Identifier">setCurrentRuntime</span></a>, <a href="runtime.html#acceptResumePermit,Continuation"><span class="Identifier">acceptResumePermit</span></a>, <a href="runtime.html#CpsPoll"><span class="Identifier">CpsPoll</span></a>, <a href="runtime.html#cancel,CpsFuture[T]"><span class="Identifier">cancel</span></a>, <a href="runtime.html#completedFutureOwned,sinkT"><span class="Identifier">completedFutureOwned</span></a>, <a href="runtime.html#mainRuntime"><span class="Identifier">mainRuntime</span></a>, <a href="runtime.html#resetRuntimeStats"><span class="Identifier">resetRuntimeStats</span></a>, <a href="runtime.html#failTransferred,CpsVoidFuture,"><span class="Identifier">failTransferred</span></a>, <a href="runtime.html#completedLocalVoidFuture"><span class="Identifier">completedLocalVoidFuture</span></a>, <a href="runtime.html#initTrampoline,sinkContinuation"><span class="Identifier">initTrampoline</span></a>, <a href="runtime.html#runCpsWaitLeave"><span class="Identifier">runCpsWaitLeave</span></a>, <a href="runtime.html#race,varargs[CpsVoidFuture]"><span class="Identifier">race</span></a>, <a href="runtime.html#isSharedSafe,CpsFuture[T]"><span class="Identifier">isSharedSafe</span></a>, <a href="runtime.html#RuntimeAffinityError"><span class="Identifier">RuntimeAffinityError</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsRuntime,CpsVoidFuture"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#isLocalFast,CpsVoidFuture"><span class="Identifier">isLocalFast</span></a>, <a href="runtime.html#failedVoidFuture,ref.CatchableError"><span class="Identifier">failedVoidFuture</span></a>, <a href="runtime.html#failedLocalVoidFuture,ref.CatchableError"><span class="Identifier">failedLocalVoidFuture</span></a>, <a href="runtime.html#runCpsWaitEnter"><span class="Identifier">runCpsWaitEnter</span></a>, <a href="runtime.html#mtModeEnabled"><span class="Identifier">mtModeEnabled</span></a>, <a href="runtime.html#addCallbackOn,CpsVoidFuture,RuntimeHandle,sinkproc)"><span class="Identifier">addCallbackOn</span></a>, <a href="runtime.html#failedFuture,ref.CatchableError"><span class="Identifier">failedFuture</span></a>, <a href="runtime.html#newLocalCpsVoidFuture"><span class="Identifier">newLocalCpsVoidFuture</span></a>, <a href="runtime.html#bindFutureRuntime,CpsVoidFuture,RuntimeHandle"><span class="Identifier">bindFutureRuntime</span></a>, <a href="runtime.html#CancellationError"><span class="Identifier">CancellationError</span></a>, <a href="runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a>, <a href="runtime.html#read,CpsVoidFuture"><span class="Identifier">read</span></a>, <a href="runtime.html#newMultiThreadRuntime,int,int,int,int,bool"><span class="Identifier">newMultiThreadRuntime</span></a>, <a href="runtime.html#mtDispatcher"><span class="Identifier">mtDispatcher</span></a>, <a href="runtime.html#runInlineIfLocal.t,Continuation,untyped"><span class="Identifier">runInlineIfLocal</span></a>, <a href="runtime.html#read,CpsFuture[T]"><span class="Identifier">read</span></a>, <a href="runtime.html#futureRuntime,CpsVoidFuture"><span class="Identifier">futureRuntime</span></a>, <a href="runtime.html#newCpsFuture"><span class="Identifier">newCpsFuture</span></a>, <a href="runtime.html#cancel,CpsVoidFuture"><span class="Identifier">cancel</span></a>, <a href="runtime.html#finished,CpsVoidFuture"><span class="Identifier">finished</span></a>, <a href="runtime.html#clearCurrentEventLoop"><span class="Identifier">clearCurrentEventLoop</span></a>, <a href="runtime.html#raceCancel,varargs[CpsFuture[T]]"><span class="Identifier">raceCancel</span></a>, <a href="runtime.html#RuntimeStats"><span class="Identifier">RuntimeStats</span></a>, <a href="runtime.html#addCallback,CpsFuture[T],sinkproc)"><span class="Identifier">addCallback</span></a>, <a href="private/cross_thread_closure.html#runClosureTask,OwnedClosureTask,typedesc[T]"><span class="Identifier">runClosureTask</span></a>, <a href="runtime.html#finished,CpsFuture[T]"><span class="Identifier">finished</span></a>, <a href="runtime.html#addFailureCallback,F,sinkproc)"><span class="Identifier">addFailureCallback</span></a>, <a href="runtime.html#isCancelled,CpsVoidFuture"><span class="Identifier">isCancelled</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsRuntime,CpsFuture[T]"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#tryClaimHandoff,F"><span class="Identifier">tryClaimHandoff</span></a>, <a href="runtime.html#CpsContractError"><span class="Identifier">CpsContractError</span></a>, <a href="runtime.html#ContinuationState"><span class="Identifier">ContinuationState</span></a>, <a href="runtime.html#tryMigrateTo,CpsFuture[T],RuntimeHandle"><span class="Identifier">tryMigrateTo</span></a>, <a href="runtime.html#raceCancel,varargs[CpsVoidFuture]"><span class="Identifier">raceCancel</span></a>, <a href="private/cross_thread_closure.html#currentClosureReturnRoute"><span class="Identifier">currentClosureReturnRoute</span></a>, <a href="runtime.html#completeTransferred,CpsFuture[T],sinkT"><span class="Identifier">completeTransferred</span></a>, <a href="runtime.html#newRuntime,RuntimeConfig"><span class="Identifier">newRuntime</span></a>, <a href="runtime.html#completedLocalFuture,T"><span class="Identifier">completedLocalFuture</span></a>, <a href="runtime.html#isSchedulerWorker"><span class="Identifier">isSchedulerWorker</span></a>, <a href="runtime.html#pinFutureWaitWorker,CpsFuture[T]"><span class="Identifier">pinFutureWaitWorker</span></a>, <a href="runtime.html#isSuspended,Continuation"><span class="Identifier">isSuspended</span></a>, <a href="runtime.html#Continuation"><span class="Identifier">Continuation</span></a>, <a href="runtime.html#currentWorkerId"><span class="Identifier">currentWorkerId</span></a>, <a href="runtime.html#setFutureRootContinuation,CpsFuture[T],Continuation"><span class="Identifier">setFutureRootContinuation</span></a>, <a href="runtime.html#setLocalFutureDefault,bool"><span class="Identifier">setLocalFutureDefault</span></a>, <a href="runtime.html#newCurrentThreadRuntime"><span class="Identifier">newCurrentThreadRuntime</span></a>, <a href="private/cross_thread_closure.html#prepareCrossThreadClosure,T"><span class="Identifier">prepareCrossThreadClosure</span></a>, <a href="runtime.html#completedFuture,T"><span class="Identifier">completedFuture</span></a>, <a href="runtime.html#isSharedSafe,CpsVoidFuture"><span class="Identifier">isSharedSafe</span></a>, <a href="runtime.html#defaultRuntimeConfig"><span class="Identifier">defaultRuntimeConfig</span></a>, <a href="runtime.html#currentRuntimePointer"><span class="Identifier">currentRuntimePointer</span></a>, <a href="runtime.html#currentThreadIdentity"><span class="Identifier">currentThreadIdentity</span></a>, <a href="runtime.html#completeFrom,CpsFuture[T],CpsFuture[T]"><span class="Identifier">completeFrom</span></a>, <a href="runtime.html#run,sinkContinuation"><span class="Identifier">run</span></a>, <a href="runtime.html#addCallback,CpsVoidFuture,sinkproc)"><span class="Identifier">addCallback</span></a>, <a href="runtime.html#defineRunCheck.t,untyped,typed"><span class="Identifier">defineRunCheck</span></a>, <a href="runtime.html#failTransferred,CpsFuture[T],"><span class="Identifier">failTransferred</span></a>, <a href="runtime.html#isRunning,Continuation"><span class="Identifier">isRunning</span></a>, <a href="runtime.html#select,varargs[CpsFuture[T]]"><span class="Identifier">select</span></a>, <a href="runtime.html#isNil,RuntimeHandle"><span class="Identifier">isNil</span></a>, <a href="runtime.html#preparePermitResume,Continuation,CpsVoidFuture"><span class="Identifier">preparePermitResume</span></a>, <a href="runtime.html#halt,sinkContinuation"><span class="Identifier">halt</span></a>, <a href="runtime.html#bindFutureRuntime,CpsFuture[T],RuntimeHandle"><span class="Identifier">bindFutureRuntime</span></a>, <a href="runtime.html#detachSignalCallback,CpsVoidFuture,proc)"><span class="Identifier">detachSignalCallback</span></a>, <a href="runtime.html#currentRuntime"><span class="Identifier">currentRuntime</span></a>, <a href="runtime.html#suspend,sinkContinuation"><span class="Identifier">suspend</span></a>, <a href="runtime.html#mtYieldDispatcher"><span class="Identifier">mtYieldDispatcher</span></a>, <a href="runtime.html#RuntimeGuard"><span class="Identifier">RuntimeGuard</span></a>, <a href="runtime.html#RuntimeFlavor"><span class="Identifier">RuntimeFlavor</span></a>, <a href="runtime.html#runtimeId,RuntimeHandle"><span class="Identifier">runtimeId</span></a>, <a href="private/cross_thread_closure.html#ClosureReturnRoute"><span class="Identifier">ClosureReturnRoute</span></a>, <a href="runtime.html#completeHandoff,CpsFuture[T],sinkT"><span class="Identifier">completeHandoff</span></a>, <a href="runtime.html#isReactorThread"><span class="Identifier">isReactorThread</span></a>, <a href="private/cross_thread_closure.html#releaseClosureTask,OwnedClosureTask,typedesc[T]"><span class="Identifier">releaseClosureTask</span></a>, <a href="runtime.html#isRuntimePinned,CpsFuture[T]"><span class="Identifier">isRuntimePinned</span></a>, <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a>, <a href="runtime.html#newAtomicCounter,int"><span class="Identifier">newAtomicCounter</span></a>, <a href="runtime.html#registerMtRuntimeFactory,MtRuntimeFactoryProc"><span class="Identifier">registerMtRuntimeFactory</span></a>, <a href="runtime.html#newLocalCpsFuture"><span class="Identifier">newLocalCpsFuture</span></a>, <a href="runtime.html#RuntimeConfig"><span class="Identifier">RuntimeConfig</span></a>, <a href="runtime.html#fail,sinkContinuation,ref.CatchableError"><span class="Identifier">fail</span></a>, <a href="runtime.html#getError,CpsFuture[T]"><span class="Identifier">getError</span></a>, <a href="runtime.html#completeOwned,CpsFuture[T],sinkT"><span class="Identifier">completeOwned</span></a>, <a href="runtime.html#read,CpsPoll[T]"><span class="Identifier">read</span></a>, <a href="runtime.html#isCancelled,CpsFuture[T]"><span class="Identifier">isCancelled</span></a>, <a href="runtime.html#hasError,CpsFuture[T]"><span class="Identifier">hasError</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsFuture[T]"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#cpsAwaitVia.t,typed"><span class="Identifier">cpsAwaitVia</span></a>, <a href="runtime.html#currentIoShardId"><span class="Identifier">currentIoShardId</span></a>, <a href="runtime.html#currentEventLoopPtr"><span class="Identifier">currentEventLoopPtr</span></a>, <a href="runtime.html#mtWakeReactor"><span class="Identifier">mtWakeReactor</span></a>, <a href="runtime.html#currentSchedulerPtr"><span class="Identifier">currentSchedulerPtr</span></a>, <a href="runtime.html#setCurrentRuntimeBorrowed,CpsRuntime"><span class="Identifier">setCurrentRuntimeBorrowed</span></a>, <a href="runtime.html#getError,CpsVoidFuture"><span class="Identifier">getError</span></a>, <a href="runtime.html#hasError,CpsVoidFuture"><span class="Identifier">hasError</span></a>, <a href="runtime.html#waitRunCpsSignal,CpsVoidFuture"><span class="Identifier">waitRunCpsSignal</span></a>, <a href="runtime.html#localFutureDefaultEnabled"><span class="Identifier">localFutureDefaultEnabled</span></a>, <a href="runtime.html#RuntimeHandle"><span class="Identifier">RuntimeHandle</span></a>, <a href="runtime.html#isLocalFast,CpsFuture[T]"><span class="Identifier">isLocalFast</span></a>, <a href="runtime.html#beginIoAttempt,F"><span class="Identifier">beginIoAttempt</span></a>
   </dl>
 </div>
 
@@ -1423,7 +1610,7 @@ Return whether the task's future has completed.Return the completed task value o
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 14:39:03 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:25 UTC</small>
       </div>
     </div>
   </div>

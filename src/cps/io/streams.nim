@@ -73,6 +73,8 @@ proc writeBorrowed*(s: AsyncStream, data: pointer,
     return failedVoidFuture(newException(AsyncIoError, "Cannot write to closed stream"))
   if size <= 0:
     return cachedCompletedVoidFuture()
+  if data == nil:
+    return failedVoidFuture(newException(ValueError, "Missing write buffer"))
   if s.writeBorrowedProc != nil:
     return s.writeBorrowedProc(s, data, size)
   var owned = newString(size)
@@ -88,6 +90,8 @@ proc writevBorrowed*(s: AsyncStream, first: pointer, firstLen: int,
     return failedVoidFuture(newException(AsyncIoError, "Cannot write to closed stream"))
   if secondLen <= 0: return s.writeBorrowed(first, firstLen)
   if firstLen <= 0: return s.writeBorrowed(second, secondLen)
+  if first == nil or second == nil or firstLen > high(int) - secondLen:
+    return failedVoidFuture(newException(ValueError, "Invalid write buffers"))
   if s.writevBorrowedProc != nil:
     return s.writevBorrowedProc(s, first, firstLen, second, secondLen)
   var owned = newString(firstLen + secondLen)
@@ -145,7 +149,7 @@ proc tryWakeWaiters(bs: BufferStream) =
 proc bufferStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
   let bs = BufferStream(s)
   if bs.bufferAvail > 0:
-    return completedFuture(bs.consumeBuffer(size))
+    return completedFutureOwned(bs.consumeBuffer(size))
   if bs.eofSignaled:
     return completedFuture("")
   let fut = newCpsFuture[string]()
@@ -201,7 +205,7 @@ proc prefixedStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
     let n = min(size, remaining)
     let data = ps.prefix[ps.prefixPos ..< ps.prefixPos + n]
     ps.prefixPos += n
-    return completedFuture(data)
+    return completedFutureOwned(data)
   ps.inner.read(size)
 
 proc prefixedStreamWrite(s: AsyncStream, data: string): CpsVoidFuture =

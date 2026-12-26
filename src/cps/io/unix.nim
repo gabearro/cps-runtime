@@ -89,7 +89,11 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
     fut.fail(newException(streams.AsyncIoError, "Failed to create Unix socket"))
     return fut
 
-  fd.setBlocking(false)
+  try:
+    fd.prepareSocket()
+  except AsyncIoError as err:
+    fut.fail(err)
+    return fut
 
   var writeRegistered = false
   var fdClosed = false
@@ -114,7 +118,7 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
     return fut
 
   let errCode = osLastError()
-  if errCode.isInProgress():
+  if errCode.isInProgress() or errCode.isInterrupted():
     writeRegistered = true
     loop.registerWrite(fd, proc() =
       # A queued readiness hint can outlive cancellation or handoff.
@@ -127,18 +131,19 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
       if fut.finished:
         closePendingFd()
         return
-      var optVal: cint = 0
-      var optLen: SockLen = sizeof(optVal).SockLen
-      let r = getsockopt(fd, SOL_SOCKET.cint, SO_ERROR.cint,
-                          cast[pointer](addr optVal), addr optLen)
-      if r != 0 or optVal != 0:
+      let error = finishConnect(fd, errCode.isInterrupted() or errCode.isWouldBlock())
+      if error.int != 0:
         closePendingFd()
-        fut.fail(newException(streams.AsyncIoError, "Connection failed: " & $optVal))
+        fut.fail(newException(AsyncIoError, "Connection failed: " & osErrorMsg(error)))
       elif fut.tryClaimHandoff():
         fdClosed = true
         fut.completeHandoff(newUnixStream(fd))
       else:
         closePendingFd()
+    , proc(msg: string) =
+      writeRegistered = false
+      closePendingFd()
+      fut.fail(newException(AsyncIoError, "Cannot wait for connect: " & msg))
     )
   else:
     closePendingFd()
@@ -173,7 +178,7 @@ proc unixListen*(path: string, backlog: int = 128): UnixListener =
   if fd == osInvalidSocket:
     raise newException(streams.AsyncIoError, "Failed to create Unix socket")
 
-  fd.setBlocking(false)
+  fd.prepareSocket()
 
   # Unlink existing socket file if present
   discard unlink(path.cstring)
@@ -203,16 +208,17 @@ proc accept*(listener: UnixListener): CpsFuture[UnixStream] =
   listener.pendingAccept = fut
 
   proc tryAccept() =
-    var clientAddr: SockaddrUn
-    var addrLen: SockLen = sizeof(clientAddr).SockLen
-    let clientFd = accept(listener.fd, cast[ptr SockAddr](addr clientAddr), addr addrLen)
+    let clientFd = acceptSocket(listener.fd)
     if clientFd == osInvalidSocket:
       let err = osLastError()
-      if err.isWouldBlock():
+      if err.isWouldBlock() or err.retryAccept():
         loop.registerRead(listener.fd, proc() =
           if listener.closed or listener.pendingAccept != fut: return
           loop.disarm(listener.fd)
           if not fut.finished: tryAccept()
+        , proc(msg: string) =
+          if listener.pendingAccept == fut: listener.pendingAccept = nil
+          fut.fail(newException(AsyncIoError, "Cannot wait for accept: " & msg))
         )
         return
       else:
@@ -220,10 +226,13 @@ proc accept*(listener: UnixListener): CpsFuture[UnixStream] =
         fut.fail(newException(streams.AsyncIoError, "Accept failed: " & osErrorMsg(err)))
         return
 
-    # Set accepted fd non-blocking
-    clientFd.setBlocking(false)
-
     listener.pendingAccept = nil
+    when not defined(linux):
+      try:
+        clientFd.prepareSocket()
+      except AsyncIoError as err:
+        fut.fail(err)
+        return
     if fut.tryClaimHandoff():
       fut.completeHandoff(newUnixStream(clientFd))
     else:

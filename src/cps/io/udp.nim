@@ -7,17 +7,17 @@
 ## (e.g., DNS): fire-and-forget sends to pre-resolved IPs, persistent
 ## read callbacks, and raw datagram access.
 
-import std/[nativesockets, net, os, strutils]
+import std/[monotimes, nativesockets, net, os, strutils, times]
 import ../runtime
 import ../eventloop
-import ../private/platform
+import ../private/platform except AF_INET, AF_INET6, IPPROTO_UDP
 import ./streams
 
 when defined(bsd) and not defined(openbsd) and not declared(SO_NOSIGPIPE):
   var SO_NOSIGPIPE {.importc, header: "<sys/socket.h>".}: cint
 
 when defined(linux):
-  import std/posix
+  import std/posix except AF_INET, AF_INET6, IPPROTO_UDP
 
   type UdpMMsgHdr {.importc: "struct mmsghdr", pure, final,
                      header: "<sys/socket.h>".} = object
@@ -32,6 +32,16 @@ type
     fd*: SocketHandle
     domain*: Domain
     closed*: bool
+    watching: bool
+    generation: uint64
+    reading: CpsFuture[Datagram]
+    sends: seq[PendingSend]
+
+  PendingSend = ref object
+    future: CpsVoidFuture
+    timer: TimerHandle
+    fd: SocketHandle
+    slot: int
 
   Datagram* = object
     data*: string
@@ -53,10 +63,14 @@ const
 
 proc newUdpSocket*(domain: Domain = AF_INET): UdpSocket =
   ## Create a new non-blocking UDP socket.
-  let fd = createNativeSocket(domain, SOCK_DGRAM, IPPROTO_UDP)
+  let fd = createNativeSocket(domain, nativesockets.SOCK_DGRAM, IPPROTO_UDP)
   if fd == osInvalidSocket:
     raise newException(streams.AsyncIoError, "Failed to create UDP socket")
-  fd.setBlocking(false)
+  try:
+    fd.configureNonBlocking()
+  except OSError as err:
+    fd.close()
+    raise newException(AsyncIoError, "Cannot set nonblocking mode: " & err.msg)
   when declared(SO_NOSIGPIPE):
     var yes: cint = 1
     discard setsockopt(fd, SOL_SOCKET.cint, SO_NOSIGPIPE,
@@ -74,7 +88,7 @@ proc bindAddr*(sock: UdpSocket, host: string, port: int,
                                addr optval, sizeof(optval).SockLen) != 0:
       raise newException(streams.AsyncIoError, "Failed to set UDP SO_REUSEPORT")
 
-  let aiList = getAddrInfo(host, Port(port), sock.domain, SOCK_DGRAM, IPPROTO_UDP)
+  let aiList = getAddrInfo(host, Port(port), sock.domain, nativesockets.SOCK_DGRAM, IPPROTO_UDP)
   if aiList == nil:
     raise newException(streams.AsyncIoError, "Could not resolve bind address: " & host)
 
@@ -113,16 +127,16 @@ proc fillSockaddrIp*(ip: string, port: int, domain: Domain,
   zeroMem(addr sa, sizeof(sa))
   if domain == AF_INET:
     var sa4 = cast[ptr Sockaddr_in](addr sa)
-    sa4.sin_family = AF_INET.TSa_Family
+    sa4.sin_family = toInt(AF_INET).TSa_Family
     sa4.sin_port = nativesockets.htons(port.uint16)
-    if inet_pton(AF_INET.cint, ip.cstring, addr sa4.sin_addr) != 1:
+    if inet_pton(toInt(AF_INET), ip.cstring, addr sa4.sin_addr) != 1:
       raise newException(streams.AsyncIoError, "Invalid IPv4 address: " & ip)
     result = sizeof(Sockaddr_in).SockLen
   elif domain == AF_INET6:
     var sa6 = cast[ptr Sockaddr_in6](addr sa)
-    sa6.sin6_family = AF_INET6.TSa_Family
+    sa6.sin6_family = toInt(AF_INET6).TSa_Family
     sa6.sin6_port = nativesockets.htons(port.uint16)
-    if inet_pton(AF_INET6.cint, ip.cstring, addr sa6.sin6_addr) != 1:
+    if inet_pton(toInt(AF_INET6), ip.cstring, addr sa6.sin6_addr) != 1:
       raise newException(streams.AsyncIoError, "Invalid IPv6 address: " & ip)
     result = sizeof(Sockaddr_in6).SockLen
   else:
@@ -134,15 +148,15 @@ proc extractEndpoint*(sa: ptr SockAddr, saLen: SockLen): (string, int) =
   ## address family.
   let family = cast[ptr Sockaddr_in](sa).sin_family
   var host: array[46, char]
-  if family == AF_INET.TSa_Family:
+  if family == toInt(AF_INET).TSa_Family:
     let sa4 = cast[ptr Sockaddr_in](sa)
-    if inet_ntop(AF_INET.cint, addr sa4.sin_addr,
+    if inet_ntop(toInt(AF_INET), addr sa4.sin_addr,
                  cast[cstring](addr host[0]), host.len.int32) == nil:
       return ("", 0)
     return ($cast[cstring](addr host[0]), int(nativesockets.ntohs(sa4.sin_port)))
-  if family == AF_INET6.TSa_Family:
+  if family == toInt(AF_INET6).TSa_Family:
     let sa6 = cast[ptr Sockaddr_in6](sa)
-    if inet_ntop(AF_INET6.cint, addr sa6.sin6_addr,
+    if inet_ntop(toInt(AF_INET6), addr sa6.sin6_addr,
                  cast[cstring](addr host[0]), host.len.int32) == nil:
       return ("", 0)
     return ($cast[cstring](addr host[0]), int(nativesockets.ntohs(sa6.sin6_port)))
@@ -168,9 +182,9 @@ proc parseSockaddr(sa: ptr SockAddr, saLen: SockLen): (string, int) =
 proc extractPort*(sa: ptr SockAddr, saLen: SockLen): int =
   ## Extract just the port from a sockaddr. Returns 0 on failure.
   let family = cast[ptr Sockaddr_in](sa).sin_family
-  if family == AF_INET.TSa_Family:
+  if family == toInt(AF_INET).TSa_Family:
     return int(nativesockets.ntohs(cast[ptr Sockaddr_in](sa).sin_port))
-  if family == AF_INET6.TSa_Family:
+  if family == toInt(AF_INET6).TSa_Family:
     return int(nativesockets.ntohs(cast[ptr Sockaddr_in6](sa).sin6_port))
   var portStr = newString(6)
   let rc = getnameinfo(sa, saLen,
@@ -191,35 +205,83 @@ proc parseSenderAddress*(rd: RawDatagram): (string, int) =
 # Send helpers
 # ============================================================
 
-proc sendWithRetry(sock: UdpSocket, data: string,
-                   destAddr: Sockaddr_storage, destLen: SockLen,
-                   errorContext: string): CpsVoidFuture =
-  ## Shared non-blocking sendto with a bounded-delay EAGAIN retry.
-  ##
-  ## A UDP socket can also own a persistent read callback. Registering a write
-  ## callback for that same fd would replace the selector's read callback, and
-  ## the read drain could then overwrite the pending write retry. A short timer
-  ## avoids that single-slot race and permits multiple blocked datagram sends.
+proc sendPacket[T](sock: UdpSocket, data: T, sa: var Sockaddr_storage,
+                   length: SockLen): int {.inline.} =
+  let bytes = if data.len == 0: nil else: unsafeAddr data[0]
+  retryInterrupted(sendto(sock.fd, bytes, data.len.cint, 0'i32,
+                           cast[ptr SockAddr](addr sa), length))
+
+proc releaseWait(op: PendingSend, loop: EventLoop) =
+  op.timer.cancel()
+  if op.fd != osInvalidSocket:
+    loop.unregister(op.fd)
+    op.fd.close()
+    op.fd = osInvalidSocket
+
+proc sendLater[T](sock: UdpSocket, data: T, dest: Sockaddr_storage,
+                  length: SockLen, context: string): CpsVoidFuture =
+  # Keep the payload only on the would-block path. A separate writable
+  # registration must never replace a receive handler on the same socket.
+  let loop = getEventLoop()
   let fut = newCpsVoidFuture()
   fut.pinFutureRuntime()
-  let loop = getEventLoop()
-  var sa = destAddr
+  let op = PendingSend(future: fut, fd: osInvalidSocket, slot: sock.sends.len)
+  sock.sends.add(op)
+  var sa = dest
 
   proc trySend() =
-    let n = sendto(sock.fd, unsafeAddr data[0], data.len.cint, 0'i32,
-                   cast[ptr SockAddr](addr sa), destLen)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        discard loop.registerTimer(1, trySend)
-      else:
-        fut.fail(newException(streams.AsyncIoError,
-          errorContext & ": " & osErrorMsg(err)))
+    if sock.closed or not fut.beginIoAttempt(): return
+    let n = sendPacket(sock, data, sa, length)
+    if n >= 0:
+      fut.endIoAttempt(true)
+      fut.completeHandoff()
+      return
+    let err = osLastError()
+    fut.endIoAttempt(false)
+    if sock.closed or fut.finished: return
+    if err.waitForIo():
+      # Readiness is a hint. Repeated EAGAIN on a writable UDP socket
+      # (including local port exhaustion) must not cause a busy loop.
+      op.timer = loop.registerTimer(1, trySend)
     else:
-      fut.complete()
+      fut.fail(newException(AsyncIoError, context & ": " & osErrorMsg(err)))
 
-  trySend()
-  result = fut
+  fut.addCallback(proc() =
+    if sock.closed: return # Close detached the entire queue.
+    op.releaseWait(loop)
+    let last = sock.sends.pop()
+    if op.slot < sock.sends.len:
+      sock.sends[op.slot] = last
+      last.slot = op.slot
+  )
+  when defined(posix):
+    # At most one extra descriptor per socket. Concurrent blocked sends
+    # keep their own deadlines, including when a duplicate is unavailable.
+    if op.slot == 0: op.fd = SocketHandle(duplicateSocket(sock.fd, 0))
+  if op.fd != osInvalidSocket:
+    loop.registerWrite(op.fd, proc() =
+      if sock.closed or op.fd == osInvalidSocket: return
+      op.releaseWait(loop)
+      trySend()
+    , proc(msg: string) =
+      fut.fail(newException(AsyncIoError, "Cannot wait for UDP output: " & msg))
+    )
+  else:
+    op.timer = loop.registerTimer(1, trySend)
+  fut
+
+template sendWithRetry(sock, data, sa, length, context: untyped): CpsVoidFuture =
+  block:
+    if sock.closed:
+      failedVoidFuture(newException(ConnectionClosedError, "UDP socket closed"))
+    elif data.len > high(cint).int:
+      failedVoidFuture(newException(AsyncIoError, "Datagram too large"))
+    elif sendPacket(sock, data, sa, length) >= 0:
+      cachedCompletedVoidFuture()
+    else:
+      let err = osLastError()
+      if err.waitForIo(): sendLater(sock, data, sa, length, context)
+      else: failedVoidFuture(newException(AsyncIoError, context & ": " & osErrorMsg(err)))
 
 # ============================================================
 # High-level API
@@ -227,7 +289,7 @@ proc sendWithRetry(sock: UdpSocket, data: string,
 
 proc sendTo*(sock: UdpSocket, data: string, host: string, port: int): CpsVoidFuture =
   ## Send a datagram to the specified host:port (uses getAddrInfo).
-  let aiList = getAddrInfo(host, Port(port), sock.domain, SOCK_DGRAM, IPPROTO_UDP)
+  let aiList = getAddrInfo(host, Port(port), sock.domain, nativesockets.SOCK_DGRAM, IPPROTO_UDP)
   if aiList == nil:
     let fut = newCpsVoidFuture()
     fut.pinFutureRuntime()
@@ -243,52 +305,85 @@ proc sendTo*(sock: UdpSocket, data: string, host: string, port: int): CpsVoidFut
   result = sendWithRetry(sock, data, sa, saLen,
     "sendTo host=" & host & " port=" & $port & " bytes=" & $data.len)
 
-proc recvFrom*(sock: UdpSocket, maxSize: int = 65535): CpsFuture[Datagram] =
-  ## Receive a datagram. Returns the data and sender address.
+proc receivePacket(sock: UdpSocket, buf: var string, sa: var Sockaddr_storage,
+                   length: var SockLen): int {.inline.} =
+  retryInterrupted(recvfrom(sock.fd, addr buf[0], buf.len.cint, 0'i32,
+                            cast[ptr SockAddr](addr sa), addr length))
+
+proc packet(data: sink string, n: int, sa: var Sockaddr_storage,
+            length: SockLen): Datagram =
+  let (ip, port) = parseSockaddr(cast[ptr SockAddr](addr sa), length)
+  result = Datagram(data: data[0 ..< n], address: ip, port: port)
+
+proc receiveLater(sock: UdpSocket, storage: sink string): CpsFuture[Datagram] =
   let fut = newCpsFuture[Datagram]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
-  var buf = newString(maxSize)
-  var registered = false
+  var buf = move(storage)
+  sock.reading = fut
 
-  proc tryRecv() =
-    var srcAddr: Sockaddr_storage
-    var addrLen: SockLen = sizeof(srcAddr).SockLen
+  proc failed(msg: string) =
+    if sock.reading == fut: sock.reading = nil
+    fut.fail(newException(AsyncIoError, "Cannot wait for UDP input: " & msg))
 
-    let n = recvfrom(sock.fd, addr buf[0], maxSize.cint, 0'i32,
-                     cast[ptr SockAddr](addr srcAddr), addr addrLen)
+  proc ready() =
+    if sock.closed or sock.reading != fut: return
+    loop.disarm(sock.fd)
+    if not fut.beginIoAttempt(): return
+    var sa: Sockaddr_storage
+    var length = sizeof(sa).SockLen
+    let n = receivePacket(sock, buf, sa, length)
     if n < 0:
       let err = osLastError()
-      if err.isWouldBlock():
-        registered = true
-        loop.registerRead(sock.fd, proc() =
-          loop.disarm(sock.fd)
-          registered = false
-          tryRecv()
-        )
-        return
+      fut.endIoAttempt(false)
+      if sock.closed or sock.reading != fut or fut.finished: return
+      if err.waitForIo():
+        loop.registerRead(sock.fd, ready, failed)
       else:
-        fut.fail(newException(streams.AsyncIoError, "recvFrom failed: " & osErrorMsg(err)))
-        return
-    buf.setLen(n)
+        sock.reading = nil
+        fut.fail(newException(AsyncIoError, "recvFrom failed: " & osErrorMsg(err)))
+      return
+    sock.reading = nil
+    var value: Datagram
+    try:
+      value = packet(move(buf), n, sa, length)
+    except CatchableError as err:
+      fut.endIoAttempt(false)
+      fut.fail(err)
+      return
+    fut.endIoAttempt(true)
+    fut.completeHandoff(move(value))
 
-    let (senderHost, senderPort) = parseSockaddr(
-      cast[ptr SockAddr](addr srcAddr), addrLen)
-    fut.complete(Datagram(data: buf, address: senderHost, port: senderPort))
-
-  # When the future is cancelled (e.g. by withTimeout), clean up the
-  # selector registration to prevent orphaned read callbacks.
-  fut.addCallback(proc() =
-    if fut.isCancelled() and registered:
-      try:
-        loop.unregister(sock.fd)
-      except Exception:
-        discard
-      registered = false
+  fut.addFailureCallback(proc() =
+    if fut.isCancelled and sock.reading == fut:
+      sock.reading = nil
+      if not sock.closed and not sock.watching: loop.unregister(sock.fd)
   )
+  loop.registerRead(sock.fd, ready, failed)
+  fut
 
-  tryRecv()
-  result = fut
+proc recvFrom*(sock: UdpSocket, maxSize: int = 65535): CpsFuture[Datagram] =
+  ## Receive one datagram, including an empty packet. Only one reader
+  ## or persistent callback may consume input on the socket at a time.
+  if sock.closed:
+    return failedFuture[Datagram](newException(ConnectionClosedError, "UDP socket closed"))
+  if sock.watching or (sock.reading != nil and not sock.reading.finished):
+    return failedFuture[Datagram](newException(AsyncIoError, "UDP receive already pending"))
+  if maxSize <= 0 or maxSize > high(cint).int:
+    return failedFuture[Datagram](newException(ValueError, "Invalid datagram buffer size"))
+  var buf = when declared(newStringUninit): newStringUninit(maxSize)
+            else: newString(maxSize)
+  var sa: Sockaddr_storage
+  var length = sizeof(sa).SockLen
+  let n = receivePacket(sock, buf, sa, length)
+  if n < 0:
+    let err = osLastError()
+    if err.waitForIo(): return receiveLater(sock, move(buf))
+    return failedFuture[Datagram](newException(AsyncIoError, "recvFrom failed: " & osErrorMsg(err)))
+  try:
+    return completedFutureOwned(packet(move(buf), n, sa, length))
+  except CatchableError as err:
+    return failedFuture[Datagram](err)
 
 # ============================================================
 # Low-level send (pre-resolved IP, no getAddrInfo)
@@ -303,13 +398,13 @@ proc fillSockaddrForSocket*(sock: UdpSocket, ip: string, port: int,
     # Build ::ffff:x.x.x.x mapped address
     zeroMem(addr sa, sizeof(sa))
     var sa6 = cast[ptr Sockaddr_in6](addr sa)
-    sa6.sin6_family = AF_INET6.TSa_Family
+    sa6.sin6_family = toInt(AF_INET6).TSa_Family
     sa6.sin6_port = nativesockets.htons(port.uint16)
     let addrBytes = cast[ptr array[16, byte]](unsafeAddr sa6.sin6_addr)
     addrBytes[10] = 0xFF
     addrBytes[11] = 0xFF
     var tmpSa4: Sockaddr_in
-    if inet_pton(AF_INET.cint, ip.cstring, addr tmpSa4.sin_addr) != 1:
+    if inet_pton(toInt(AF_INET), ip.cstring, addr tmpSa4.sin_addr) != 1:
       raise newException(streams.AsyncIoError, "Invalid IPv4 address: " & ip)
     let v4Bytes = cast[ptr array[4, byte]](addr tmpSa4.sin_addr)
     addrBytes[12] = v4Bytes[0]
@@ -329,11 +424,12 @@ proc trySendToAddr*(sock: UdpSocket, data: string, ip: string, port: int,
   ## On dual-stack IPv6 sockets, IPv4 addresses are sent as IPv4-mapped IPv6.
   var sa: Sockaddr_storage
   let saLen = fillSockaddrForSocket(sock, ip, port, sa)
-  let n = sendto(sock.fd, unsafeAddr data[0], data.len.cint, 0'i32,
-                 cast[ptr SockAddr](addr sa), saLen)
+  if sock.closed: raise newException(ConnectionClosedError, "UDP socket closed")
+  if data.len > high(cint).int: raise newException(AsyncIoError, "Datagram too large")
+  let n = sendPacket(sock, data, sa, saLen)
   if n < 0:
     let err = osLastError()
-    if err.isWouldBlock():
+    if err.waitForIo():
       return false
     else:
       raise newException(streams.AsyncIoError, "sendToAddr failed: " & osErrorMsg(err))
@@ -353,28 +449,9 @@ proc sendToAddrBytes*(sock: UdpSocket, data: seq[byte], ip: string,
                       port: int): CpsVoidFuture =
   ## Send owned byte data to a numeric address without converting it to a
   ## string or resolving it. Ownership is retained across an EAGAIN retry.
-  let fut = newCpsVoidFuture()
-  fut.pinFutureRuntime()
-  let loop = getEventLoop()
   var sa: Sockaddr_storage
   let saLen = fillSockaddrForSocket(sock, ip, port, sa)
-
-  proc trySend() =
-    let dataPtr = if data.len == 0: nil else: unsafeAddr data[0]
-    let n = sendto(sock.fd, dataPtr, data.len.cint, 0'i32,
-                   cast[ptr SockAddr](addr sa), saLen)
-    if n < 0:
-      let err = osLastError()
-      if err.isWouldBlock():
-        discard loop.registerTimer(1, trySend)
-      else:
-        fut.fail(newException(streams.AsyncIoError,
-          "sendToAddrBytes failed: " & osErrorMsg(err)))
-    else:
-      fut.complete()
-
-  trySend()
-  result = fut
+  sendWithRetry(sock, data, sa, saLen, "sendToAddrBytes failed")
 
 proc trySendToAddrBytes*(sock: UdpSocket, data: openArray[byte], ip: string,
                          port: int): bool =
@@ -383,12 +460,12 @@ proc trySendToAddrBytes*(sock: UdpSocket, data: openArray[byte], ip: string,
   ## callers can then fall back to `sendToAddrBytes` for readiness-based retry.
   var sa: Sockaddr_storage
   let saLen = fillSockaddrForSocket(sock, ip, port, sa)
-  let dataPtr = if data.len == 0: nil else: unsafeAddr data[0]
-  let n = sendto(sock.fd, dataPtr, data.len.cint, 0'i32,
-                 cast[ptr SockAddr](addr sa), saLen)
+  if sock.closed: raise newException(ConnectionClosedError, "UDP socket closed")
+  if data.len > high(cint).int: raise newException(AsyncIoError, "Datagram too large")
+  let n = sendPacket(sock, data, sa, saLen)
   if n < 0:
     let err = osLastError()
-    if err.isWouldBlock():
+    if err.waitForIo():
       return false
     raise newException(streams.AsyncIoError,
       "trySendToAddrBytes failed: " & osErrorMsg(err))
@@ -401,6 +478,7 @@ proc trySendToAddrBatchBytes*(sock: UdpSocket,
   ## Send a bounded prefix of datagrams to one numeric address without futures.
   ## Linux uses one `sendmmsg`; other platforms preserve the same partial-send
   ## contract with the ordinary non-blocking send path.
+  if sock.closed: raise newException(ConnectionClosedError, "UDP socket closed")
   let count = min(datagrams.len, MaxUdpSendBatch)
   if count == 0:
     return 0
@@ -418,10 +496,10 @@ proc trySendToAddrBatchBytes*(sock: UdpSocket,
       msgs[i].msg_hdr.msg_namelen = saLen
       msgs[i].msg_hdr.msg_iov = addr iov[i]
       msgs[i].msg_hdr.msg_iovlen = 1
-    let sent = sendmmsg(sock.fd.cint, addr msgs[0], count.cuint, 0)
+    let sent = retryInterrupted(sendmmsg(sock.fd.cint, addr msgs[0], count.cuint, 0))
     if sent < 0:
       let err = osLastError()
-      if err.isWouldBlock():
+      if err.waitForIo():
         return 0
       raise newException(streams.AsyncIoError,
         "trySendToAddrBatchBytes failed: " & osErrorMsg(err))
@@ -435,6 +513,68 @@ proc trySendToAddrBatchBytes*(sock: UdpSocket,
 # Persistent read callback (for multiplexed protocols like DNS)
 # ============================================================
 
+proc watchPackets[T: UdpRecvCallback | UdpRecvBorrowedCallback](
+    sock: UdpSocket, maxSize: int, maxDatagrams: Positive, callback: T,
+    onBurstEnd: proc() {.closure.}, maxBurstUs: Natural = 0) =
+  if sock.closed: raise newException(ConnectionClosedError, "UDP socket closed")
+  if sock.reading != nil and not sock.reading.finished:
+    raise newException(AsyncIoError, "UDP receive already pending")
+  if maxSize <= 0 or maxSize > high(cint).int:
+    raise newException(ValueError, "Invalid datagram buffer size")
+  if callback == nil: raise newException(ValueError, "Missing UDP callback")
+  let loop = getEventLoop()
+  var buf = newString(maxSize)
+  inc sock.generation
+  let token = sock.generation
+  sock.watching = true
+  template active: bool = sock.watching and token == sock.generation
+
+  proc failed(msg: string) =
+    if active:
+      sock.watching = false
+      raise newException(AsyncIoError, "Cannot wait for UDP input: " & msg)
+
+  proc readHandler() =
+    if not active: return
+    loop.disarm(sock.fd)
+    var remaining: int = maxDatagrams
+    let started = if maxBurstUs > 0: getMonoTime() else: MonoTime()
+    while active and remaining > 0:
+      var sa: Sockaddr_storage
+      var length = sizeof(sa).SockLen
+      let n = receivePacket(sock, buf, sa, length)
+      if n < 0: break
+      dec remaining
+      try:
+        when T is UdpRecvBorrowedCallback:
+          callback(buf.toOpenArrayByte(0, n - 1), sa, length)
+        else:
+          callback(buf[0 ..< n], sa, length)
+      except CatchableError:
+        discard
+      # A callback can involve another syscall or be descheduled. Test
+      # after the first packet to always make progress, including on errors.
+      if maxBurstUs > 0 and (getMonoTime() - started).inMicroseconds >= maxBurstUs:
+        break
+    if onBurstEnd != nil and remaining < maxDatagrams:
+      try:
+        onBurstEnd()
+      except CatchableError:
+        discard
+    # A callback may cancel itself, close, or install a replacement. A
+    # stale batch must neither consume more input nor rearm over it.
+    if active: loop.registerRead(sock.fd, readHandler, failed)
+
+  loop.registerRead(sock.fd, readHandler, failed)
+
+proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
+                  callback: UdpRecvCallback, onBurstEnd: proc() {.closure.},
+                  maxBurstUs: Positive) =
+  ## Limit each drain by packet count and elapsed microseconds. The current
+  ## packet always finishes. Run onBurstEnd once, including on a time limit,
+  ## then rearm so other work on this reactor can proceed.
+  watchPackets(sock, maxSize, maxDatagrams, callback, onBurstEnd, maxBurstUs)
+
 proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
                   callback: UdpRecvCallback, onBurstEnd: proc() {.closure.}) =
   ## Invoke callback for up to maxDatagrams packets per readiness notification.
@@ -444,44 +584,7 @@ proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
   ## If supplied, onBurstEnd runs once after each nonempty batch before
   ## rearming, even if a callback closed the socket. Like a packet callback,
   ## it runs synchronously on the reactor and should do bounded work.
-  let loop = getEventLoop()
-  var buf = newString(maxSize)
-
-  proc readHandler() {.closure.} =
-    # Unregister first (kqueue requirement)
-    try:
-      loop.disarm(sock.fd)
-    except Exception:
-      discard
-
-    var remaining: int = maxDatagrams
-    while not sock.closed and remaining > 0:
-      var srcAddr: Sockaddr_storage
-      var addrLen: SockLen = sizeof(srcAddr).SockLen
-
-      let n = recvfrom(sock.fd, addr buf[0], maxSize.cint, 0'i32,
-                       cast[ptr SockAddr](addr srcAddr), addr addrLen)
-      if n <= 0:
-        break
-      dec remaining
-      # Copy data out so the shared buffer can be reused
-      let data = buf.substr(0, n.int - 1)
-      try:
-        callback(data, srcAddr, addrLen)
-      except Exception:
-        discard
-
-    if onBurstEnd != nil and remaining < maxDatagrams:
-      try:
-        onBurstEnd()
-      except Exception:
-        discard
-
-    # Re-register for next read event (if socket not closed)
-    if not sock.closed:
-      loop.registerRead(sock.fd, readHandler)
-
-  loop.registerRead(sock.fd, readHandler)
+  watchPackets(sock, maxSize, maxDatagrams, callback, onBurstEnd)
 
 proc onRecvBurst*(sock: UdpSocket, maxSize: int, maxDatagrams: Positive,
                   callback: UdpRecvCallback) =
@@ -497,39 +600,14 @@ proc onRecvBorrowed*(sock: UdpSocket, maxSize: int,
                      callback: UdpRecvBorrowedCallback) =
   ## Persistent zero-copy receive callback. `data` is valid only for the
   ## duration of callback execution and must be copied if retained.
-  let loop = getEventLoop()
-  var buf = newString(maxSize)
-
-  proc readHandler() {.closure.} =
-    try:
-      loop.disarm(sock.fd)
-    except Exception:
-      discard
-
-    while not sock.closed:
-      var srcAddr: Sockaddr_storage
-      var addrLen: SockLen = sizeof(srcAddr).SockLen
-      let n = recvfrom(sock.fd, addr buf[0], maxSize.cint, 0'i32,
-                       cast[ptr SockAddr](addr srcAddr), addr addrLen)
-      if n <= 0:
-        break
-      try:
-        callback(buf.toOpenArrayByte(0, n - 1), srcAddr, addrLen)
-      except Exception:
-        discard
-
-    if not sock.closed:
-      loop.registerRead(sock.fd, readHandler)
-
-  loop.registerRead(sock.fd, readHandler)
+  watchPackets(sock, maxSize, high(int), callback, nil)
 
 proc cancelOnRecv*(sock: UdpSocket) =
-  ## Cancel a persistent read callback previously set with onRecv.
-  try:
-    let loop = getEventLoop()
-    loop.unregister(sock.fd)
-  except Exception:
-    discard
+  ## Cancel only a persistent read. A concurrent one-shot receive keeps
+  ## its own registration, even when cancellation is invoked by a callback.
+  if sock.watching:
+    sock.watching = false
+    getEventLoop().unregister(sock.fd)
 
 # ============================================================
 # Utilities and close
@@ -548,11 +626,17 @@ proc localPort*(sock: UdpSocket): int =
 
 proc close*(sock: UdpSocket) =
   ## Close the UDP socket.
-  if not sock.closed:
-    sock.closed = true
-    try:
-      let loop = getEventLoop()
-      loop.unregister(sock.fd)
-    except Exception:
-      discard
-    sock.fd.close()
+  if sock.closed: return
+  sock.closed = true
+  sock.watching = false
+  let loop = getEventLoop()
+  loop.unregister(sock.fd)
+  let reading = move(sock.reading)
+  let sends = move(sock.sends)
+  for op in sends: op.releaseWait(loop)
+  sock.fd.close()
+  if reading != nil and not reading.finished:
+    reading.fail(newException(ConnectionClosedError, "UDP socket closed"))
+  for op in sends:
+    if not op.future.finished:
+      op.future.fail(newException(ConnectionClosedError, "UDP socket closed"))

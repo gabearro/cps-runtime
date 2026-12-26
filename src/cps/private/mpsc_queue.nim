@@ -7,7 +7,8 @@
 ## (wait-free via atomic exchange on tail). A single consumer dequeues from
 ## head (no CAS needed).
 ##
-## Nodes are allocated with allocShared0 and freed after payload extraction.
+## Nodes use the process heap and are freed after payload extraction.
+## Owners of managed payloads must separately keep their storage alive.
 ## There is a brief window between the tail exchange and the next-link write
 ## where the consumer may see an incomplete link — it retries on next drain.
 ##
@@ -107,10 +108,25 @@ proc hasPending*[T](q: var MpscQueue[T]): bool {.inline.} =
   ## ``dequeue() == nil`` as permanently empty.
   not q.isEmpty() or q.head != loadTail(q)
 
+# Producers may exit before the receiver drains the queue. As with the
+# runtime's callback nodes, use storage independent of thread allocators.
+proc allocStorage(count, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
+proc freeStorage(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+
+proc allocMessage*[T](_: typedesc[T]): ptr T {.inline.} =
+  ## Allocate zeroed, unmanaged message storage. A sender can exit as
+  ## soon as the receiver owns the message.
+  result = cast[ptr T](allocStorage(1, sizeof(T).csize_t))
+  if result == nil:
+    raise newException(OutOfMemDefect, "Cannot allocate a CPS queue message")
+
+proc freeMessage*[T](p: ptr T) {.inline.} =
+  ## The consumer must first move or release any managed payload.
+  freeStorage(p)
+
 proc allocNode*[T](val: var T): ptr MpscNode[T] =
   ## Allocate and initialize a queue node with the given payload.
-  ## Uses allocShared0 so ref-counted payload types start from nil.
-  result = cast[ptr MpscNode[T]](allocShared0(sizeof(MpscNode[T])))
+  result = allocMessage(MpscNode[T])
   result.next.store(nil, moRelaxed)
   result.payload = move(val)
 
@@ -120,7 +136,7 @@ proc takePayload*[T](node: ptr MpscNode[T]): T {.inline.} =
 
 proc freeNode*[T](node: ptr MpscNode[T]) =
   ## Free a dequeued node. Must be called after extracting the payload.
-  deallocShared(node)
+  freeMessage(node)
 
 proc discardAll*[T](q: var MpscQueue[T]) =
   ## Drain and free all pending nodes without processing payloads.

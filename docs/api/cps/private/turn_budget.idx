@@ -1,0 +1,4 @@
+nimTitle	turn_budget	cps/private/turn_budget.html	module cps/private/turn_budget		0
+nim	SampleEvery	cps/private/turn_budget.html#SampleEvery	const SampleEvery		9
+nim	ReactorSliceNs	cps/private/turn_budget.html#ReactorSliceNs	const ReactorSliceNs		10
+nim	endBatch	cps/private/turn_budget.html#endBatch,int,int64	proc endBatch(done: int; started: var int64): bool		12

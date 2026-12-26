@@ -125,11 +125,7 @@
 <li>pop: seq-cst fence between bottom store and top load (linearization point)</li>
 <li>steal: acquire loads + seq-cst CAS on top (linearization point)</li>
 </ul>
-<p>ARC/ORC safety: every operation transfers one owned value without copying. pop/steal use raw memory ops (copyMem/zeroMem) to bypass hooks, preventing double-ref-count when two threads read the same slot during the last-element race. push moves from its owner-provided value. Ref count protocol:</p>
-<ul class="simple"><li>push: move transfers the caller's ref count into the buffer slot</li>
-<li>pop/steal success: rawRead (bitwise copy, no rc change) + rawClear (zero without =destroy) transfers the slot's ref count to the caller</li>
-<li>pop/steal failure: zeroMem on local copy (no =destroy, no rc change)</li>
-</ul>
+<p>Only the winning consumer may touch the item. A thief can be delayed after advancing top, so the owner checks the slot itself before reuse. The per-slot flag publishes completion of the move back to the owner.</p>
 <p>Cache lines: <tt class="docutils literal"><span class="pre"><span class="Identifier">top</span></span></tt> and <tt class="docutils literal"><span class="pre"><span class="Identifier">bottom</span></span></tt> are padded to separate cache lines to avoid false sharing between the owner (writes <tt class="docutils literal"><span class="pre"><span class="Identifier">bottom</span></span></tt>) and thieves (CAS on <tt class="docutils literal"><span class="pre"><span class="Identifier">top</span></span></tt>).</p>
 </p>
     <div class="section" id="7">
@@ -223,7 +219,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#pop%2CChaseLevDeque%5BT%5D"><span class="Identifier">pop</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">d</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="chase_lev.html#ChaseLevDeque"><span class="Identifier">ChaseLevDeque</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    Owner: pop from the bottom. Returns default(T) if empty. On success, transfers the buffer slot's ref count to the caller and clears the slot.
+    Owner: pop from the bottom. Returns default(T) if empty.
     
   </dd>
 </div>
@@ -245,7 +241,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#steal%2CChaseLevDeque%5BT%5D"><span class="Identifier">steal</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">d</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="chase_lev.html#ChaseLevDeque"><span class="Identifier">ChaseLevDeque</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    Thief: steal from the top. Returns default(T) if empty or lost CAS race. On success, transfers the buffer slot's ref count to the caller and clears the slot.
+    Thief: steal from the top. Returns default(T) if empty or lost CAS race.
     
   </dd>
 </div>
@@ -261,7 +257,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:47 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:03 UTC</small>
       </div>
     </div>
   </div>

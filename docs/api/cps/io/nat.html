@@ -85,6 +85,14 @@
   npNatPmp,                 ## NAT-PMP (RFC 6886)
   npPcp,                    ## PCP (RFC 6887)
   npUpnpIgd                  ## UPnP IGD">NatProtocol</a></li>
+<li><a class="reference" href="#RouterMapping" title="RouterMapping = object
+  client*, description*, protocol*, remote*: string
+  externalPort*, internalPort*: int
+  enabled*: bool
+  leaseSeconds*: int64">RouterMapping</a></li>
+<li><a class="reference" href="#RouterMappingList" title="RouterMappingList = object
+  entries*: seq[RouterMapping]
+  notice*: string">RouterMappingList</a></li>
 
     </ul>
   </details>
@@ -151,6 +159,10 @@
 </ul>
 <ul class="simple nested-toc-section">isShuttingDown
   <li><a class="reference" href="#isShuttingDown%2CNatManager" title="isShuttingDown(mgr: NatManager): bool">isShuttingDown(mgr: NatManager): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">listRouterMappings
+  <li><a class="reference" href="#listRouterMappings%2CNatManager" title="listRouterMappings(mgr: NatManager): CpsFuture[RouterMappingList]">listRouterMappings(mgr: NatManager): CpsFuture[RouterMappingList]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">natPmpBuildExternalAddrRequest
@@ -339,6 +351,28 @@
 
   </dd>
 </div>
+<div id="RouterMapping">
+  <dt><pre><a href="nat.html#RouterMapping"><span class="Identifier">RouterMapping</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">client</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">description</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">protocol</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">remote</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
+  <span class="Identifier">externalPort</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">internalPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">enabled</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">leaseSeconds</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span></pre></dt>
+  <dd>
+
+    A read-only UPnP table row. Never adopted as an application lease.
+
+  </dd>
+</div>
+<div id="RouterMappingList">
+  <dt><pre><a href="nat.html#RouterMappingList"><span class="Identifier">RouterMappingList</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">entries</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="nat.html#RouterMapping"><span class="Identifier">RouterMapping</span></a><span class="Other">]</span>
+  <span class="Identifier">notice</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span></pre></dt>
+  <dd>
+
+    A bounded snapshot. A nonempty notice means the list is incomplete.
+
+  </dd>
+</div>
 
   </dl>
 </div>
@@ -349,7 +383,8 @@
   <div id="addMapping,NatManager,MappingProto,uint16,uint16,uint32">
   <dt><pre><span class="Keyword">proc</span> <a href="#addMapping%2CNatManager%2CMappingProto%2Cuint16%2Cuint16%2Cuint32"><span class="Identifier">addMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                 <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span> <span class="Identifier">lifetime</span><span class="Other">:</span> <span class="Identifier">uint32</span> <span class="Other">=</span> <span class="DecNumber">7200</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span>
+    <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -373,7 +408,8 @@
 <div id="deleteAllMappings-procs-all">
   <div id="deleteAllMappings,NatManager">
   <dt><pre><span class="Keyword">proc</span> <a href="#deleteAllMappings%2CNatManager"><span class="Identifier">deleteAllMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -385,7 +421,9 @@
 <div id="deleteMapping-procs-all">
   <div id="deleteMapping,NatManager,NatMapping">
   <dt><pre><span class="Keyword">proc</span> <a href="#deleteMapping%2CNatManager%2CNatMapping"><span class="Identifier">deleteMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">mapping</span><span class="Other">:</span> <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -397,7 +435,8 @@
 <div id="discover-procs-all">
   <div id="discover,NatManager">
   <dt><pre><span class="Keyword">proc</span> <a href="#discover%2CNatManager"><span class="Identifier">discover</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -504,6 +543,20 @@
   <dd>
 
     True once teardown has begun. No new discovery or mapping may start.
+
+  </dd>
+</div>
+
+</div>
+<div id="listRouterMappings-procs-all">
+  <div id="listRouterMappings,NatManager">
+  <dt><pre><span class="Keyword">proc</span> <a href="#listRouterMappings%2CNatManager"><span class="Identifier">listRouterMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="nat.html#RouterMappingList"><span class="Identifier">RouterMappingList</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+
 
   </dd>
 </div>
@@ -653,7 +706,9 @@
 <div id="shutdown-procs-all">
   <div id="shutdown,NatManager,bool">
   <dt><pre><span class="Keyword">proc</span> <a href="#shutdown%2CNatManager%2Cbool"><span class="Identifier">shutdown</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">graceful</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -705,7 +760,8 @@
 <div id="startRenewal-procs-all">
   <div id="startRenewal,NatManager">
   <dt><pre><span class="Keyword">proc</span> <a href="#startRenewal%2CNatManager"><span class="Identifier">startRenewal</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -745,7 +801,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-22 22:42:03 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:35 UTC</small>
       </div>
     </div>
   </div>

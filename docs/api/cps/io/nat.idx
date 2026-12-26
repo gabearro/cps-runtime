@@ -29,17 +29,20 @@ nim	parseSsdpResponse	cps/io/nat.html#parseSsdpResponse,string	proc parseSsdpRes
 nim	parseUpnpControlUrl	cps/io/nat.html#parseUpnpControlUrl,string	proc parseUpnpControlUrl(xml: string): tuple[controlUrl: string, serviceType: string]		589
 nim	parseSoapResponse	cps/io/nat.html#parseSoapResponse,string,string	proc parseSoapResponse(xml: string; tagName: string): string		607
 nim	parseUrlComponents	cps/io/nat.html#parseUrlComponents,string	proc parseUrlComponents(url: string): tuple[host: string, port: int, path: string,\n                                       isHttps: bool]		612
-nim	soapAddPortMapping	cps/io/nat.html#soapAddPortMapping,string,uint16,MappingProto,uint16,string,string,uint32	proc soapAddPortMapping(serviceType: string; externalPort: uint16;\n                   proto: MappingProto; internalPort: uint16;\n                   internalIp: string; description: string; lifetime: uint32): string		656
-nim	soapDeletePortMapping	cps/io/nat.html#soapDeletePortMapping,string,uint16,MappingProto	proc soapDeletePortMapping(serviceType: string; externalPort: uint16;\n                      proto: MappingProto): string		695
-nim	soapGetExternalIPAddress	cps/io/nat.html#soapGetExternalIPAddress,string	proc soapGetExternalIPAddress(serviceType: string): string		700
-nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsFuture[T],int	proc withTimeoutBool[T](fut: CpsFuture[T]; timeoutMs: int): CpsFuture[bool]		715
-nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsVoidFuture,int	proc withTimeoutBool(fut: CpsVoidFuture; timeoutMs: int): CpsFuture[bool]		743
-nim	newNatManager	cps/io/nat.html#newNatManager,string,int,string	proc newNatManager(gatewayIp: string = ""; maxDepth: int = 0;\n              outerGatewayIp: string = ""): NatManager		1351
-nim	discover	cps/io/nat.html#discover,NatManager	proc discover(mgr: NatManager): CpsVoidFuture		2814
-nim	addMapping	cps/io/nat.html#addMapping,NatManager,MappingProto,uint16,uint16,uint32	proc addMapping(mgr: NatManager; proto: MappingProto; internalPort: uint16;\n           externalPort: uint16 = 0; lifetime: uint32 = 7200): CpsFuture[\n    NatMapping]		2814
-nim	deleteMapping	cps/io/nat.html#deleteMapping,NatManager,NatMapping	proc deleteMapping(mgr: NatManager; mapping: NatMapping): CpsVoidFuture		2814
-nim	deleteAllMappings	cps/io/nat.html#deleteAllMappings,NatManager	proc deleteAllMappings(mgr: NatManager): CpsVoidFuture		2814
-nim	startRenewal	cps/io/nat.html#startRenewal,NatManager	proc startRenewal(mgr: NatManager): CpsVoidFuture		2814
-nim	shutdown	cps/io/nat.html#shutdown,NatManager,bool	proc shutdown(mgr: NatManager; graceful: bool = false): CpsVoidFuture		2814
-nim	getExternalIp	cps/io/nat.html#getExternalIp,NatManager	proc getExternalIp(mgr: NatManager): string		1926
-nimgrp	withtimeoutbool	cps/io/nat.html#withTimeoutBool-procs-all	proc		715
+nim	soapAddPortMapping	cps/io/nat.html#soapAddPortMapping,string,uint16,MappingProto,uint16,string,string,uint32	proc soapAddPortMapping(serviceType: string; externalPort: uint16;\n                   proto: MappingProto; internalPort: uint16;\n                   internalIp: string; description: string; lifetime: uint32): string		657
+nim	soapDeletePortMapping	cps/io/nat.html#soapDeletePortMapping,string,uint16,MappingProto	proc soapDeletePortMapping(serviceType: string; externalPort: uint16;\n                      proto: MappingProto): string		696
+nim	soapGetExternalIPAddress	cps/io/nat.html#soapGetExternalIPAddress,string	proc soapGetExternalIPAddress(serviceType: string): string		701
+nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsFuture[T],int	proc withTimeoutBool[T](fut: CpsFuture[T]; timeoutMs: int): CpsFuture[bool]		716
+nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsVoidFuture,int	proc withTimeoutBool(fut: CpsVoidFuture; timeoutMs: int): CpsFuture[bool]		744
+nim	RouterMapping	cps/io/nat.html#RouterMapping	object RouterMapping		930
+nim	RouterMappingList	cps/io/nat.html#RouterMappingList	object RouterMappingList		936
+nim	listRouterMappings	cps/io/nat.html#listRouterMappings,NatManager	proc listRouterMappings(mgr: NatManager): CpsFuture[RouterMappingList]		1386
+nim	newNatManager	cps/io/nat.html#newNatManager,string,int,string	proc newNatManager(gatewayIp: string = ""; maxDepth: int = 0;\n              outerGatewayIp: string = ""): NatManager		1436
+nim	discover	cps/io/nat.html#discover,NatManager	proc discover(mgr: NatManager): CpsVoidFuture		1525
+nim	addMapping	cps/io/nat.html#addMapping,NatManager,MappingProto,uint16,uint16,uint32	proc addMapping(mgr: NatManager; proto: MappingProto; internalPort: uint16;\n           externalPort: uint16 = 0; lifetime: uint32 = 7200): CpsFuture[\n    NatMapping]		1754
+nim	deleteMapping	cps/io/nat.html#deleteMapping,NatManager,NatMapping	proc deleteMapping(mgr: NatManager; mapping: NatMapping): CpsVoidFuture		1765
+nim	deleteAllMappings	cps/io/nat.html#deleteAllMappings,NatManager	proc deleteAllMappings(mgr: NatManager): CpsVoidFuture		1783
+nim	startRenewal	cps/io/nat.html#startRenewal,NatManager	proc startRenewal(mgr: NatManager): CpsVoidFuture		1892
+nim	shutdown	cps/io/nat.html#shutdown,NatManager,bool	proc shutdown(mgr: NatManager; graceful: bool = false): CpsVoidFuture		2001
+nim	getExternalIp	cps/io/nat.html#getExternalIp,NatManager	proc getExternalIp(mgr: NatManager): string		2011
+nimgrp	withtimeoutbool	cps/io/nat.html#withTimeoutBool-procs-all	proc		716

@@ -67,7 +67,11 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#12" id="62">Procs</a></summary>
     <ul class="simple simple-toc-section">
-      <ul class="simple nested-toc-section">allocNode
+      <ul class="simple nested-toc-section">allocMessage
+  <li><a class="reference" href="#allocMessage%2Ctypedesc%5BT%5D" title="allocMessage[T](_: typedesc[T]): ptr T">allocMessage[T](_: typedesc[T]): ptr T</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">allocNode
   <li><a class="reference" href="#allocNode%2CT" title="allocNode[T](val: var T): ptr MpscNode[T]">allocNode[T](val: var T): ptr MpscNode[T]</a></li>
 
 </ul>
@@ -81,6 +85,10 @@
 </ul>
 <ul class="simple nested-toc-section">enqueue
   <li><a class="reference" href="#enqueue%2CMpscQueue%5BT%5D%2Cptr.MpscNode%5BT%5D" title="enqueue[T](q: var MpscQueue[T]; node: ptr MpscNode[T])">enqueue[T](q: var MpscQueue[T]; node: ptr MpscNode[T])</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">freeMessage
+  <li><a class="reference" href="#freeMessage%2Cptr.T" title="freeMessage[T](p: ptr T)">freeMessage[T](p: ptr T)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">freeNode
@@ -122,7 +130,7 @@
     <p class="module-desc"><p>Vyukov MPSC (Multi-Producer Single-Consumer) Lock-Free Queue</p>
 <p>Intrusive lock-free queue based on Dmitry Vyukov's algorithm. <a class="reference external" href="https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue">https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue</a></p>
 <p>Generic over payload type T. Multiple producers can enqueue concurrently (wait-free via atomic exchange on tail). A single consumer dequeues from head (no CAS needed).</p>
-<p>Nodes are allocated with allocShared0 and freed after payload extraction. There is a brief window between the tail exchange and the next-link write where the consumer may see an incomplete link — it retries on next drain.</p>
+<p>Nodes use the process heap and are freed after payload extraction. Owners of managed payloads must separately keep their storage alive. There is a brief window between the tail exchange and the next-link write where the consumer may see an incomplete link — it retries on next drain.</p>
 <p>Cache-line padding separates head (consumer) from tail (producers) to prevent false sharing.</p>
 </p>
     <div class="section" id="7">
@@ -159,12 +167,23 @@
 <div class="section" id="12">
   <h1><a class="toc-backref" href="#12">Procs</a></h1>
   <dl class="item">
-    <div id="allocNode-procs-all">
+    <div id="allocMessage-procs-all">
+  <div id="allocMessage,typedesc[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#allocMessage%2Ctypedesc%5BT%5D"><span class="Identifier">allocMessage</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Operator">_</span><span class="Other">:</span> <span class="Identifier">typedesc</span><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Allocate zeroed, unmanaged message storage. A sender can exit as soon as the receiver owns the message.
+
+  </dd>
+</div>
+
+</div>
+<div id="allocNode-procs-all">
   <div id="allocNode,T">
   <dt><pre><span class="Keyword">proc</span> <a href="#allocNode%2CT"><span class="Identifier">allocNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">val</span><span class="Other">:</span> <span class="Keyword">var</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
     
-    Allocate and initialize a queue node with the given payload. Uses allocShared0 so ref-counted payload types start from nil.
+    Allocate and initialize a queue node with the given payload.
     
   </dd>
 </div>
@@ -199,6 +218,17 @@
     
     Producer: enqueue a node. Lock-free, wait-free for producers.
     
+  </dd>
+</div>
+
+</div>
+<div id="freeMessage-procs-all">
+  <div id="freeMessage,ptr.T">
+  <dt><pre><span class="Keyword">proc</span> <a href="#freeMessage%2Cptr.T"><span class="Identifier">freeMessage</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">p</span><span class="Other">:</span> <span class="Keyword">ptr</span> <span class="Identifier">T</span><span class="Other">)</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    The consumer must first move or release any managed payload.
+
   </dd>
 </div>
 
@@ -279,7 +309,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:48 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:08 UTC</small>
       </div>
     </div>
   </div>

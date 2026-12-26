@@ -9,14 +9,16 @@ import cps/io/buffered
 import cps/io/timeouts
 import std/posix
 
-const TestSocket = "/tmp/cps_test_unix.sock"
-const TestSocket2 = "/tmp/cps_test_unix2.sock"
-const TestSocket3 = "/tmp/cps_test_unix3.sock"
-const TestSocket4 = "/tmp/cps_test_unix4.sock"
-const TestSocket5 = "/tmp/cps_test_unix5.sock"
-const TestSocket6 = "/tmp/cps_test_unix6.sock"
-const TestSocket7 = "/tmp/cps_test_unix7.sock"
-const TestSocket8 = "/tmp/cps_test_unix8.sock"
+# Keep concurrent memory-manager test runs on distinct socket names.
+let socketBase = "/tmp/cps_test_unix_" & $posix.getpid()
+let TestSocket = socketBase & ".sock"
+let TestSocket2 = socketBase & "_2.sock"
+let TestSocket3 = socketBase & "_3.sock"
+let TestSocket4 = socketBase & "_4.sock"
+let TestSocket5 = socketBase & "_5.sock"
+let TestSocket6 = socketBase & "_6.sock"
+let TestSocket7 = socketBase & "_7.sock"
+let TestSocket8 = socketBase & "_8.sock"
 
 # ============================================================
 # Test 1: Listen + connect + send/recv basic data
@@ -298,5 +300,32 @@ block testDuplexBackpressure:
   client.AsyncStream.close()
   listener.close()
   echo "PASS: Unix socket read survives blocked write"
+
+block testShortSocketReads:
+  var pair: array[2, cint]
+  doAssert posix.socketpair(posix.AF_UNIX, posix.SOCK_STREAM, 0, pair) == 0
+  for fd in pair:
+    let flags = posix.fcntl(fd, F_GETFL)
+    doAssert flags >= 0
+    doAssert posix.fcntl(fd, F_SETFL, flags or O_NONBLOCK) == 0
+  let writer: AsyncStream = newUnixStream(SocketHandle(pair[0]))
+  let reader: AsyncStream = newUnixStream(SocketHandle(pair[1]))
+  let bytes = "\x00\xFFdata\r\n"
+  for requestSize in [bytes.len, 15, 16, 17, 8192]:
+    for delayed in [false, true]:
+      if not delayed: writer.write(bytes).read()
+      let pending = reader.read(requestSize)
+      if delayed:
+        doAssert not pending.finished
+        writer.write(bytes).read()
+      var data = runCps(pending)
+      doAssert data == bytes
+      data[0] = 'x'
+      doAssert pending.read() == bytes
+  let last = reader.read(8192)
+  writer.close()
+  doAssert runCps(last) == ""
+  reader.close()
+  echo "PASS: full and short socket reads preserve only the received data"
 
 echo "All Unix socket tests passed!"
