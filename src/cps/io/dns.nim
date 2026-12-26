@@ -116,15 +116,15 @@ type
 # alternately, so a thread-local singleton alone is not sufficient.
 var dnsStates {.threadvar.}: seq[DnsState]
 
-proc closeSockets(state: DnsState) =
+proc closeSockets(state: DnsState, allowDeferred = false) =
   # Cancellation can run inside another runtime on this thread. Disarm the
   # selector that registered the fd, never the caller's current selector.
   let owner = move(state.active)
   for sock in [move(state.sock4), move(state.sock6)]:
     if sock != nil:
-      sock.closed = true
-      owner.loop.unregister(sock.fd)
-      sock.fd.close()
+      # Clear the persistent receive watch even when this is called from
+      # inside it. A retired fd must never be drained or rearmed.
+      sock.closeOn(owner.loop, deferRelease = allowDeferred)
 
 when declared(onThreadDestruction):
   proc releaseDnsStates() {.gcsafe, raises: [].} =
@@ -458,7 +458,7 @@ proc finishQuery(state: DnsState, id: uint16, expected: pointer) =
   if cast[pointer](state.pending.getOrDefault(id)) == expected:
     state.pending.del(id)
     if state.pending.len == 0:
-      state.closeSockets()
+      state.closeSockets(allowDeferred = UseSystemFallback)
 
 proc receiveResponse(state: DnsState, data: string) =
   let resp = parseResponse(data)

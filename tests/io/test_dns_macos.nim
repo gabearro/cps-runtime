@@ -161,3 +161,60 @@ when defined(macosx) and defined(cpsDnsSystemFallback):
   finally:
     shutdownMtRuntime(runtimeLoop)
   echo "PASS: stalled UDP lookup recovers on one CPS worker"
+
+  when declared(tryDeferSocketRelease):
+    import std/atomics
+    var workerStarted, releaseWorker, gateExpired: Atomic[bool]
+
+    proc checkDeferredClose(capacity, expected: int) =
+      let loop = initMtRuntime(numWorkers = 1, numBlockingThreads = 1,
+                               maxBlockingQueue = capacity)
+      var held: seq[cint]
+      workerStarted.store(false)
+      releaseWorker.store(false)
+      gateExpired.store(false)
+      try:
+        # Keep the pool occupied so we can inspect ownership before close(2).
+        discard spawnBlocking(proc() {.gcsafe.} =
+          workerStarted.store(true)
+          for i in 0 ..< 5000:
+            if releaseWorker.load(): return
+            sleep(1)
+          gateExpired.store(true))
+        for i in 0 ..< 2000:
+          if workerStarted.load(): break
+          sleep(1)
+        doAssert workerStarted.load()
+        let server = newUdpSocket()
+        defer: server.close()
+        server.bindAddr("127.0.0.1", 0)
+        let ns = Nameserver(address: "127.0.0.1", family: AF_INET,
+                            port: server.localPort())
+        for i in 0 .. expected:
+          let request = queryNameserver("localhost", TypeA, ns, 1000)
+          let packet = runCps(withTimeout(server.recvFrom(512), 1000))
+          let fd = cint(dnsState(loop).sock4.fd)
+          var reply = packet.data
+          reply[2] = '\x81'
+          reply[3] = '\x80'
+          doAssert server.trySendToAddr(reply, "127.0.0.1", packet.port)
+          doAssert runCps(request).rcode == 0
+          # Delivery retires the socket inside the receive callback. Even
+          # while the fd is open, it must not be rearmed after that callback.
+          assertIdle()
+          if i < expected:
+            held.add(fd)
+            doAssert posix.fcntl(fd, posix.F_GETFD) >= 0
+          else:
+            # At either limit the caller closes the descriptor immediately.
+            doAssert posix.fcntl(fd, posix.F_GETFD) == -1
+        doAssert not gateExpired.load()
+      finally:
+        releaseWorker.store(true)
+        shutdownMtRuntime(loop)
+      for fd in held:
+        doAssert posix.fcntl(fd, posix.F_GETFD) == -1
+      echo "PASS: DNS selector cleanup, bounded close admission and shutdown at ", expected
+
+    checkDeferredClose(2, 2)
+    checkDeferredClose(32, 32)

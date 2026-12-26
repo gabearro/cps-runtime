@@ -9,7 +9,7 @@ when defined(linux):
     sysconf, SC_OPEN_MAX
   from std/bitops import fastLog2
 elif defined(posix):
-  from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY
+  from std/posix import shutdown, SHUT_WR, SHUT_RDWR, TCP_NODELAY, IPV6_V6ONLY
 else:
   from std/winlean import shutdown
   const WindowsShutdownWrite = 1.cint
@@ -19,6 +19,7 @@ when not defined(posix):
 import ../eventloop
 import ../private/platform except AF_INET, AF_INET6, IPPROTO_TCP, IPPROTO_IPV6, SOCK_STREAM
 import ../private/socket_stream
+import ../private/socket_release
 import ../private/turn_budget
 import ./streams
 import ./dns
@@ -55,6 +56,13 @@ when defined(posix):
 type
   TcpStream* = ref object of SocketStream
     domain: Domain
+    when defined(macosx):
+      deferredRelease: bool
+
+proc defersSocketRelease*(s: TcpStream): bool {.inline.} =
+  ## True if the caller permitted deferred release of this ephemeral TCP fd.
+  when defined(macosx): s.deferredRelease
+  else: false
 
 when defined(posix):
   proc writeWaitHandle*(s: TcpStream): SocketHandle =
@@ -124,6 +132,10 @@ proc tcpStreamClose(s: AsyncStream) =
   for i in 0 ..< 16:
     if recv(ts.fd, addr drainBuf[0], 4096.cint, 0'i32) <= 0:
       break
+  when defined(macosx):
+    if ts.deferredRelease:
+      getEventLoop().releaseSocketFd(ts.fd, true)
+      return
   ts.fd.close()
 
 proc closeImmediately*(ts: TcpStream) =
@@ -152,11 +164,15 @@ proc newTcpStream*(fd: SocketHandle, domain: Domain = AF_INET): TcpStream =
 # ============================================================
 
 proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
+                   deferRelease: bool,
                    configureSocket: proc(fd: SocketHandle) {.closure.} = nil): CpsFuture[TcpStream] =
   ## Connect to a pre-resolved IP:port asynchronously. Returns a TcpStream.
   ## Use this when you already have the IP address and want to skip DNS.
   ## An optional source binding runs before connect(). A failed binding
   ## closes the new socket and fails this dial without sending a SYN.
+  ## For ephemeral ports, deferRelease lets the macOS worker pool retire
+  ## the final fd after a failed attempt or graceful stream close. Explicit
+  ## closeImmediately and all ordinary calls stay synchronous.
   let fut = newCpsFuture[TcpStream]()
   fut.pinFutureRuntime()
   let loop = getEventLoop()
@@ -174,7 +190,12 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
   fd.setSoNosigpipe()
 
   var writeRegistered = false
-  var fdClosed = false
+  var fdClosed, started = false
+
+  template connectedStream(): TcpStream =
+    let stream = newTcpStream(fd, domain)
+    when defined(macosx): stream.deferredRelease = deferRelease
+    stream
 
   proc closePendingFd() =
     if fdClosed:
@@ -185,8 +206,14 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
       except Exception:
         discard
       writeRegistered = false
-    fd.close()
     fdClosed = true
+    when defined(macosx):
+      if deferRelease and started:
+        # Stop any kernel-side connection attempt before handing off the fd.
+        discard posix.shutdown(fd, posix.SHUT_RDWR)
+        loop.releaseSocketFd(fd, true)
+        return
+    fd.close()
 
   # Disable Nagle's algorithm for low-latency sends
   var optOne: cint = 1
@@ -204,11 +231,12 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
     fut.fail(newException(streams.AsyncIoError, getCurrentExceptionMsg()))
     return fut
 
+  started = true
   let res = connect(fd, cast[ptr SockAddr](addr sa), saLen)
 
   if res == 0.cint:
     fdClosed = true
-    fut.complete(newTcpStream(fd, domain))
+    fut.complete(connectedStream())
     return fut
 
   let errCode = osLastError()
@@ -232,7 +260,7 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
         fut.fail(newException(AsyncIoError, "Connection failed: " & osErrorMsg(error)))
       elif fut.tryClaimHandoff():
         fdClosed = true
-        fut.completeHandoff(newTcpStream(fd, domain))
+        fut.completeHandoff(connectedStream())
       else:
         closePendingFd()
     , proc(msg: string) =
@@ -251,22 +279,30 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
 
   result = fut
 
+proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
+                   configureSocket: proc(fd: SocketHandle) {.closure.} = nil): CpsFuture[TcpStream] =
+  ## Dial a numeric address, optionally configuring the socket before connect.
+  ## The final descriptor release is synchronous.
+  tcpConnectIp(ip, port, domain, false, configureSocket)
+
 # ============================================================
 # tcpConnect - async TCP client connection with async DNS
 # ============================================================
 
 proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
-                 resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[TcpStream] =
+                 resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs,
+                 deferRelease: bool): CpsFuture[TcpStream] =
   ## Connect to a remote host:port asynchronously. Resolves the hostname
   ## via the async DNS resolver (with caching), then connects to the IP.
   ## Each address returned by DNS gets up to `resolvedAddressTimeoutMs`
   ## before the next address is tried. Literal IPs skip this retry policy.
   ## Use an outer deadline to limit DNS and all connection attempts together.
+  ## deferRelease has the same ephemeral-port semantics as tcpConnectIp.
   # Short-circuit for IP addresses — skip DNS entirely.
   # Auto-detect IPv6 from the address string so callers don't need to pass AF_INET6.
   if dns.isIpAddress(host):
     let actualDomain = if ':' in host: AF_INET6 else: domain
-    return tcpConnectIp(host, port, actualDomain)
+    return tcpConnectIp(host, port, actualDomain, deferRelease = deferRelease)
 
   let fut = newCpsFuture[TcpStream]()
   fut.pinFutureRuntime()
@@ -302,7 +338,7 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
 
         let ip = ips[idx]
         let connectFut = withTimeout(
-          tcpConnectIp(ip, p, d), resolvedAddressTimeoutMs)
+          tcpConnectIp(ip, p, d, deferRelease = deferRelease), resolvedAddressTimeoutMs)
         activeConnect = connectFut
         connectFut.addCallback(proc() =
           if connectFut.hasError():
@@ -323,6 +359,12 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
 
   dnsFut.addCallback(makeDnsCb(dnsFut, fut, host, port, domain))
   result = fut
+
+proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
+                 resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[TcpStream] =
+  ## Resolve and dial with a timeout per resolved address. The final
+  ## descriptor release is synchronous.
+  tcpConnect(host, port, domain, resolvedAddressTimeoutMs, false)
 
 # ============================================================
 # TcpListener - TCP server socket

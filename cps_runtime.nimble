@@ -1,4 +1,4 @@
-version = "2.1.0"
+version = "2.1.1"
 author = "Gabriel Arrouye"
 description = "Continuation-passing-style async runtime, event loop, I/O, concurrency, and multi-threaded scheduler for Nim."
 license = "MIT"
@@ -45,6 +45,7 @@ task test, "Run the project test suite":
   exec "nim c -r tests/io/test_dns_scoped.nim"
   when defined(macosx):
     exec "nim c -r -d:cpsDnsSystemFallback tests/io/test_dns_macos.nim"
+    exec "nim c -r --threads:on --mm:atomicArc tests/io/test_socket_release.nim"
   when defined(macosx) or (defined(bsd) and not defined(openbsd)):
     exec "nim c -r tests/io/test_socket_nosigpipe.nim"
   when defined(posix):

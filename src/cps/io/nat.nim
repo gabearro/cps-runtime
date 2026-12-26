@@ -779,6 +779,11 @@ proc requestPort(mgr: NatManager): int {.inline.} =
 proc pmpPcpKey(opcode: byte, port: uint16): uint32 =
   (uint32(opcode) shl 16) or uint32(port)
 
+proc retireGatewaySocket(sock: UdpSocket) =
+  # These sockets use OS-assigned source ports. Stop callbacks immediately.
+  # A missed probe can leave macOS waiting in close(2) for about a second.
+  sock.closeOn(getEventLoop(), deferRelease = true)
+
 proc ensureNatSocket(mgr: NatManager) =
   ## Create the shared UDP socket for NAT-PMP/PCP and register the receive handler.
   if mgr.sock != nil:
@@ -1194,7 +1199,7 @@ proc httpRequest(mgr: NatManager, host: string, port: int, path, request,
   let signal = if teardown: mgr.gracefulStop else: mgr.stopSignal()
   let deadline = if teardown and signal == nil: min(ExitDeleteMs, timeoutMs) else: timeoutMs
   let started = getMonoTime()
-  let connection = tcpConnect(host, port)
+  let connection = tcpConnect(host, port, deferRelease = true)
   defer: closeHttp(connection)
   # One deadline covers connect, write, headers and the entire response.
   let response = exchangeHttp(connection, request, action, mgr.upnpServiceType)
@@ -1318,30 +1323,55 @@ proc ssdpDiscover(mgr: NatManager, timeoutMs: int = 3500): CpsVoidFuture {.cps.}
   ## Wait for a usable IGD. Ignore unrelated or malformed advertisements.
   checkRequest(mgr, false)
   let sock = newUdpSocket(AF_INET)
-  defer: sock.close()
+  defer: sock.retireGatewaySocket()
   searchIgd(mgr, sock)
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  var descriptorDeadline = deadline
+  var usedGrace = false
+  var draining = false
   var problem = "No UPnP gateway responded"
   var attempts = 0
   while attempts < 32 and not mgr.isShuttingDown:
-    let remaining = (deadline - getMonoTime()).inMilliseconds.int
-    if remaining <= 0: break
+    # recvFrom first checks the kernel queue without blocking. A busy
+    # reactor can fire our timer before dispatching an already readable
+    # socket. Drain that queue once, without starting another timed wait.
     let response: CpsFuture[Datagram] = sock.recvFrom(4096)
-    block receive:
-      defer:
-        if not response.finished: response.cancel()
-      await waitAllOrSignal([response], remaining, mgr.stopSignal())
-    if mgr.isShuttingDown or response.hasError or not response.finished: break
+    if not response.finished:
+      let now = getMonoTime()
+      if draining or now >= deadline:
+        response.cancel()
+        break
+      block receive:
+        let remaining = max(1, (deadline - now).inMilliseconds.int)
+        let wait = waitAllOrSignal([response], remaining, mgr.stopSignal())
+        defer:
+          if not wait.finished: wait.cancel()
+          if not response.finished: response.cancel()
+        await wait
+        draining = not response.finished
+      if draining: continue
+    if mgr.isShuttingDown: break
+    if response.hasError:
+      raise newException(NatError, "UPnP discovery receive failed: " & response.getError().msg)
     inc attempts
     let dg = response.read()
+    if attempts == 1: problem = "No matching UPnP gateway advertisement received"
     if mgr.gatewayIp.len != 0 and dg.address != mgr.gatewayIp: continue
     if mgr.gatewayIp.len == 0 and not isPrivateIp(dg.address): continue
     if not (dg.data.startsWith("HTTP/1.1 200 ") or dg.data.startsWith("HTTP/1.0 200 ")): continue
     let info = parseSsdpResponse(dg.data)
     if info.location.len == 0: continue
+    # Leave a late response time for one descriptor fetch. Share the
+    # extension across all candidates and never extend the UDP wait.
+    let now = getMonoTime()
+    let grace = initDuration(milliseconds = min(1000, timeoutMs))
+    if not usedGrace and descriptorDeadline - now < grace:
+      descriptorDeadline = now + grace
+      usedGrace = true
+    let budget = (descriptorDeadline - now).inMilliseconds.int
+    if budget <= 0: break
     try:
-      let description = loadIgd(mgr, info.location, dg.address,
-                                 max(1, (deadline - getMonoTime()).inMilliseconds.int))
+      let description = loadIgd(mgr, info.location, dg.address, budget)
       defer:
         if not description.finished: description.cancel()
       await description
@@ -1479,7 +1509,7 @@ proc discoverInner(mgr: NatManager): CpsVoidFuture {.cps.} =
     except CatchableError:
       discard
     if mgr.sock != nil:
-      mgr.sock.close()
+      mgr.sock.retireGatewaySocket()
       mgr.sock = nil
   if mgr.isShuttingDown: return
   try:
@@ -1544,7 +1574,7 @@ proc discover*(mgr: NatManager): CpsVoidFuture {.cps.} =
   defer:
     if not inner.finished: inner.cancel()
     if mgr.protocol == npNone and mgr.sock != nil:
-      mgr.sock.close()
+      mgr.sock.retireGatewaySocket()
       mgr.sock = nil
   await inner
   let outer = discoverOuter(mgr)
@@ -1947,7 +1977,7 @@ proc shutdownManager(mgr: NatManager, graceful: bool): CpsVoidFuture {.cps.} =
     if not settled: mgr.reportShutdownError("Port mapping cleanup was interrupted.")
     cancelPendingRequests(mgr)
     if mgr.sock != nil:
-      mgr.sock.close()
+      mgr.sock.retireGatewaySocket()
       mgr.sock = nil
     mgr.gracefulStop = nil
     mgr.shutdownDone = nil

@@ -27,6 +27,19 @@ when compileOption("gc", "orc"):
 else:
   {.pragma: cpsMtShardAcyclic.}
 
+when defined(macosx):
+  from std/posix import nil
+
+  # An application can retire a full batch of tracker sockets in one
+  # scheduler turn. Bound both descriptor retention and concurrent closes.
+  const
+    MaxRetiredSockets = 256
+    MaxCloseWorkers = 8
+  type SocketReleases = object
+    job: RawPoolJobHeader
+    fds: array[MaxRetiredSockets, cint]
+    head, count, workers: int
+
 type
   MtIoSetup* = proc(shardId: int) {.nimcall, gcsafe.}
     ## Initialize I/O resources owned by one MT scheduler worker.
@@ -34,6 +47,8 @@ type
   MtIoShardSet {.cpsMtShardAcyclic.} = ref object of RootObj
     runtime {.cursor.}: CpsRuntime
     blockingSubmissions: Atomic[int]  # pool acquisitions awaiting queue admission
+    when defined(macosx):
+      releases: SocketReleases
     # Each loop and its managed callbacks belong to its scheduler worker.
     # Other threads only need the raw address for atomic wake operations.
     loops: seq[pointer]
@@ -598,6 +613,48 @@ proc startMtNetworkShards*(handle: RuntimeHandle, setup: MtIoSetup,
                            numShards: int = 0) {.inline.} =
   ## Initialize receive-queue-aware network reactors through a runtime handle.
   startMtNetworkShards(handle.runtime, setup, numShards)
+
+when defined(macosx):
+  proc drainSocketReleases(ctx: pointer) {.nimcall, gcsafe, raises: [].} =
+    # The job is embedded in the runtime's pinned shard set, which outlives
+    # every worker. Never hold the admission lock across a kernel close.
+    let q = cast[ptr SocketReleases](ctx)
+    while true:
+      acquire(mtRuntimeLock)
+      if q.count == 0:
+        dec q.workers
+        release(mtRuntimeLock)
+        return
+      let fd = q.fds[q.head]
+      q.head = (q.head + 1) mod MaxRetiredSockets
+      dec q.count
+      release(mtRuntimeLock)
+      discard posix.close(fd)
+
+  proc tryDeferSocketRelease*(loop: EventLoop, fd: cint): bool =
+    ## Transfer an already unregistered socket to the owning macOS runtime.
+    ## The caller must close it on false. Only use this for ephemeral ports
+    ## that need no synchronous rebind. Shutdown joins all accepted closes.
+    if fd < 0 or loop == nil or not loop.isCurrentThreadOwner(): return false
+    let rt {.cursor.} = loop.ownerRuntime
+    if rt == nil or rt.flavor != rfMultiThread: return false
+    let poolPtr = acquireBlockingPool(rt)
+    if poolPtr == nil: return false
+    defer: releaseBlockingPool(rt)
+    let pool {.cursor.} = cast[ThreadPool](poolPtr)
+    let q = addr asIoShardSet(rt).releases
+    let budget = min(MaxCloseWorkers, max(1, pool.len - 1))
+    acquire(mtRuntimeLock)
+    defer: release(mtRuntimeLock)
+    if q.count >= MaxRetiredSockets or
+        (rt.maxBlockingQueue > 0 and q.count >= rt.maxBlockingQueue): return false
+    if q.workers < budget:
+      if q.workers == 0: q.job.run = drainSocketReleases
+      if pool.trySubmitRawJob(addr q.job): inc q.workers
+    if q.workers == 0: return false
+    q.fds[(q.head + q.count) mod MaxRetiredSockets] = fd
+    inc q.count
+    result = true
 
 proc spawnBlockingOn*[T](handle: RuntimeHandle,
                          bodyArg: sink BlockingProc[T]): CpsFuture[T] =

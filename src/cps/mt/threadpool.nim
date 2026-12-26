@@ -108,21 +108,28 @@ proc newThreadPool*(numThreads: int = 0,
                         setup: workerSetup, setupCtx: workerSetupCtx)
     createThread(result.workers[i], workerMain, arg)
 
-proc submitRawJob*(pool: ThreadPool, job: pointer): bool =
-  ## Submit a shared unmanaged job whose first field is ``RawPoolJobHeader``.
-  ## The job owns its storage and must retire it from its ``run`` callback.
-  if job == nil or pool.state.shutdown.load(moAcquire):
+proc enqueueRawJob(pool: ThreadPool, job: pointer, waitForSpace: static bool): bool =
+  if job == nil or pool == nil or pool.state == nil or pool.state.shutdown.load(moAcquire):
     return false
   let header = cast[ptr RawPoolJobHeader](job)
   assert header.run != nil, "raw blocking-pool job has no runner"
   var task = OwnedClosureTask(
     fn: cast[pointer](rawPoolTaskMarker), env: job)
   while not pool.state.tasks.tryEnqueue(task):
-    if pool.state.shutdown.load(moAcquire):
+    if not waitForSpace or pool.state.shutdown.load(moAcquire):
       return false
     cpuRelax()
   wakeOne(pool.state)
   result = true
+
+proc submitRawJob*(pool: ThreadPool, job: pointer): bool =
+  ## Submit a shared unmanaged job whose first field is ``RawPoolJobHeader``.
+  ## The job owns its storage and must retire it from its ``run`` callback.
+  pool.enqueueRawJob(job, true)
+
+proc trySubmitRawJob*(pool: ThreadPool, job: pointer): bool =
+  ## As submitRawJob, but retain ownership and return false on a full queue.
+  pool.enqueueRawJob(job, false)
 
 proc len*(pool: ThreadPool): int =
   ## Number of worker threads.

@@ -2,6 +2,7 @@
 ## Both the PCP/NAT-PMP and SSDP destinations are ephemeral loopback ports.
 include cps/io/nat
 import cps/io/timeouts
+from std/os import sleep
 
 const
   Loopback = "127.0.0.1"
@@ -226,6 +227,53 @@ proc testUpnp() =
   g.checkStopped()
   echo "PASS: SSDP skips irrelevant replies and resolves the relative SOAP endpoint against URLBase"
 
+proc testDelayedSsdp() =
+  # Delay the reactor after both replies have reached the socket. The
+  # unrelated packet cannot hide the valid one behind an expired timer.
+  for answer in [true, false]:
+    let g = openGateway()
+    let http = tcpListen(Loopback, 0)
+    let finding = ssdpDiscover(g.mgr, 250)
+    let search = g.ssdp.receive()
+    let url = "http://" & Loopback & ":" & $http.localPort() & "/late.xml"
+    g.ssdp.reply(search, "NOTIFY * HTTP/1.1\r\n\r\n")
+    for i in 0 .. 1:
+      g.ssdp.reply(search, "HTTP/1.1 200 OK\r\nLOCATION: " & url & "\r\n\r\n")
+    sleep(300)
+    if answer:
+      http.httpExchange("/late.xml", "<root><device><serviceList><service><serviceType>" &
+        Service & "</serviceType><controlURL>/wan</controlURL></service></serviceList></device></root>")
+      finish(finding)
+      doAssert g.mgr.upnpControlUrl == "/wan"
+    else:
+      let peer = http.receiveRequest("/late.xml")
+      runCps(waitAllOrTimeout([finding], TimeoutMs))
+      doAssert finding.finished and finding.hasError
+      doAssert "UPnP HTTP request timed out" in finding.getError().msg
+      # A duplicate advertisement cannot restart the HTTP allowance.
+      let extra = http.accept()
+      doAssert not extra.finished
+      extra.cancel()
+      peer.close()
+    http.close()
+    finish(g.mgr.shutdown())
+    g.checkStopped()
+  echo "PASS: delayed SSDP checks queued replies and shares a bounded descriptor deadline"
+
+proc testSsdpDiagnostics() =
+  for unrelated in [false, true]:
+    let g = openGateway()
+    let finding = ssdpDiscover(g.mgr, 30)
+    let search = g.ssdp.receive()
+    if unrelated: g.ssdp.reply(search, "NOTIFY * HTTP/1.1\r\n\r\n")
+    runCps(waitAllOrTimeout([finding], TimeoutMs))
+    doAssert finding.finished and finding.hasError
+    doAssert finding.getError().msg == (if unrelated: "No matching UPnP gateway advertisement received"
+                                       else: "No UPnP gateway responded")
+    finish(g.mgr.shutdown())
+    g.checkStopped()
+  echo "PASS: SSDP distinguishes unrelated replies from a silent gateway"
+
 proc testShutdown() =
   for atSsdp in [false, true]:
     let g = openGateway()
@@ -277,6 +325,8 @@ testRouteRecovery()
 testPcp()
 testNatPmp()
 testUpnp()
+testDelayedSsdp()
+testSsdpDiagnostics()
 testShutdown()
 testCancelDiscovery()
 testCancelDescription()

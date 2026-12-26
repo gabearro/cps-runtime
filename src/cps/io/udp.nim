@@ -10,6 +10,7 @@
 import std/[monotimes, nativesockets, net, os, strutils, times]
 import ../runtime
 import ../eventloop
+import ../private/socket_release
 import ../private/platform except AF_INET, AF_INET6, IPPROTO_UDP
 import ./streams
 
@@ -624,19 +625,25 @@ proc localPort*(sock: UdpSocket): int =
   else:
     result = int(nativesockets.ntohs(cast[ptr Sockaddr_in6](addr sa).sin6_port))
 
-proc close*(sock: UdpSocket) =
-  ## Close the UDP socket.
+proc closeOn*(sock: UdpSocket, loop: EventLoop, deferRelease = false) =
+  ## Close on the selector that owns the socket. Watches and pending I/O
+  ## retire immediately. For ephemeral sockets on a macOS MT reactor,
+  ## deferRelease permits the blocking pool to release the port later.
+  ## Use the ordinary close before rebinding a port.
   if sock.closed: return
   sock.closed = true
   sock.watching = false
-  let loop = getEventLoop()
   loop.unregister(sock.fd)
   let reading = move(sock.reading)
   let sends = move(sock.sends)
   for op in sends: op.releaseWait(loop)
-  sock.fd.close()
+  loop.releaseSocketFd(sock.fd, deferRelease)
   if reading != nil and not reading.finished:
     reading.fail(newException(ConnectionClosedError, "UDP socket closed"))
   for op in sends:
     if not op.future.finished:
       op.future.fail(newException(ConnectionClosedError, "UDP socket closed"))
+
+proc close*(sock: UdpSocket) =
+  ## Close the UDP socket synchronously.
+  if not sock.closed: sock.closeOn(getEventLoop())
