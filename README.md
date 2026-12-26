@@ -120,6 +120,15 @@ outside the runtime's owner-affine APIs.
 
 Core single-threaded programs do not need to import `cps/mt`.
 
+On macOS, programs that open many short-lived sockets can check
+`loop.socketReleaseLoad()` before scheduling more work. For a shared limit,
+call `tryAcquireSocketCredit` on the owning I/O loop before opening a
+socket. If it returns false, yield or cancel the operation. Balance each
+successful acquisition with `releaseSocketCredit` after closing the socket
+or failing to open it. This is cooperative admission. Existing callers
+can still close without a credit, and synchronous closes remain available
+for immediate port reuse.
+
 ### Isolated reactor pools
 
 `cps/reactorpool` keeps each runtime, selector, future, callback, and

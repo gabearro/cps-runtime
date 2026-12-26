@@ -38,7 +38,7 @@ when defined(macosx):
   type SocketReleases = object
     job: RawPoolJobHeader
     fds: array[MaxRetiredSockets, cint]
-    head, count, workers: int
+    head, count, workers, closing, credits: int
 
 type
   MtIoSetup* = proc(shardId: int) {.nimcall, gcsafe.}
@@ -619,17 +619,69 @@ when defined(macosx):
     # The job is embedded in the runtime's pinned shard set, which outlives
     # every worker. Never hold the admission lock across a kernel close.
     let q = cast[ptr SocketReleases](ctx)
-    while true:
-      acquire(mtRuntimeLock)
-      if q.count == 0:
-        dec q.workers
-        release(mtRuntimeLock)
-        return
+    acquire(mtRuntimeLock)
+    while q.count > 0:
       let fd = q.fds[q.head]
       q.head = (q.head + 1) mod MaxRetiredSockets
       dec q.count
+      inc q.closing
       release(mtRuntimeLock)
       discard posix.close(fd)
+      acquire(mtRuntimeLock)
+      dec q.closing
+    dec q.workers
+    release(mtRuntimeLock)
+
+  proc socketReleaseLimit(rt: CpsRuntime): int {.inline.} =
+    if rt.maxBlockingQueue > 0: min(MaxRetiredSockets, rt.maxBlockingQueue)
+    else: MaxRetiredSockets
+
+  proc socketReleaseLoad*(loop: EventLoop): tuple[pending, credits, capacity: int] =
+    ## Count outstanding deferred descriptors, including those in close(2),
+    ## and the credits held by cooperating producers across all I/O shards.
+    ## Capacity is the pending queue limit. Returns zeros off the owner
+    ## thread, outside an MT runtime, or after shutdown.
+    if loop == nil or not loop.isCurrentThreadOwner(): return
+    let rt {.cursor.} = loop.ownerRuntime
+    if rt == nil or rt.flavor != rfMultiThread: return
+    acquire(mtRuntimeLock)
+    defer: release(mtRuntimeLock)
+    if rt.mtActive:
+      let q = addr asIoShardSet(rt).releases
+      result = (q.count + q.closing, q.credits, rt.socketReleaseLimit())
+
+  proc tryAcquireSocketCredit*(loop: EventLoop, maxOutstanding,
+                               maxPending: Positive): bool =
+    ## Pace short-lived sockets before opening a descriptor on macOS.
+    ## A credit covers one live socket. Return it on the owning loop after
+    ## retiring the descriptor or after a failed open. Pending closes stay
+    ## charged until close(2) returns. Both limits are shared across shards.
+    ## Other users can still submit closes without acquiring a credit.
+    if loop == nil or not loop.isCurrentThreadOwner(): return false
+    let rt {.cursor.} = loop.ownerRuntime
+    if rt == nil or rt.flavor != rfMultiThread: return false
+    acquire(mtRuntimeLock)
+    defer: release(mtRuntimeLock)
+    if not rt.mtActive: return false
+    let q = addr asIoShardSet(rt).releases
+    let pending = q.count + q.closing
+    let limit = min(int(maxOutstanding), rt.socketReleaseLimit())
+    if pending >= maxPending or pending + q.credits >= limit: return false
+    inc q.credits
+    result = true
+
+  proc releaseSocketCredit*(loop: EventLoop) =
+    ## Balance a successful tryAcquireSocketCredit on this runtime.
+    ## A late release during shutdown cannot admit more work.
+    doAssert loop != nil and loop.isCurrentThreadOwner()
+    let rt {.cursor.} = loop.ownerRuntime
+    if rt == nil or rt.flavor != rfMultiThread: return
+    acquire(mtRuntimeLock)
+    defer: release(mtRuntimeLock)
+    if not rt.mtActive: return
+    let q = addr asIoShardSet(rt).releases
+    doAssert q.credits > 0, "unbalanced socket credit release"
+    dec q.credits
 
   proc tryDeferSocketRelease*(loop: EventLoop, fd: cint): bool =
     ## Transfer an already unregistered socket to the owning macOS runtime.
@@ -646,8 +698,7 @@ when defined(macosx):
     let budget = min(MaxCloseWorkers, max(1, pool.len - 1))
     acquire(mtRuntimeLock)
     defer: release(mtRuntimeLock)
-    if q.count >= MaxRetiredSockets or
-        (rt.maxBlockingQueue > 0 and q.count >= rt.maxBlockingQueue): return false
+    if q.count >= rt.socketReleaseLimit(): return false
     if q.workers < budget:
       if q.workers == 0: q.job.run = drainSocketReleases
       if pool.trySubmitRawJob(addr q.job): inc q.workers

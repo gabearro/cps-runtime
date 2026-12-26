@@ -208,6 +208,8 @@ when defined(macosx) and defined(cpsDnsSystemFallback):
           else:
             # At either limit the caller closes the descriptor immediately.
             doAssert posix.fcntl(fd, posix.F_GETFD) == -1
+        doAssert loop.socketReleaseLoad() == (expected, 0, capacity)
+        doAssert not loop.tryAcquireSocketCredit(256, 256)
         doAssert not gateExpired.load()
       finally:
         releaseWorker.store(true)

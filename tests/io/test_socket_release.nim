@@ -40,7 +40,19 @@ when defined(macosx):
         sleep(1)
       doAssert entered.load()
 
+      # Admission on the main reactor shares the same budget with the
+      # network worker. A queued drain job is not itself a descriptor.
+      doAssert loop.socketReleaseLoad() == (0, 0, 256)
+      doAssert loop.tryAcquireSocketCredit(1, 1)
+      doAssert not loop.tryAcquireSocketCredit(1, 1)
+      doAssert loop.socketReleaseLoad() == (0, 1, 256)
       retained.add(runCps(withTimeout(gatewayProbe(), 1000)))
+      loop.releaseSocketCredit()
+      doAssert loop.socketReleaseLoad() == (1, 0, 256)
+      doAssert not loop.tryAcquireSocketCredit(8, 1)
+      doAssert not loop.tryAcquireSocketCredit(1, 8)
+      doAssert loop.tryAcquireSocketCredit(2, 2)
+      loop.releaseSocketCredit()
       doAssert retained[^1].isOpen
       doAssert loop.userIoHandleCount == 0
       echo "PASS: gateway shutdown removes the selector watch before the OS close"
@@ -90,10 +102,110 @@ when defined(macosx):
       doAssert loop.userIoHandleCount == 0
       doAssert not expired.load()
       for fd in retained: doAssert fd.isOpen
+      doAssert loop.socketReleaseLoad() == (retained.len, 0, 256)
     finally:
       release.store(true)
       loop.shutdownMtRuntime()
     for fd in retained: doAssert not fd.isOpen
+    doAssert loop.socketReleaseLoad() == (0, 0, 0)
+    doAssert not loop.tryAcquireSocketCredit(1, 1)
+    echo "PASS: socket credits count actual descriptors, not scheduled drain jobs"
     echo "PASS: failed and cancelled connects release their watches and shutdown joins all closes"
 
   testSocketRelease()
+
+## All I/O shards share the runtime’s socket credits.
+## A held worker and a pipe keep the pending-close count deterministic.
+when defined(macosx):
+  import std/[monotimes, times]
+  import cps/mt
+
+  var busy, resume, holdExpired: Atomic[bool]
+  var retired, winner: Atomic[int]
+
+  proc holdWorker() {.gcsafe.} =
+    busy.store(true)
+    let deadline = getMonoTime() + initDuration(seconds = 8)
+    while not resume.load():
+      if getMonoTime() >= deadline:
+        holdExpired.store(true)
+        return
+      sleep(1)
+
+  proc claim(id: int) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      let loop = getEventLoop()
+      doAssert currentIoShardId == id
+      doAssert loop.tryAcquireSocketCredit(4, 4)
+
+  proc retire(id: int) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      let loop = getEventLoop()
+      doAssert not loop.tryAcquireSocketCredit(4, 4)
+      if id == 0:
+        doAssert loop.tryDeferSocketRelease(cint(retired.load()))
+        loop.releaseSocketCredit()
+
+  proc releaseOther(id: int) {.gcsafe.} =
+    if id == 1:
+      {.cast(gcsafe).}: getEventLoop().releaseSocketCredit()
+
+  proc contend(id: int) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      let loop = getEventLoop()
+      doAssert not loop.tryAcquireSocketCredit(4, 1)
+      doAssert not loop.tryAcquireSocketCredit(1, 4)
+      if loop.tryAcquireSocketCredit(4, 4):
+        doAssert winner.exchange(id) == -1
+
+  proc giveBack(id: int) {.gcsafe.} =
+    if id == winner.load():
+      {.cast(gcsafe).}: getEventLoop().releaseSocketCredit()
+
+  proc testSharedCredits() =
+    let loop = initMtRuntime(numWorkers = 2, numBlockingThreads = 1, maxBlockingQueue = 2)
+    let rt = currentRuntime()
+    var fds: array[2, cint]
+    doAssert posix.pipe(fds) == 0
+    retired.store(int(fds[0]))
+    winner.store(-1)
+    try:
+      let held = spawnBlocking(holdWorker)
+      let deadline = getMonoTime() + initDuration(seconds = 3)
+      while not busy.load() and getMonoTime() < deadline: sleep(1)
+      doAssert busy.load()
+      # Each startMtIoShards call waits for both workers before returning.
+      rt.startMtIoShards(claim)
+      doAssert loop.socketReleaseLoad() == (0, 2, 2)
+      rt.startMtIoShards(retire)
+      doAssert loop.socketReleaseLoad() == (1, 1, 2)
+      rt.startMtIoShards(releaseOther)
+      doAssert loop.socketReleaseLoad() == (1, 0, 2)
+      rt.startMtIoShards(contend)
+      doAssert winner.load() in 0..1
+      doAssert loop.socketReleaseLoad() == (1, 1, 2)
+      rt.startMtIoShards(giveBack)
+      doAssert loop.socketReleaseLoad() == (1, 0, 2)
+      doAssert posix.fcntl(fds[0], posix.F_GETFD) >= 0
+      resume.store(true)
+      runCps(held)
+      let drained = getMonoTime() + initDuration(seconds = 3)
+      while loop.socketReleaseLoad().pending != 0 and getMonoTime() < drained: sleep(1)
+      doAssert not holdExpired.load()
+      doAssert posix.fcntl(fds[0], posix.F_GETFD) == -1
+      doAssert loop.socketReleaseLoad() == (0, 0, 2)
+      rt.startMtIoShards(claim)
+      doAssert loop.socketReleaseLoad() == (0, 2, 2)
+      rt.startMtIoShards(releaseOther)
+      winner.store(0)
+      rt.startMtIoShards(giveBack)
+      doAssert loop.socketReleaseLoad() == (0, 0, 2)
+    finally:
+      resume.store(true)
+      loop.shutdownMtRuntime()
+      discard posix.close(fds[1])
+    doAssert loop.socketReleaseLoad() == (0, 0, 0)
+    doAssert not loop.tryAcquireSocketCredit(4, 4)
+    echo "PASS: two reactor shards share socket capacity and reclaim credits after physical close"
+
+  testSharedCredits()
