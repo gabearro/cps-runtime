@@ -100,6 +100,12 @@
            externalPort: uint16 = 0; lifetime: uint32 = 7200): CpsFuture[
     NatMapping]</a></li>
           </ul></dd>
+<dt><a name="addPinhole" href="#addPinhole"><span>addPinhole:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc addPinhole(mgr: NatManager; proto: MappingProto; internalPort: uint16;
+           localAddress: string; lifetime = 7200'u32): CpsFuture[Ipv6Pinhole]" href="cps/io/nat.html#addPinhole%2CNatManager%2CMappingProto%2Cuint16%2Cstring%2Cuint32">nat: proc addPinhole(mgr: NatManager; proto: MappingProto; internalPort: uint16;
+           localAddress: string; lifetime = 7200'u32): CpsFuture[Ipv6Pinhole]</a></li>
+          </ul></dd>
 <dt><a name="allocMessage" href="#allocMessage"><span>allocMessage:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="mpsc_queue: proc allocMessage[T](_: typedesc[T]): ptr T" href="cps/private/mpsc_queue.html#allocMessage%2Ctypedesc%5BT%5D">mpsc_queue: proc allocMessage[T](_: typedesc[T]): ptr T</a></li>
@@ -367,6 +373,10 @@
 <dt><a name="ChaseLevDeque" href="#ChaseLevDeque"><span>ChaseLevDeque:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="chase_lev: object ChaseLevDeque" href="cps/private/chase_lev.html#ChaseLevDeque">chase_lev: object ChaseLevDeque</a></li>
+          </ul></dd>
+<dt><a name="checkPinhole" href="#checkPinhole"><span>checkPinhole:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc checkPinhole(mgr: NatManager; hole: Ipv6Pinhole): CpsFuture[PinholeStatus]" href="cps/io/nat.html#checkPinhole%2CNatManager%2CIpv6Pinhole">nat: proc checkPinhole(mgr: NatManager; hole: Ipv6Pinhole): CpsFuture[PinholeStatus]</a></li>
           </ul></dd>
 <dt><a name="checkPmpEpoch" href="#checkPmpEpoch"><span>checkPmpEpoch:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -636,6 +646,10 @@
 <li><a class="reference external"
           data-doc-search-tag="darwin_gateway: proc darwinDefaultRouter(): string" href="cps/private/darwin_gateway.html#darwinDefaultRouter">darwin_gateway: proc darwinDefaultRouter(): string</a></li>
           </ul></dd>
+<dt><a name="darwinDefaultRouter6" href="#darwinDefaultRouter6"><span>darwinDefaultRouter6:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="darwin_gateway: proc darwinDefaultRouter6(): tuple[address: string, interfaceIndex: cuint]" href="cps/private/darwin_gateway.html#darwinDefaultRouter6">darwin_gateway: proc darwinDefaultRouter6(): tuple[address: string, interfaceIndex: cuint]</a></li>
+          </ul></dd>
 <dt><a name="Datagram" href="#Datagram"><span>Datagram:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="udp: object Datagram" href="cps/io/udp.html#Datagram">udp: object Datagram</a></li>
@@ -684,6 +698,10 @@
 <li><a class="reference external"
           data-doc-search-tag="nat: proc deleteMapping(mgr: NatManager; mapping: NatMapping): CpsVoidFuture" href="cps/io/nat.html#deleteMapping%2CNatManager%2CNatMapping">nat: proc deleteMapping(mgr: NatManager; mapping: NatMapping): CpsVoidFuture</a></li>
           </ul></dd>
+<dt><a name="deletePinhole" href="#deletePinhole"><span>deletePinhole:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc deletePinhole(mgr: NatManager; hole: Ipv6Pinhole): CpsVoidFuture" href="cps/io/nat.html#deletePinhole%2CNatManager%2CIpv6Pinhole">nat: proc deletePinhole(mgr: NatManager; hole: Ipv6Pinhole): CpsVoidFuture</a></li>
+          </ul></dd>
 <dt><a name="deliverFailure" href="#deliverFailure"><span>deliverFailure:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="failure_context: template deliverFailure(failure, body: untyped)" href="cps/private/failure_context.html#deliverFailure.t%2Cuntyped%2Cuntyped">failure_context: template deliverFailure(failure, body: untyped)</a></li>
@@ -725,6 +743,12 @@
 <dt><a name="discover" href="#discover"><span>discover:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="nat: proc discover(mgr: NatManager): CpsVoidFuture" href="cps/io/nat.html#discover%2CNatManager">nat: proc discover(mgr: NatManager): CpsVoidFuture</a></li>
+          </ul></dd>
+<dt><a name="discoverIpv6Firewall" href="#discoverIpv6Firewall"><span>discoverIpv6Firewall:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc discoverIpv6Firewall(mgr: NatManager; timeoutMs = 1800): CpsFuture[
+    Ipv6FirewallStatus]" href="cps/io/nat.html#discoverIpv6Firewall%2CNatManager%2Cint">nat: proc discoverIpv6Firewall(mgr: NatManager; timeoutMs = 1800): CpsFuture[
+    Ipv6FirewallStatus]</a></li>
           </ul></dd>
 <dt><a name="DnsCache" href="#DnsCache"><span>DnsCache:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1090,6 +1114,30 @@
 <li><a class="reference external"
           data-doc-search-tag="proxy: proc httpProxy(host: string; port: int; username: string = &quot;&quot;; password: string = &quot;&quot;): ProxyConfig" href="cps/io/proxy.html#httpProxy%2Cstring%2Cint%2Cstring%2Cstring">proxy: proc httpProxy(host: string; port: int; username: string = &quot;&quot;; password: string = &quot;&quot;): ProxyConfig</a></li>
           </ul></dd>
+<dt><a name="id" href="#id"><span>id:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc id(hole: Ipv6Pinhole): uint16" href="cps/io/nat.html#id%2CIpv6Pinhole">nat: proc id(hole: Ipv6Pinhole): uint16</a></li>
+          </ul></dd>
+<dt><a name="ifsDisabled" href="#ifsDisabled"><span>ifsDisabled:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: Ipv6FirewallStatus.ifsDisabled" href="cps/io/nat.html#ifsDisabled">nat: Ipv6FirewallStatus.ifsDisabled</a></li>
+          </ul></dd>
+<dt><a name="ifsEnabled" href="#ifsEnabled"><span>ifsEnabled:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: Ipv6FirewallStatus.ifsEnabled" href="cps/io/nat.html#ifsEnabled">nat: Ipv6FirewallStatus.ifsEnabled</a></li>
+          </ul></dd>
+<dt><a name="ifsProhibited" href="#ifsProhibited"><span>ifsProhibited:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: Ipv6FirewallStatus.ifsProhibited" href="cps/io/nat.html#ifsProhibited">nat: Ipv6FirewallStatus.ifsProhibited</a></li>
+          </ul></dd>
+<dt><a name="ifsUnknown" href="#ifsUnknown"><span>ifsUnknown:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: Ipv6FirewallStatus.ifsUnknown" href="cps/io/nat.html#ifsUnknown">nat: Ipv6FirewallStatus.ifsUnknown</a></li>
+          </ul></dd>
+<dt><a name="ifsUnsupported" href="#ifsUnsupported"><span>ifsUnsupported:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: Ipv6FirewallStatus.ifsUnsupported" href="cps/io/nat.html#ifsUnsupported">nat: Ipv6FirewallStatus.ifsUnsupported</a></li>
+          </ul></dd>
 <dt><a name="initAtomicParker" href="#initAtomicParker"><span>initAtomicParker:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="atomic_parker: proc initAtomicParker(parker: var AtomicParker)" href="cps/private/atomic_parker.html#initAtomicParker%2CAtomicParker">atomic_parker: proc initAtomicParker(parker: var AtomicParker)</a></li>
@@ -1168,8 +1216,22 @@
 <li><a class="reference external"
           data-doc-search-tag="mtruntime: proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop" href="cps/mt/mtruntime.html#ioShardLoop%2CCpsRuntime%2Cint">mtruntime: proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop</a></li>
           </ul></dd>
+<dt><a name="Ipv6FirewallStatus" href="#Ipv6FirewallStatus"><span>Ipv6FirewallStatus:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: enum Ipv6FirewallStatus" href="cps/io/nat.html#Ipv6FirewallStatus">nat: enum Ipv6FirewallStatus</a></li>
+          </ul></dd>
+<dt><a name="ipv6ListenerAddress" href="#ipv6ListenerAddress"><span>ipv6ListenerAddress:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc ipv6ListenerAddress(ip: string): bool" href="cps/io/nat.html#ipv6ListenerAddress%2Cstring">nat: proc ipv6ListenerAddress(ip: string): bool</a></li>
+          </ul></dd>
+<dt><a name="Ipv6Pinhole" href="#Ipv6Pinhole"><span>Ipv6Pinhole:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: type Ipv6Pinhole" href="cps/io/nat.html#Ipv6Pinhole">nat: type Ipv6Pinhole</a></li>
+          </ul></dd>
 <dt><a name="isActive" href="#isActive"><span>isActive:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
+          data-doc-search-tag="nat: proc isActive(hole: Ipv6Pinhole): bool" href="cps/io/nat.html#isActive%2CIpv6Pinhole">nat: proc isActive(hole: Ipv6Pinhole): bool</a></li>
+          <li><a class="reference external"
           data-doc-search-tag="nat: proc isActive(mapping: NatMapping): bool" href="cps/io/nat.html#isActive%2CNatMapping">nat: proc isActive(mapping: NatMapping): bool</a></li>
           </ul></dd>
 <dt><a name="isCancelled" href="#isCancelled"><span>isCancelled:</span></a></dt><dd><ul class="simple">
@@ -1183,6 +1245,10 @@
           data-doc-search-tag="runtime: proc isCancelled[T](fut: CpsFuture[T]): bool" href="cps/runtime.html#isCancelled%2CCpsFuture%5BT%5D">runtime: proc isCancelled[T](fut: CpsFuture[T]): bool</a></li>
           <li><a class="reference external"
           data-doc-search-tag="runtime: proc isCancelled(fut: CpsVoidFuture): bool" href="cps/runtime.html#isCancelled%2CCpsVoidFuture">runtime: proc isCancelled(fut: CpsVoidFuture): bool</a></li>
+          </ul></dd>
+<dt><a name="isCarrierGradeNat" href="#isCarrierGradeNat"><span>isCarrierGradeNat:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc isCarrierGradeNat(address: string): bool" href="cps/io/nat.html#isCarrierGradeNat%2Cstring">nat: proc isCarrierGradeNat(address: string): bool</a></li>
           </ul></dd>
 <dt><a name="isClosed" href="#isClosed"><span>isClosed:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1470,6 +1536,10 @@
     resultCode: uint16, epoch: uint32, externalIp: string, internalPort: uint16,
     externalPort: uint16, lifetime: uint32]</a></li>
           </ul></dd>
+<dt><a name="NatPreference" href="#NatPreference"><span>NatPreference:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: const NatPreference" href="cps/io/nat.html#NatPreference">nat: const NatPreference</a></li>
+          </ul></dd>
 <dt><a name="NatProtocol" href="#NatProtocol"><span>NatProtocol:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="nat: enum NatProtocol" href="cps/io/nat.html#NatProtocol">nat: enum NatProtocol</a></li>
@@ -1565,8 +1635,8 @@
 <dt><a name="newNatManager" href="#newNatManager"><span>newNatManager:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="nat: proc newNatManager(gatewayIp: string = &quot;&quot;; maxDepth: int = 0;
-              outerGatewayIp: string = &quot;&quot;): NatManager" href="cps/io/nat.html#newNatManager%2Cstring%2Cint%2Cstring">nat: proc newNatManager(gatewayIp: string = &quot;&quot;; maxDepth: int = 0;
-              outerGatewayIp: string = &quot;&quot;): NatManager</a></li>
+              outerGatewayIp: string = &quot;&quot;; onlyProtocol = npNone): NatManager" href="cps/io/nat.html#newNatManager%2Cstring%2Cint%2Cstring">nat: proc newNatManager(gatewayIp: string = &quot;&quot;; maxDepth: int = 0;
+              outerGatewayIp: string = &quot;&quot;; onlyProtocol = npNone): NatManager</a></li>
           </ul></dd>
 <dt><a name="newPipeStream" href="#newPipeStream"><span>newPipeStream:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1766,6 +1836,22 @@
 <li><a class="reference external"
           data-doc-search-tag="runtime: type PermitSource" href="cps/runtime.html#PermitSource">runtime: type PermitSource</a></li>
           </ul></dd>
+<dt><a name="phAbsent" href="#phAbsent"><span>phAbsent:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: PinholeStatus.phAbsent" href="cps/io/nat.html#phAbsent">nat: PinholeStatus.phAbsent</a></li>
+          </ul></dd>
+<dt><a name="phNotWorking" href="#phNotWorking"><span>phNotWorking:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: PinholeStatus.phNotWorking" href="cps/io/nat.html#phNotWorking">nat: PinholeStatus.phNotWorking</a></li>
+          </ul></dd>
+<dt><a name="phUnknown" href="#phUnknown"><span>phUnknown:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: PinholeStatus.phUnknown" href="cps/io/nat.html#phUnknown">nat: PinholeStatus.phUnknown</a></li>
+          </ul></dd>
+<dt><a name="phWorking" href="#phWorking"><span>phWorking:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: PinholeStatus.phWorking" href="cps/io/nat.html#phWorking">nat: PinholeStatus.phWorking</a></li>
+          </ul></dd>
 <dt><a name="pinFutureRuntime" href="#pinFutureRuntime"><span>pinFutureRuntime:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="runtime: proc pinFutureRuntime[T](fut: CpsFuture[T])" href="cps/runtime.html#pinFutureRuntime%2CCpsFuture%5BT%5D">runtime: proc pinFutureRuntime[T](fut: CpsFuture[T])</a></li>
@@ -1777,6 +1863,10 @@
           data-doc-search-tag="runtime: proc pinFutureWaitWorker[T](fut: CpsFuture[T])" href="cps/runtime.html#pinFutureWaitWorker%2CCpsFuture%5BT%5D">runtime: proc pinFutureWaitWorker[T](fut: CpsFuture[T])</a></li>
           <li><a class="reference external"
           data-doc-search-tag="runtime: proc pinFutureWaitWorker(fut: CpsVoidFuture)" href="cps/runtime.html#pinFutureWaitWorker%2CCpsVoidFuture">runtime: proc pinFutureWaitWorker(fut: CpsVoidFuture)</a></li>
+          </ul></dd>
+<dt><a name="PinholeStatus" href="#PinholeStatus"><span>PinholeStatus:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: enum PinholeStatus" href="cps/io/nat.html#PinholeStatus">nat: enum PinholeStatus</a></li>
           </ul></dd>
 <dt><a name="PipeMode" href="#PipeMode"><span>PipeMode:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1865,6 +1955,12 @@
 <dt><a name="prepareWait" href="#prepareWait"><span>prepareWait:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="atomic_parker: proc prepareWait(parker: var AtomicParker): int32" href="cps/private/atomic_parker.html#prepareWait%2CAtomicParker">atomic_parker: proc prepareWait(parker: var AtomicParker): int32</a></li>
+          </ul></dd>
+<dt><a name="probeProtocol" href="#probeProtocol"><span>probeProtocol:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="nat: proc probeProtocol(mgr: NatManager; via: NatProtocol; timeoutMs = 3500): CpsFuture[
+    bool]" href="cps/io/nat.html#probeProtocol%2CNatManager%2CNatProtocol%2Cint">nat: proc probeProtocol(mgr: NatManager; via: NatProtocol; timeoutMs = 3500): CpsFuture[
+    bool]</a></li>
           </ul></dd>
 <dt><a name="ProcessError" href="#ProcessError"><span>ProcessError:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3074,7 +3170,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:10 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 08:36:00 UTC</small>
       </div>
     </div>
   </div>

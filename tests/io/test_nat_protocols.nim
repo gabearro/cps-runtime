@@ -154,7 +154,9 @@ proc testNatPmp() =
   let request = g.udp.receive()
   doAssert request.data.len == 12 and request.data[0 .. 1] == "\x00\x01"
   let denied = "\x00\x81\x00\x02\x00\x00\x00\x02" & request.data[4 .. 11]
+  g.mgr.upnpTimeoutMs = 100
   g.udp.reply(request, denied)
+  doAssert g.ssdp.receive().data.startsWith("M-SEARCH ")
   doAssertRaises(NatError): discard runCps(withTimeout(adding, TimeoutMs))
   doAssert g.mgr.mappings.len == 0
   finish(g.mgr.shutdown())
@@ -168,7 +170,8 @@ proc reachSsdp(g: Gateway): Datagram =
   doAssert result.data.startsWith("M-SEARCH * HTTP/1.1\r\n")
   doAssert "HOST: " & Loopback & ":" & $g.ssdp.localPort() in result.data
 
-proc receiveRequest(server: TcpListener, path: string, action = ""): AsyncStream =
+proc receiveRequest(server: TcpListener, path: string, action = "", serviceType = Service,
+                    expected: seq[string] = @[]): AsyncStream =
   result = runCps(withTimeout(server.accept(), TimeoutMs)).AsyncStream
   let reader = newBufferedReader(result)
   let headers = runCps(withTimeout(reader.readUntilHeaderEnd(), TimeoutMs))
@@ -176,13 +179,14 @@ proc receiveRequest(server: TcpListener, path: string, action = ""): AsyncStream
     doAssert headers.startsWith("GET " & path & " HTTP/1.1\r\n")
   else:
     doAssert headers.startsWith("POST " & path & " HTTP/1.1\r\n"), headers
-    doAssert "SOAPAction: \"" & Service & "#" & action & "\"" in headers
+    doAssert "SOAPAction: \"" & serviceType & "#" & action & "\"" in headers
     var length = 0
     for line in headers.splitLines():
       if line.startsWith("Content-Length: "): length = parseInt(line.split(": ")[1])
     doAssert length > 0
     let request = runCps(withTimeout(reader.readExact(length), TimeoutMs))
     doAssert "<u:" & action & " " in request
+    for field in expected: doAssert field in request, field
 
 proc httpExchange(server: TcpListener, path, body: string, action = "") =
   let peer = server.receiveRequest(path, action)
@@ -320,6 +324,8 @@ proc testCancelDescription() =
   finish(g.mgr.shutdown())
   g.checkStopped()
   echo "PASS: cancelling discovery closes an unanswered description fetch"
+
+include "./nat_gateway_cases.nim.inc"
 
 testRouteRecovery()
 testPcp()

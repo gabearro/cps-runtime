@@ -5,8 +5,9 @@
 ## that auto-detects the available protocol and manages port mappings
 ## with automatic renewal.
 ##
-## Detection order: PCP -> NAT-PMP -> UPnP IGD.
-## All protocols are best-effort: failure leaves protocol = npNone.
+## Discovery selects the first responsive service. A definitive mapping
+## refusal advances only that transport to the next service. The owning
+## protocol stays on the individual lease for renewal and removal.
 
 import std/[nativesockets, net, strutils, times, tables, atomics, parsexml, monotimes, uri]
 import std/sysrand
@@ -31,6 +32,12 @@ type
   NatError* = object of streams.AsyncIoError
     ## Error during NAT traversal.
 
+  MappingRefused = object of NatError
+    ## A response for this exact request rules out an active grant.
+
+  MappingTimeout = object of NatError
+    ## A lost response does not imply that the gateway rejected the MAP.
+
   NatProtocol* = enum
     npNone        ## No NAT protocol available
     npNatPmp      ## NAT-PMP (RFC 6886)
@@ -40,6 +47,29 @@ type
   MappingProto* = enum
     mpTcp
     mpUdp
+
+  GatewayService = object
+    host, path, serviceType: string
+    port: int
+
+  DiscoveryService = enum
+    dsWan, dsFirewall, dsWanInfo
+
+  Ipv6FirewallStatus* = enum
+    ifsUnknown, ifsUnsupported, ifsDisabled, ifsProhibited, ifsEnabled
+
+  PinholeStatus* = enum
+    phUnknown, phAbsent, phWorking, phNotWorking
+
+  Ipv6Pinhole* = ref object
+    proto*: MappingProto
+    internalPort*: uint16
+    uniqueId: uint16
+    internalClient*: string
+    lifetime*: uint32
+    grantedAt: MonoTime
+    active: bool
+    deletion: CpsVoidFuture
 
   NatMapping* = ref object
     ## Tracks an active port mapping.
@@ -57,9 +87,20 @@ type
     ## Orchestrates NAT protocol discovery, port mapping, and renewal.
     protocol*: NatProtocol
     gatewayIp*: string
+    gateway6: string             ## OS-selected router, scoped to its own interface
+    gateway6Interface: cuint
     autoGateway: bool            ## Re-read the default route after failed discovery
     localIp*: string
     externalIp*: string
+    innerWanIp*: string         ## Address on the first router, even after chaining
+    upstreamNotice*: string
+    available*: set[NatProtocol]
+    probeErrors*: array[NatProtocol, string]
+    tried: set[NatProtocol]
+    probes: array[NatProtocol, CpsFuture[bool]]
+    onlyProtocol: NatProtocol
+    pendingPorts: seq[tuple[proto: MappingProto, port: uint16]]
+    uncertain: seq[tuple[proto: MappingProto, port: uint16]]
     discoveryError*: string      ## Most recent failure, empty on success
     discoveryDone: CpsVoidFuture
     mappings*: seq[NatMapping]
@@ -75,6 +116,16 @@ type
     upnpHost: string
     upnpPort: int
     upnpTimeoutMs: int           ## Optional shorter SOAP deadline
+    firewall: GatewayService
+    firewallStatus*: Ipv6FirewallStatus
+    firewallError*: string
+    pinholes*: seq[Ipv6Pinhole]
+    pendingPinholes: seq[CpsFuture[Ipv6Pinhole]]
+    pinholeKeys: seq[tuple[proto: MappingProto, port: uint16]]
+    pinholeUnconfirmed: bool
+    pinholeRenewal: CpsFuture[string]
+    wanInfo: GatewayService
+    wanScpd: GatewayService
     upnpRenewal: CpsFuture[string]  ## Only the active write, never the renewal timer
     ssdpPort: int                ## Nonzero directs discovery to a local fixture
     # NAT-PMP epoch tracking (RFC 6886 Section 3.6)
@@ -90,6 +141,8 @@ type
     # Double-NAT: chained outer manager for the upstream gateway
     outerMgr*: NatManager
     outerGatewayIp: string
+    upstreamProbe: CpsVoidFuture
+    upstreamChecked: bool
     doubleNat*: bool             ## True if double-NAT was detected
     depth: int                   ## Nesting depth (0=inner, 1=outer; max 1)
     # Cached gateway IP as raw bytes for fast packet matching
@@ -164,7 +217,7 @@ proc rememberPossibleLease(mapping: NatMapping, since: float) =
 proc checkPmpEpoch*(mgr: NatManager, epoch: uint32) =
   ## RFC 6886 Section 3.6: detect gateway reboot via epoch regression.
   ## If the gateway's Seconds Since Start of Epoch goes backwards,
-  ## all existing mappings are presumed lost and flagged stale.
+  ## invalidate only NAT-PMP leases. Other transports can use PCP or IGD.
   if not mgr.epochInitialized:
     mgr.lastPmpEpoch = epoch
     mgr.epochInitialized = true
@@ -173,6 +226,7 @@ proc checkPmpEpoch*(mgr: NatManager, epoch: uint32) =
     # Epoch regressed — gateway rebooted, mappings invalidated
     mgr.mappingsStale = true
     for m in mgr.mappings:
+      if m.natProto != npNatPmp: continue
       m.rememberPossibleLease(m.createdAt)
       m.createdAt = 0.0  # force immediate renewal
   mgr.lastPmpEpoch = epoch
@@ -237,8 +291,8 @@ proc getLocalIp*(): string =
   localIpFor("8.8.8.8")
 
 proc getLocalIpv6*(): string =
-  ## Get the local IPv6 address by connecting a UDP socket to [2001:4860:4860::8888]:53.
-  ## This doesn't send any data — it just lets the OS pick the route.
+  ## Ask the OS which IPv6 source address it would choose for an Internet
+  ## route. No datagram or DNS query is sent.
   ## Returns "" if no IPv6 connectivity is available.
   let fd = createNativeSocket(Domain.AF_INET6, SockType.SOCK_DGRAM, Protocol.IPPROTO_UDP)
   if fd == osInvalidSocket:
@@ -493,7 +547,7 @@ proc validatePmpGrant(mgr: NatManager, data: string, proto: MappingProto,
     raise newException(NatError, "Mismatched NAT-PMP mapping response")
   mgr.checkPmpEpoch(grant.epoch)
   if grant.resultCode != 0:
-    raise newException(NatError, "NAT-PMP mapping failed, result code: " & $grant.resultCode)
+    raise newException(MappingRefused, "NAT-PMP mapping failed, result code: " & $grant.resultCode)
   if grant.externalPort == 0 or grant.lifetime == 0:
     raise newException(NatError, "NAT-PMP did not grant a lease")
   grant
@@ -507,10 +561,11 @@ proc validatePcpGrant(mgr: NatManager, data: string, proto: MappingProto,
       grant.nonce != nonce or grant.internalPort != internalPort:
     raise newException(NatError, "Mismatched PCP mapping response")
   if grant.resultCode != 0:
-    raise newException(NatError, "PCP mapping failed, result code: " & $grant.resultCode)
+    raise newException(MappingRefused, "PCP mapping failed, result code: " & $grant.resultCode)
   if grant.externalPort == 0 or grant.lifetime == 0:
     raise newException(NatError, "PCP did not grant a lease")
   if grant.externalIp notin ["", "0.0.0.0", "::", "0000:0000:0000:0000:0000:0000:0000:0000"]:
+    mgr.innerWanIp = grant.externalIp
     if isPrivateIp(grant.externalIp): mgr.doubleNat = true
     if mgr.outerMgr == nil: mgr.externalIp = grant.externalIp
   grant
@@ -586,23 +641,32 @@ iterator xmlFields(xml: string): tuple[name, value: string] =
       of xmlEof, xmlError, xmlEntity, xmlSpecial: break
       else: discard
 
-proc parseUpnpControlUrl*(xml: string): tuple[controlUrl: string, serviceType: string] =
-  ## Extract the matching WAN service and its control URL together.
-  const services = [
+const
+  FirewallService = "urn:schemas-upnp-org:service:WANIPv6FirewallControl:1"
+  WanConfigService = "urn:dslforum-org:service:WANIPConnection:1"
+  WanServices = [
     "urn:schemas-upnp-org:service:WANIPConnection:1",
     "urn:schemas-upnp-org:service:WANIPConnection:2",
     "urn:schemas-upnp-org:service:WANPPPConnection:1"
   ]
-  var service, control: string
+iterator gatewayServices(xml: string): tuple[kind, control, scpd: string] =
+  var service, control, scpd: string
   for name, value in xmlFields(xml):
     case name
     of "serviceType": service = value
     of "controlURL": control = value
+    of "SCPDURL": scpd = value
     of "service":
-      if service in services and control.len > 0: return (control, service)
+      if control.len > 0: yield (service, control, scpd)
       service = ""
       control = ""
+      scpd = ""
     else: discard
+
+proc parseUpnpControlUrl*(xml: string): tuple[controlUrl: string, serviceType: string] =
+  ## Extract the matching WAN service and its control URL together.
+  for kind, control, _ in gatewayServices(xml):
+    if kind in WanServices: return (control, kind)
 
 proc parseSoapResponse*(xml: string, tagName: string): string =
   ## Return the text of the first matching local XML element name.
@@ -859,7 +923,9 @@ proc announcePcp(mgr: NatManager): CpsFuture[bool] {.cps.} =
   await waitAllOrSignal([response], 1000, mgr.stopSignal())
   if not response.finished or mgr.isShuttingDown: return false
   let data = response.read()
-  return data.len >= 24 and data[0].byte == PcpVersion and data[3].byte == 0
+  if data.len >= 24 and data[0].byte == PcpVersion and data[3].byte == 0: return true
+  mgr.probeErrors[npPcp] = "PCP ANNOUNCE declined (" & $data[3].byte & ")"
+  return false
 
 proc natPmpRequest(mgr: NatManager, request: string, opcode: byte,
                    port: uint16, maxRetries: int = 9,
@@ -890,7 +956,7 @@ proc natPmpRequest(mgr: NatManager, request: string, opcode: byte,
       if not allowShutdown and mgr.pendingAdds.len > 0: return await response
       break
     inc attempt
-  raise newException(NatError, "NAT-PMP request timed out")
+  raise newException(MappingTimeout, "NAT-PMP request timed out")
 
 proc pcpRequest(mgr: NatManager, request: string, nonce: array[12, byte],
                 maxRetries: int = 6,
@@ -920,7 +986,7 @@ proc pcpRequest(mgr: NatManager, request: string, nonce: array[12, byte],
       if not allowShutdown and mgr.pendingAdds.len > 0: return await response
       break
     inc attempt
-  raise newException(NatError, "PCP request timed out")
+  raise newException(MappingTimeout, "PCP request timed out")
 
 # ============================================================
 # UPnP IGD Operations (SSDP + HTTP + SOAP)
@@ -932,6 +998,7 @@ type
   UpnpTimeoutError = object of NatError
   UpnpEntry = object
     client, port, description, external, protocol, enabled, lease, remote: string
+    firewallEnabled, inboundAllowed, uniqueId, working, gateway, subnet: string
   RouterMapping* = object
     ## A read-only UPnP table row. Never adopted as an application lease.
     client*, description*, protocol*, remote*: string
@@ -960,7 +1027,7 @@ proc validateSoapResponse(xml, service, action: string): UpnpEntry =
   var envelope, header, body, response, fault: bool
   var detail, upnpError, hasCode: bool
   var hasClient, hasPort, hasDescription: bool
-  var seen: set[0..4]
+  var seen: set[0..12]
   var errorCode = ""
   while true:
     parser.next()
@@ -1019,9 +1086,25 @@ proc validateSoapResponse(xml, service, action: string): UpnpEntry =
           hasCode = true
         elif depth >= 6 and localTag(tags[5]) == "errorCode": invalid()
       elif response:
-        if action notin ["GetExternalIPAddress", SpecificMapping, GenericMapping] or
+        if action notin ["GetExternalIPAddress", SpecificMapping, GenericMapping,
+                         "GetFirewallStatus", "AddPinhole", "CheckPinholeWorking",
+                         "GetInfo", "GetDefaultGateway"] or
             name in ["Fault", "UPnPError"]: invalid()
-        if action in [SpecificMapping, GenericMapping]:
+        if action notin [SpecificMapping, GenericMapping]:
+          if depth != 3 or ns notin ["", service] or (colon >= 0 and ns == ""): invalid()
+          # A response cannot borrow arguments from another action, even if
+          # the same service supports both. GetInfo has optional vendor data.
+          let index = case action
+            of "GetExternalIPAddress": ["NewExternalIPAddress"].find(name)
+            of "GetFirewallStatus": ["FirewallEnabled", "InboundPinholeAllowed"].find(name)
+            of "AddPinhole": ["UniqueID"].find(name)
+            of "CheckPinholeWorking": ["IsWorking"].find(name)
+            else: ["NewDefaultGateway", "NewSubnetMask", "NewExternalIPAddress"].find(name)
+          if index >= 0:
+            if index in seen: invalid()
+            seen.incl(index)
+          elif action notin ["GetInfo", "GetDefaultGateway"]: invalid()
+        else:
           # Only direct, unambiguous output arguments identify the owner.
           if depth != 3 or ns notin ["", service] or (colon >= 0 and ns == ""): invalid()
           case name
@@ -1035,12 +1118,12 @@ proc validateSoapResponse(xml, service, action: string): UpnpEntry =
             if hasDescription: invalid()
             hasDescription = true
           else:
-            if action == GenericMapping:
-              let index = ["NewExternalPort", "NewProtocol", "NewEnabled",
-                           "NewLeaseDuration", "NewRemoteHost"].find(name)
-              if index >= 0:
-                if index in seen: invalid()
-                seen.incl(index)
+            let index = ["NewExternalPort", "NewProtocol", "NewEnabled",
+                         "NewLeaseDuration", "NewRemoteHost"].find(name)
+            if index >= 0:
+              if index in seen: invalid()
+              seen.incl(index)
+            elif name == "NewExternalIPAddress": invalid()
       tags.add(tag)
     of xmlElementEnd:
       if tags.len == 0 or tags.pop() != parser.elementName: invalid()
@@ -1055,7 +1138,7 @@ proc validateSoapResponse(xml, service, action: string): UpnpEntry =
         invalid()
       if fault and tags.len == 6 and localTag(tags[^1]) == "errorCode":
         errorCode.add(parser.charData)
-      if response and action in [SpecificMapping, GenericMapping] and tags.len == 4:
+      if response and tags.len == 4:
         case localTag(tags[^1])
         of "NewInternalClient": result.client.add(parser.charData)
         of "NewInternalPort": result.port.add(parser.charData)
@@ -1065,6 +1148,13 @@ proc validateSoapResponse(xml, service, action: string): UpnpEntry =
         of "NewEnabled": result.enabled.add(parser.charData)
         of "NewLeaseDuration": result.lease.add(parser.charData)
         of "NewRemoteHost": result.remote.add(parser.charData)
+        of "FirewallEnabled": result.firewallEnabled.add(parser.charData)
+        of "InboundPinholeAllowed": result.inboundAllowed.add(parser.charData)
+        of "UniqueID": result.uniqueId.add(parser.charData)
+        of "IsWorking": result.working.add(parser.charData)
+        of "NewDefaultGateway": result.gateway.add(parser.charData)
+        of "NewSubnetMask": result.subnet.add(parser.charData)
+        of "NewExternalIPAddress": result.external.add(parser.charData)
         else: discard
     of xmlWhitespace, xmlComment: discard
     else: invalid()
@@ -1187,9 +1277,33 @@ proc closeHttp(connection: CpsFuture[TcpStream]) =
   elif not connection.hasError:
     connection.read().close()
 
+when defined(macosx) and not defined(ios):
+  var v6BoundInterface {.importc: "IPV6_BOUND_IF", header: "<netinet/in.h>".}: cint
+  var v6MulticastInterface {.importc: "IPV6_MULTICAST_IF", header: "<netinet/in.h>".}: cint
+
+proc bindGateway6(fd: SocketHandle, interfaceIndex: cuint, localAddress = "") =
+  when defined(macosx) and not defined(ios):
+    var idx = interfaceIndex
+    if idx != 0 and setsockopt(fd, cint(toInt(IPPROTO_IPV6)), v6BoundInterface,
+                               addr idx, sizeof(idx).SockLen) != 0:
+      raise newException(NatError, "Could not select the IPv6 gateway interface")
+  if localAddress.len > 0:
+    # IGD2 can require InternalClient to be the control point's own address.
+    # Keep every change on the listener's selected IPv6 address.
+    var source: Sockaddr_storage
+    let length = fillSockaddrIp(localAddress, 0, AF_INET6, source)
+    if nativesockets.bindAddr(fd, cast[ptr SockAddr](addr source), length) != 0:
+      raise newException(NatError, "The IPv6 listener address is no longer available")
+
+proc connectGateway(mgr: NatManager, host: string, port: int, localV6: string): CpsFuture[TcpStream] =
+  if ':' notin host: return tcpConnectIp(host, port, AF_INET, deferRelease = true)
+  let idx = mgr.gateway6Interface
+  tcpConnectIp(host, port, AF_INET6, deferRelease = true,
+    configureSocket = proc(fd: SocketHandle) = fd.bindGateway6(idx, localV6))
+
 proc httpRequest(mgr: NatManager, host: string, port: int, path, request,
-                 action: string, timeoutMs: int): CpsFuture[string] {.cps.} =
-  let teardown = action in [DeletePort, SpecificMapping] and mgr.isShuttingDown
+                 action: string, timeoutMs: int, service = "", localV6 = ""): CpsFuture[string] {.cps.} =
+  let teardown = action in [DeletePort, SpecificMapping, "DeletePinhole"] and mgr.isShuttingDown
   if mgr == nil or (mgr.isShuttingDown and not teardown):
     raise newException(NatError, "NAT manager is shutting down")
   if host.len == 0 or port notin 1..65535 or not path.startsWith("/") or
@@ -1199,10 +1313,11 @@ proc httpRequest(mgr: NatManager, host: string, port: int, path, request,
   let signal = if teardown: mgr.gracefulStop else: mgr.stopSignal()
   let deadline = if teardown and signal == nil: min(ExitDeleteMs, timeoutMs) else: timeoutMs
   let started = getMonoTime()
-  let connection = tcpConnect(host, port, deferRelease = true)
+  let connection = mgr.connectGateway(host, port, localV6)
   defer: closeHttp(connection)
   # One deadline covers connect, write, headers and the entire response.
-  let response = exchangeHttp(connection, request, action, mgr.upnpServiceType)
+  let response = exchangeHttp(connection, request, action,
+    if service.len > 0: service else: mgr.upnpServiceType)
   var wait = waitAllOrSignal([response], deadline, signal)
   defer:
     if not wait.finished: wait.cancel()
@@ -1214,7 +1329,7 @@ proc httpRequest(mgr: NatManager, host: string, port: int, path, request,
     # A quit interrupted live cleanup. Give the outstanding delete its
     # usual exit window without extending the original deadline.
     let remaining = deadline - int((getMonoTime() - started).inMilliseconds)
-    if action == DeletePort and not response.finished and remaining > 0:
+    if action in [DeletePort, "DeletePinhole"] and not response.finished and remaining > 0:
       wait = waitAllOrTimeout([response], min(remaining, ExitDeleteMs))
       await wait
   if not response.finished: raise newException(UpnpTimeoutError, "UPnP HTTP request timed out")
@@ -1222,24 +1337,40 @@ proc httpRequest(mgr: NatManager, host: string, port: int, path, request,
     raise newException(NatError, "UPnP HTTP request failed: " & response.getError().msg)
   return response.read()
 
+proc httpHost(host: string, port: int): string =
+  (if ':' in host: "[" & host & "]" else: host) & ":" & $port
+
 proc httpGet(mgr: NatManager, host: string, port: int, path: string,
              timeoutMs: int = 5000): CpsFuture[string] =
   let request = "GET " & path & " HTTP/1.1\r\n" &
-    "Host: " & host & ":" & $port & "\r\n" &
+    "Host: " & httpHost(host, port) & "\r\n" &
     "Connection: close\r\n\r\n"
   httpRequest(mgr, host, port, path, request, "", timeoutMs)
 
 proc soapBudget(mgr: NatManager): int =
   if mgr.upnpTimeoutMs > 0: min(mgr.upnpTimeoutMs, SoapTimeoutMs) else: SoapTimeoutMs
 
-proc httpPost(mgr: NatManager, action, body: string, budgetMs = SoapTimeoutMs): CpsFuture[string] =
-  let request = "POST " & mgr.upnpControlUrl & " HTTP/1.1\r\n" &
-    "Host: " & mgr.upnpHost & ":" & $mgr.upnpPort & "\r\n" &
+proc servicePost(mgr: NatManager, endpoint: GatewayService, action, body: string,
+                 budgetMs = SoapTimeoutMs, localV6 = ""): CpsFuture[string] =
+  let request = "POST " & endpoint.path & " HTTP/1.1\r\n" &
+    "Host: " & httpHost(endpoint.host, endpoint.port) & "\r\n" &
     "Content-Type: text/xml; charset=\"utf-8\"\r\n" &
     "Content-Length: " & $body.len & "\r\n" &
-    "SOAPAction: \"" & mgr.upnpServiceType & "#" & action & "\"\r\n" &
+    "SOAPAction: \"" & endpoint.serviceType & "#" & action & "\"\r\n" &
     "Connection: close\r\n\r\n" & body
-  httpRequest(mgr, mgr.upnpHost, mgr.upnpPort, mgr.upnpControlUrl, request, action, min(budgetMs, mgr.soapBudget()))
+  httpRequest(mgr, endpoint.host, endpoint.port, endpoint.path, request,
+              action, min(budgetMs, mgr.soapBudget()), endpoint.serviceType, localV6)
+
+proc httpPost(mgr: NatManager, action, body: string, budgetMs = SoapTimeoutMs): CpsFuture[string] =
+  mgr.servicePost(GatewayService(host: mgr.upnpHost, port: mgr.upnpPort,
+    path: mgr.upnpControlUrl, serviceType: mgr.upnpServiceType), action, body, budgetMs)
+
+proc actionBody(service, action, fields: string): string =
+  # Callers supply fixed service/action names and validated numeric data.
+  "<?xml version=\"1.0\"?>\r\n<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"" &
+    " s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:" &
+    action & " xmlns:u=\"" & service & "\">" & fields & "</u:" & action &
+    "></s:Body></s:Envelope>"
 
 const
   IgdMulticast = "239.255.255.250"
@@ -1247,10 +1378,18 @@ const
                 "urn:schemas-upnp-org:service:WANIPConnection:1",
                 "urn:schemas-upnp-org:service:WANPPPConnection:1"]
 
+proc sameGateway(host, source: string): bool =
+  if host == source: return true
+  if ':' notin source or ':' notin host or host.find({'%', '\0'}) >= 0: return false
+  try:
+    return parseIpAddress(host) == parseIpAddress(source)
+  except ValueError:
+    return false
+
 proc igdUrl(url: Uri, source: string): tuple[host: string, port: int, path: string] =
   # Follow only an HTTP description/control endpoint on the gateway that
   # answered. In particular, never resolve an unrelated advertised host.
-  if url.scheme.toLowerAscii() != "http" or url.hostname != source or
+  if url.scheme.toLowerAscii() != "http" or not sameGateway(url.hostname, source) or
       url.username.len != 0 or url.password.len != 0 or url.anchor.len != 0:
     raise newException(NatError, "UPnP endpoint does not match the responding gateway")
   result.host = source
@@ -1261,33 +1400,72 @@ proc igdUrl(url: Uri, source: string): tuple[host: string, port: int, path: stri
   if not result.path.startsWith("/") or result.path.find({'\0'..' ', '\127'}) >= 0:
     raise newException(NatError, "Invalid UPnP request path")
 
-proc loadIgd(mgr: NatManager, location, source: string, timeoutMs: int): CpsVoidFuture {.cps.} =
+proc serviceLocation(base: Uri, source, relative, kind: string): GatewayService =
+  if relative.len == 0: return
+  let endpoint = igdUrl(combine(base, parseUri(relative)), source)
+  GatewayService(host: endpoint.host, port: endpoint.port, path: endpoint.path,
+                 serviceType: kind)
+
+proc loadIgd(mgr: NatManager, location, source: string, timeoutMs: int,
+             purpose = dsWan): CpsVoidFuture {.cps.} =
   let description = parseUri(location)
   let endpoint = igdUrl(description, source)
   let fetch = httpGet(mgr, endpoint.host, endpoint.port, endpoint.path, timeoutMs)
   defer:
     if not fetch.finished: fetch.cancel()
   let body: string = await fetch
-  let service = parseUpnpControlUrl(body)
-  if service.controlUrl.len == 0:
-    raise newException(NatError, "UPnP device did not advertise a WAN connection")
   let urlBase = parseSoapResponse(body, "URLBase")
   let base = if urlBase.len > 0: combine(description, parseUri(urlBase)) else: description
-  let control = igdUrl(combine(base, parseUri(service.controlUrl)), source)
+  var wan, firewall, info, scpd: GatewayService
+  for kind, control, document in gatewayServices(body):
+    # Optional services must never replace a working IPv4 control endpoint.
+    # The descriptor, control and service definition stay on the same host.
+    try:
+      if kind == FirewallService:
+        firewall = serviceLocation(base, source, control, kind)
+      elif kind in WanServices and wan.host.len == 0:
+        wan = serviceLocation(base, source, control, kind)
+        if info.host.len == 0 and document.len > 0:
+          info = wan
+          scpd = serviceLocation(base, source, document, kind)
+      elif kind == WanConfigService and document.len > 0:
+        let candidate = serviceLocation(base, source, control, kind)
+        let serviceDoc = serviceLocation(base, source, document, kind)
+        info = candidate
+        scpd = serviceDoc
+    except ValueError, NatError:
+      discard
   checkRequest(mgr, false)
-  mgr.upnpHost = control.host
-  mgr.upnpPort = control.port
-  mgr.upnpServiceType = service.serviceType
-  mgr.upnpControlUrl = control.path
-  if mgr.gatewayIp.len == 0:
+  if firewall.host.len > 0 and mgr.depth == 0 and mgr.pinholes.len == 0 and
+      mgr.pinholeKeys.len == 0:
+    mgr.firewall = firewall
+  if purpose == dsFirewall:
+    if firewall.host.len == 0:
+      raise newException(NatError, "IPv6 firewall control was not advertised")
+  elif purpose == dsWanInfo:
+    if info.host.len == 0 or scpd.host.len == 0:
+      raise newException(NatError, "WAN gateway information was not advertised")
+    mgr.wanInfo = info
+    mgr.wanScpd = scpd
+  else:
+    if wan.host.len == 0:
+      raise newException(NatError, "UPnP device did not advertise a WAN connection")
+    mgr.upnpHost = wan.host
+    mgr.upnpPort = wan.port
+    mgr.upnpServiceType = wan.serviceType
+    mgr.upnpControlUrl = wan.path
+    mgr.wanInfo = info
+    mgr.wanScpd = scpd
+  if mgr.gatewayIp.len == 0 and ':' notin source:
     mgr.gatewayIp = source
     mgr.gatewayAddr = parseGatewayAddr(source)
 
 when defined(posix):
   var multicastInterface {.importc: "IP_MULTICAST_IF", header: "<netinet/in.h>".}: cint
 
-proc searchIgd(mgr: NatManager, sock: UdpSocket) =
-  let localOnly = mgr.ssdpPort > 0 or mgr.gatewayIp.startsWith("127.")
+proc searchIgd(mgr: NatManager, sock: UdpSocket, purpose = dsWan) =
+  let localOnly = mgr.ssdpPort > 0 or mgr.gatewayIp.startsWith("127.") or
+                  mgr.depth > 0 or purpose == dsWanInfo
   let target = if localOnly: mgr.gatewayIp else: IgdMulticast
   let port = if mgr.ssdpPort > 0: mgr.ssdpPort else: 1900
   if mgr.localIp.len > 0 and mgr.depth == 0:
@@ -1297,7 +1475,8 @@ proc searchIgd(mgr: NatManager, sock: UdpSocket) =
   # multicast. Only ask the OS-selected (or explicitly configured) router.
   if not localOnly and mgr.gatewayIp.len != 0:
     let directed = "M-SEARCH * HTTP/1.1\r\nHOST: " & mgr.gatewayIp &
-      ":1900\r\nMAN: \"ssdp:discover\"\r\nST: " & IgdTargets[0] & "\r\n\r\n"
+      ":1900\r\nMAN: \"ssdp:discover\"\r\nST: " &
+      (if purpose == dsFirewall: FirewallService else: IgdTargets[0]) & "\r\n\r\n"
     try:
       sent = sock.trySendToAddr(directed, mgr.gatewayIp, port, AF_INET)
     except CatchableError:
@@ -1309,7 +1488,11 @@ proc searchIgd(mgr: NatManager, sock: UdpSocket) =
                     addr local.sin_addr, sizeof(InAddr).SockLen) != 0:
         if sent: return
         raise newException(NatError, "Could not select the gateway's multicast interface")
-  for st in IgdTargets:
+  let targets = case purpose
+    of dsFirewall: @[FirewallService, "urn:schemas-upnp-org:device:InternetGatewayDevice:2"]
+    of dsWanInfo: @[WanConfigService, IgdTargets[0]]
+    of dsWan: @IgdTargets
+  for st in targets:
     let msg = "M-SEARCH * HTTP/1.1\r\nHOST: " & target & ":" & $port &
       "\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " & st & "\r\n\r\n"
     try:
@@ -1319,17 +1502,43 @@ proc searchIgd(mgr: NatManager, sock: UdpSocket) =
       raise
   if not sent: raise newException(NatError, "Could not send UPnP discovery")
 
-proc ssdpDiscover(mgr: NatManager, timeoutMs: int = 3500): CpsVoidFuture {.cps.} =
+proc searchFirewall6(mgr: NatManager, sock: UdpSocket) =
+  # Never take an interface index from an SSDP packet or URL. Scope the
+  # search and all subsequent HTTP traffic to the OS-provided route.
+  let gateway = mgr.gateway6
+  if gateway.len == 0 or mgr.depth != 0: raise newException(NatError, "No IPv6 gateway")
+  sock.fd.bindGateway6(mgr.gateway6Interface)
+  let port = if mgr.ssdpPort > 0: mgr.ssdpPort else: 1900
+  let directed = "M-SEARCH * HTTP/1.1\r\nHOST: " & httpHost(gateway, port) &
+    "\r\nMAN: \"ssdp:discover\"\r\nST: " & FirewallService & "\r\n\r\n"
+  var sent = false
+  try:
+    sent = sock.trySendToAddr(directed, gateway, port, AF_INET6)
+  except CatchableError: discard
+  when defined(macosx) and not defined(ios):
+    if mgr.gateway6Interface != 0 and mgr.ssdpPort == 0:
+      var idx = mgr.gateway6Interface
+      if setsockopt(sock.fd, toInt(IPPROTO_IPV6), v6MulticastInterface, addr idx, sizeof(idx).SockLen) == 0:
+        let query = "M-SEARCH * HTTP/1.1\r\nHOST: [FF02::C]:1900\r\n" &
+          "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " & FirewallService & "\r\n\r\n"
+        try:
+          if sock.trySendToAddr(query, "ff02::c", 1900, AF_INET6): sent = true
+        except CatchableError: discard
+  if not sent: raise newException(NatError, "Could not send IPv6 firewall discovery")
+
+proc ssdpDiscover(mgr: NatManager, timeoutMs: int = 3500,
+                  purpose = dsWan, useV6 = false): CpsVoidFuture {.cps.} =
   ## Wait for a usable IGD. Ignore unrelated or malformed advertisements.
   checkRequest(mgr, false)
-  let sock = newUdpSocket(AF_INET)
+  let sock = newUdpSocket(if useV6: Domain.AF_INET6 else: Domain.AF_INET)
   defer: sock.retireGatewaySocket()
-  searchIgd(mgr, sock)
+  if useV6: searchFirewall6(mgr, sock)
+  else: searchIgd(mgr, sock, purpose)
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   var descriptorDeadline = deadline
   var usedGrace = false
   var draining = false
-  var problem = "No UPnP gateway responded"
+  var problem = if useV6: "No IPv6 firewall service responded" else: "No UPnP gateway responded"
   var attempts = 0
   while attempts < 32 and not mgr.isShuttingDown:
     # recvFrom first checks the kernel queue without blocking. A busy
@@ -1356,8 +1565,11 @@ proc ssdpDiscover(mgr: NatManager, timeoutMs: int = 3500): CpsVoidFuture {.cps.}
     inc attempts
     let dg = response.read()
     if attempts == 1: problem = "No matching UPnP gateway advertisement received"
-    if mgr.gatewayIp.len != 0 and dg.address != mgr.gatewayIp: continue
-    if mgr.gatewayIp.len == 0 and not isPrivateIp(dg.address): continue
+    if useV6:
+      if not sameGateway(dg.address, mgr.gateway6): continue
+    elif mgr.gatewayIp.len != 0:
+      if dg.address != mgr.gatewayIp: continue
+    elif not isPrivateIp(dg.address): continue
     if not (dg.data.startsWith("HTTP/1.1 200 ") or dg.data.startsWith("HTTP/1.0 200 ")): continue
     let info = parseSsdpResponse(dg.data)
     if info.location.len == 0: continue
@@ -1371,7 +1583,7 @@ proc ssdpDiscover(mgr: NatManager, timeoutMs: int = 3500): CpsVoidFuture {.cps.}
     let budget = (descriptorDeadline - now).inMilliseconds.int
     if budget <= 0: break
     try:
-      let description = loadIgd(mgr, info.location, dg.address, budget)
+      let description = loadIgd(mgr, info.location, dg.address, budget, purpose)
       defer:
         if not description.finished: description.cancel()
       await description
@@ -1463,94 +1675,124 @@ proc selectRoute(mgr: NatManager) =
   else:
     mgr.localIp = getLocalIp()
 
+const NatPreference* = [npPcp, npNatPmp, npUpnpIgd]
+
 proc newNatManager*(gatewayIp: string = "", maxDepth: int = 0,
-                    outerGatewayIp: string = ""): NatManager =
-  ## Use the active IPv4 gateway unless specified. A private WAN address
-  ## signals upstream NAT but cannot tell us the outer router's address.
-  ## Supply outerGatewayIp to chain an explicitly known second gateway.
-  ## maxDepth = 1 prevents further recursion.
+                    outerGatewayIp: string = "",
+                    onlyProtocol = npNone): NatManager =
+  ## By default use the active IPv4 gateway. onlyProtocol pins discovery
+  ## and mapping to one protocol for diagnostics or a fixed configuration.
+  ## An explicit upstream address overrides advertised WAN route information.
   result = NatManager(gatewayIp: gatewayIp, autoGateway: gatewayIp.len == 0,
-                      depth: maxDepth, outerGatewayIp: outerGatewayIp)
+                      depth: maxDepth, outerGatewayIp: outerGatewayIp,
+                      onlyProtocol: onlyProtocol)
   result.selectRoute()
 
-proc discoverInner(mgr: NatManager): CpsVoidFuture {.cps.} =
-  ## Probe without creating or deleting any mappings. Only a successful
-  ## protocol response or a usable IGD control endpoint selects a protocol.
-  if mgr.localIp.len == 0:
-    mgr.discoveryError = "No local IPv4 route to the gateway"
-    return
-  if mgr.gatewayIp.len > 0:
-    try:
+proc noteWan(mgr: NatManager, ip: string) =
+  var value: InAddr
+  if ip.len notin 7..15 or '\0' in ip or ip == "0.0.0.0" or
+      inet_pton(AF_INET.cint, ip.cstring, addr value) != 1: return
+  if mgr.innerWanIp.len > 0 and mgr.innerWanIp != ip:
+    # A fallback protocol may describe another WAN. Do not silently
+    # switch the endpoint belonging to a confirmed primary lease.
+    if mgr.mappings.len > 0: return
+  mgr.innerWanIp = ip
+  if mgr.outerMgr == nil: mgr.externalIp = ip
+  if isPrivateIp(ip): mgr.doubleNat = true
+
+proc probeGateway(mgr: NatManager, via: NatProtocol, timeoutMs: int): CpsFuture[bool] {.cps.} =
+  checkRequest(mgr, false)
+  mgr.probeErrors[via] = ""
+  try:
+    case via
+    of npPcp:
       let probe = announcePcp(mgr)
       defer:
         if not probe.finished: probe.cancel()
       let accepted = await probe
-      if accepted and not mgr.isShuttingDown:
-        mgr.protocol = npPcp
-        # The WAN address is returned by the first real MAP response.
-        return
-    except CatchableError:
-      discard
-    if mgr.isShuttingDown: return
-    try:
+      if not accepted:
+        if mgr.probeErrors[via].len == 0: mgr.probeErrors[via] = "No PCP ANNOUNCE reply"
+        return false
+    of npNatPmp:
       let getAddress = natPmpRequest(mgr, natPmpBuildExternalAddrRequest(),
                                      NatPmpOpExternalAddr, 0, 2)
       defer:
         if not getAddress.finished: getAddress.cancel()
       let data = await getAddress
       let reply = natPmpParseResponse(data)
-      if not mgr.isShuttingDown and reply.version == NatPmpVersion and
-          reply.opcode == NatPmpOpExternalAddr + 128 and reply.resultCode == 0 and
-          reply.externalIp notin ["", "0.0.0.0"]:
-        mgr.checkPmpEpoch(reply.epoch)
-        mgr.externalIp = reply.externalIp
-        mgr.protocol = npNatPmp
-        return
-    except CatchableError:
-      discard
-    if mgr.sock != nil:
-      mgr.sock.retireGatewaySocket()
-      mgr.sock = nil
-  if mgr.isShuttingDown: return
-  try:
-    let search = ssdpDiscover(mgr)
-    defer:
-      if not search.finished: search.cancel()
-    await search
-    if mgr.isShuttingDown: return
-    try:
-      let soapBody = soapGetExternalIPAddress(mgr.upnpServiceType)
-      let getExternal = upnpSoapRequest(mgr, "GetExternalIPAddress", soapBody)
-      defer:
-        if not getExternal.finished: getExternal.cancel()
-      let respBody = await getExternal
-      let ip = parseSoapResponse(respBody, "NewExternalIPAddress")
-      var value: InAddr
-      if ip != "0.0.0.0" and inet_pton(AF_INET.cint, ip.cstring, addr value) == 1:
-        mgr.externalIp = ip
-    except CatchableError:
-      # GetExternalIPAddress is optional for mapping. An unconfirmed WAN
-      # address must remain empty.
-      discard
-    if not mgr.isShuttingDown: mgr.protocol = npUpnpIgd
+      if reply.version != NatPmpVersion or reply.opcode != NatPmpOpExternalAddr + 128 or
+          reply.resultCode != 0 or reply.externalIp in ["", "0.0.0.0"]:
+        mgr.probeErrors[via] = "NAT-PMP address request failed (" & $reply.resultCode & ")"
+        return false
+      mgr.checkPmpEpoch(reply.epoch)
+      mgr.noteWan(reply.externalIp)
+    of npUpnpIgd:
+      if mgr.upnpControlUrl.len == 0:
+        let search = ssdpDiscover(mgr, timeoutMs)
+        defer:
+          if not search.finished: search.cancel()
+        await search
+      if mgr.isShuttingDown: return false
+      try:
+        let soapBody = soapGetExternalIPAddress(mgr.upnpServiceType)
+        let getExternal = upnpSoapRequest(mgr, "GetExternalIPAddress", soapBody, timeoutMs)
+        defer:
+          if not getExternal.finished: getExternal.cancel()
+        let xml = await getExternal
+        mgr.noteWan(validateSoapResponse(xml, mgr.upnpServiceType, "GetExternalIPAddress").external.strip)
+      except CatchableError:
+        # External address reporting is optional for an IGD lease.
+        discard
+    of npNone: return false
+    if mgr.isShuttingDown: return false
+    mgr.available.incl(via)
+    return true
   except CatchableError as err:
-    mgr.discoveryError = err.msg
+    mgr.probeErrors[via] = err.msg
+    return false
 
-proc discoverOuter(mgr: NatManager): CpsVoidFuture {.cps.} =
-  if mgr.isShuttingDown or mgr.depth > 0 or not isPrivateIp(mgr.externalIp): return
-  mgr.doubleNat = true
-  if mgr.outerGatewayIp.len == 0 or mgr.outerGatewayIp == mgr.gatewayIp or
-      mgr.outerMgr != nil: return
-  let outer = newNatManager(mgr.outerGatewayIp, maxDepth = 1)
-  if outer.localIp.len == 0: return
-  outer.localIp = mgr.externalIp
-  mgr.outerMgr = outer
-  let upstream = discoverInner(outer)
-  defer:
-    if not upstream.finished: upstream.cancel()
-  await upstream
-  if not mgr.isShuttingDown and outer.externalIp.len > 0 and not isPrivateIp(outer.externalIp):
-    mgr.externalIp = outer.externalIp
+proc probeProtocol*(mgr: NatManager, via: NatProtocol, timeoutMs = 3500): CpsFuture[bool] =
+  ## A diagnostic probe never sends MAP, AddPortMapping or a deletion.
+  ## Share concurrent queries. The caller owns a fresh manager for a new check.
+  if mgr.isShuttingDown or via == npNone or mgr.localIp.len == 0 or
+      (via != npUpnpIgd and mgr.gatewayIp.len == 0) or
+      (mgr.onlyProtocol != npNone and mgr.onlyProtocol != via):
+    return completedFuture(false)
+  if mgr.probes[via] != nil and not mgr.probes[via].finished: return mgr.probes[via]
+  if via in mgr.tried: return completedFuture(via in mgr.available)
+  mgr.tried.incl(via)
+  let probe = mgr.probeGateway(via, timeoutMs)
+  mgr.probes[via] = probe
+  probe.addCallback(proc() =
+    if mgr.probes[via] == probe: mgr.probes[via] = nil)
+  probe
+
+proc discoverInner(mgr: NatManager): CpsVoidFuture {.cps.} =
+  if mgr.localIp.len == 0:
+    mgr.discoveryError = "No local IPv4 route to the gateway"
+    return
+  var i = 0
+  while i < NatPreference.len and not mgr.isShuttingDown:
+    let via = NatPreference[i]
+    inc i
+    if mgr.onlyProtocol != npNone and mgr.onlyProtocol != via: continue
+    let probe = mgr.probeProtocol(via)
+    defer:
+      if not probe.finished: probe.cancel()
+    let ok = await probe
+    if mgr.isShuttingDown: return
+    if ok:
+      mgr.protocol = via
+      mgr.discoveryError = ""
+      if via == npUpnpIgd and mgr.sock != nil and
+          mgr.pendingPmp.len == 0 and mgr.pendingPcp.len == 0:
+        mgr.sock.retireGatewaySocket()
+        mgr.sock = nil
+      return
+    mgr.discoveryError = mgr.probeErrors[via]
+  if mgr.discoveryError.len == 0: mgr.discoveryError = "No compatible port mapping service responded"
+
+include "./private/nat_upstream.nim.inc"
 
 proc discover*(mgr: NatManager): CpsVoidFuture {.cps.} =
   ## Detect PCP, NAT-PMP, then UPnP IGD. On failure protocol is npNone and
@@ -1570,6 +1812,7 @@ proc discover*(mgr: NatManager): CpsVoidFuture {.cps.} =
   if mgr.discoveryError.len > 0 and mgr.mappings.len == 0:
     mgr.selectRoute()
   mgr.discoveryError = ""
+  mgr.tried = mgr.available
   let inner = discoverInner(mgr)
   defer:
     if not inner.finished: inner.cancel()
@@ -1582,15 +1825,15 @@ proc discover*(mgr: NatManager): CpsVoidFuture {.cps.} =
     if not outer.finished: outer.cancel()
   await outer
 
-proc requestMapping(mgr: NatManager, proto: MappingProto, internalPort: uint16,
+proc requestMappingVia(mgr: NatManager, via: NatProtocol, proto: MappingProto, internalPort: uint16,
                     externalPort: uint16, lifetime: uint32): CpsFuture[NatMapping] {.cps.} =
   ## Add a single-layer port mapping on this manager's gateway.
   checkRequest(mgr, false)
-  if internalPort == 0 or (lifetime == 0 and mgr.protocol != npUpnpIgd):
+  if internalPort == 0 or (lifetime == 0 and via != npUpnpIgd):
     raise newException(NatError, "A mapping needs a listening port and a positive lease duration")
   let requestedExtPort: uint16 = if externalPort == 0: internalPort else: externalPort
 
-  case mgr.protocol
+  case via
   of npNatPmp:
     let opcode: byte = if proto == mpUdp: NatPmpOpMapUdp else: NatPmpOpMapTcp
     let request: string = natPmpBuildMappingRequest(proto, internalPort, requestedExtPort, lifetime)
@@ -1611,7 +1854,20 @@ proc requestMapping(mgr: NatManager, proto: MappingProto, internalPort: uint16,
     let nonce = generateNonce()
     let request: string = pcpBuildMapRequest(mgr.localIp, proto, internalPort,
                                               requestedExtPort, lifetime, nonce)
-    let data: string = await pcpRequest(mgr, request, nonce, 2)
+    var data: string
+    try:
+      data = await pcpRequest(mgr, request, nonce, 2)
+    except MappingTimeout as timeout:
+      # Only PCP's random nonce identifies the exact grant if MAP was
+      # processed but its response was lost. Never delete by port alone.
+      if mgr.isShuttingDown: raise timeout
+      let remove = pcpBuildMapRequest(mgr.localIp, proto, internalPort, 0, 0, nonce)
+      let response = await pcpRequest(mgr, remove, nonce, 1)
+      let ack = pcpParseResponse(response)
+      if ack.resultCode == 0 and ack.lifetime == 0 and ack.nonce == nonce and
+          ack.internalPort == internalPort and ack.protocol == request[36].byte:
+        raise newException(MappingRefused, "Timed-out PCP lease was withdrawn")
+      raise newException(MappingTimeout, "Could not confirm withdrawal of the PCP lease")
     let pcpAddResp = validatePcpGrant(mgr, data, proto, internalPort, nonce)
     let mapping = NatMapping(
       proto: proto,
@@ -1655,6 +1911,51 @@ proc requestMapping(mgr: NatManager, proto: MappingProto, internalPort: uint16,
 
   of npNone:
     raise newException(NatError, "No NAT protocol available")
+
+proc requestMapping(mgr: NatManager, proto: MappingProto, internalPort: uint16,
+                    externalPort: uint16, lifetime: uint32): CpsFuture[NatMapping] {.cps.} =
+  checkRequest(mgr, false)
+  if mgr.protocol == npNone: raise newException(NatError, "No NAT protocol available")
+  if internalPort == 0 or (lifetime == 0 and mgr.protocol != npUpnpIgd):
+    raise newException(NatError, "A mapping needs a listening port and a positive lease duration")
+  let key = (proto: proto, port: internalPort)
+  if key in mgr.pendingPorts or key in mgr.uncertain:
+    raise newException(NatError, "A mapping for this listener is pending or unconfirmed")
+  for prior in mgr.mappings:
+    if prior.proto == proto and prior.internalPort == internalPort:
+      if prior.isActive: return prior
+      raise newException(NatError, "An expired mapping still owns this listener")
+  mgr.pendingPorts.add(key)
+  defer:
+    let pos = mgr.pendingPorts.find(key)
+    if pos >= 0: mgr.pendingPorts.delete(pos)
+  var i = NatPreference.find(mgr.protocol)
+  var reason = ""
+  while i < NatPreference.len:
+    let via = NatPreference[i]
+    inc i
+    checkRequest(mgr, false)
+    if via != mgr.protocol:
+      # Explicitly selected managers, including application-provided
+      # managers with no discovery, are single-protocol by definition.
+      if mgr.onlyProtocol != npNone or mgr.protocol notin mgr.available: break
+      let available = await mgr.probeProtocol(via, min(3500, mgr.soapBudget()))
+      if not available:
+        if mgr.probeErrors[via].len > 0: reason.add(". " & mgr.probeErrors[via])
+        continue
+    try:
+      return await requestMappingVia(mgr, via, proto, internalPort, externalPort, lifetime)
+    except MappingRefused as refused:
+      if reason.len > 0: reason.add(". ")
+      reason.add(refused.msg)
+    except UpnpSoapError as fault:
+      raise fault
+    except MappingTimeout, UpnpTimeoutError:
+      mgr.uncertain.add(key)
+      raise newException(NatError, "Mapping reply timed out. A lease may remain until it expires. " &
+        "No second mapping was requested.")
+  if reason.len == 0: reason = "No compatible port mapping service responded"
+  raise newException(NatError, reason)
 
 proc addMappingSingle(mgr: NatManager, proto: MappingProto, internalPort: uint16,
                       externalPort: uint16, lifetime: uint32): CpsFuture[NatMapping] =
@@ -1782,11 +2083,12 @@ proc ensureOuterMapping(mgr: NatManager, mapping: NatMapping,
 
 proc addMapping*(mgr: NatManager, proto: MappingProto, internalPort: uint16,
                   externalPort: uint16 = 0, lifetime: uint32 = 7200): CpsFuture[NatMapping] {.cps.} =
-  ## Add a port mapping. If an explicit outer gateway was discovered,
+  ## Add a port mapping. If an upstream gateway was discovered,
   ## also try to forward the granted port through that gateway.
-  ## Returns the innermost mapping (with the port visible to the caller).
+  ## Returns the innermost mapping. Its natProto identifies the service
+  ## that owns this listener's lease, which can differ from mgr.protocol.
   let inner = await addMappingSingle(mgr, proto, internalPort, externalPort, lifetime)
-  if mgr.protocol == npPcp and mgr.doubleNat and mgr.outerMgr == nil:
+  if mgr.doubleNat and mgr.outerMgr == nil:
     await discoverOuter(mgr)
   if mgr.outerMgr != nil:
     await ensureOuterMapping(mgr, inner, inner.externalPort, lifetime)
@@ -1795,6 +2097,7 @@ proc addMapping*(mgr: NatManager, proto: MappingProto, internalPort: uint16,
 proc deleteMapping*(mgr: NatManager, mapping: NatMapping): CpsVoidFuture {.cps.} =
   ## Delete a port mapping. In double-NAT, removes the corresponding
   ## outer mapping first (by matching on the external port), then the inner.
+  if mgr == nil or mapping == nil or mapping notin mgr.mappings: return
   if mgr.outerMgr != nil:
     let outer = mgr.outerMgr
     let linked = outer.linkedMapping(mapping.proto, mapping.externalPort)
@@ -1810,6 +2113,8 @@ proc reportShutdownError(mgr: NatManager, detail: string) =
   if mgr.shutdownError.len > 0: mgr.shutdownError.add(' ')
   mgr.shutdownError.add(detail)
 
+include "./private/nat_ipv6.nim.inc"
+
 proc deleteAllMappings*(mgr: NatManager): CpsVoidFuture {.cps.} =
   ## Delete all tracked port mappings.
   while mgr.mappings.len > 0:
@@ -1823,6 +2128,7 @@ proc deleteAllMappings*(mgr: NatManager): CpsVoidFuture {.cps.} =
           " port " & $mapping.externalPort & " (" & err.msg & ").")
       # Once abandoned, this lease must not be advertised by old handles.
       mgr.forgetMapping(mapping)
+  await mgr.deleteAllPinholes()
 
 proc renewMapping(mgr: NatManager, mapping: NatMapping): CpsVoidFuture {.cps.} =
   ## Renew a single mapping by re-issuing the request.
@@ -1887,7 +2193,7 @@ proc renewAllDue(mgr: NatManager): CpsVoidFuture {.cps.} =
   while i < mgr.mappings.len and not mgr.isShuttingDown:
     let mapping = mgr.mappings[i]
     let previousPort = mapping.externalPort
-    if mapping.lifetime > 0 and (forceAll or
+    if mapping.lifetime > 0 and ((forceAll and mapping.natProto == npNatPmp) or
         epochTime() >= mapping.createdAt + float(mapping.lifetime) / 2.0):
       try:
         await renewMapping(mgr, mapping)
@@ -1896,6 +2202,8 @@ proc renewAllDue(mgr: NatManager): CpsVoidFuture {.cps.} =
     if mgr.outerMgr != nil and mapping.isActive:
       await ensureOuterMapping(mgr, mapping, previousPort, mapping.lifetime)
     if i < mgr.mappings.len and mgr.mappings[i] == mapping: inc i
+  if not mgr.isShuttingDown and mgr.pinholes.len > 0:
+    await mgr.renewPinholes()
   if not mgr.isShuttingDown and mgr.outerMgr != nil:
     let outer = mgr.outerMgr
     await renewAllDue(outer)
@@ -1916,6 +2224,14 @@ proc renewalDelayMs(mgr: NatManager, retry: bool): int =
       result = min(result, min(120, int(mapping.lifetime)) * 250)
     elif remaining < 30:
       result = min(result, int(remaining * 1000) + 1)
+  for hole in mgr.pinholes:
+    if not hole.active: continue
+    let remaining = hole.renewInMs()
+    if remaining <= 0:
+      if not retry: return 0
+      result = min(result, min(120, int(hole.lifetime)) * 250)
+    else:
+      result = min(result, remaining)
   if mgr.outerMgr != nil:
     result = min(result, renewalDelayMs(mgr.outerMgr, retry))
 
@@ -1942,6 +2258,11 @@ proc cancelPendingRequests(mgr: NatManager) =
   # Detach first. Cancellation can synchronously resume the request and its
   # cleanup, or issue a delete with the same port or nonce.
   let additions = move(mgr.pendingAdds)
+  let holes = move(mgr.pendingPinholes)
+  for request in holes:
+    if not request.finished:
+      mgr.pinholeUnconfirmed = true
+      request.cancel()
   var unconfirmed = false
   for request in additions:
     if not request.finished:
@@ -1989,10 +2310,13 @@ proc shutdownManager(mgr: NatManager, graceful: bool): CpsVoidFuture {.cps.} =
   # before sending a delete that it might otherwise undo. Share one deadline
   # across all writes and never wait for the idle renewal timer here.
   let upnpRenewal = mgr.upnpRenewal
-  if mgr.gracefulStop != nil and mgr.protocol == npUpnpIgd and
-      (mgr.pendingAdds.len > 0 or upnpRenewal != nil):
+  let holeRenewal = mgr.pinholeRenewal
+  let holes = mgr.pendingPinholes
+  if mgr.gracefulStop != nil and (holes.len > 0 or holeRenewal != nil or
+      ((mgr.protocol == npUpnpIgd or npUpnpIgd in mgr.available) and
+       (mgr.pendingAdds.len > 0 or upnpRenewal != nil))):
     let additions = mgr.pendingAdds
-    let writes = [waitAll(additions), waitAll([upnpRenewal])]
+    let writes = [waitAll(additions), waitAll([upnpRenewal, holeRenewal]), waitAll(holes)]
     await waitAllOrSignal(writes, mgr.soapBudget(), mgr.gracefulStop)
     if mgr.gracefulStop == nil and mgr.pendingAdds.len > 0:
       await waitAllOrTimeout(mgr.pendingAdds, 150)
@@ -2003,13 +2327,17 @@ proc shutdownManager(mgr: NatManager, graceful: bool): CpsVoidFuture {.cps.} =
         mgr.reportShutdownError("A pending UPnP port mapping was not confirmed. " &
           "A lease may remain until it expires.")
         break
-  elif mgr.pendingAdds.len > 0:
-    await waitAllOrTimeout(mgr.pendingAdds, 150)
+  elif mgr.pendingAdds.len > 0 or holes.len > 0:
+    await waitAllOrTimeout([waitAll(mgr.pendingAdds), waitAll(holes)], 150)
   if upnpRenewal != nil and (not upnpRenewal.finished or
       (upnpRenewal.hasError and not (upnpRenewal.getError() of UpnpSoapError))):
     mgr.reportShutdownError("A pending UPnP renewal was not confirmed. " &
       "A lease may remain until it expires.")
   cancelPendingRequests(mgr)
+  if mgr.uncertain.len > 0:
+    mgr.reportShutdownError("An unconfirmed mapping may remain until its lease expires.")
+  if mgr.pinholeUnconfirmed or (holeRenewal != nil and not holeRenewal.finished):
+    mgr.reportShutdownError("An unconfirmed IPv6 pinhole may remain until its lease expires.")
   # Wake outer requests too. The inner renewal loop covers both gateways.
   if mgr.outerMgr != nil:
     let outer = mgr.outerMgr

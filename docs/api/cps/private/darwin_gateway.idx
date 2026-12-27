@@ -1,2 +1,3 @@
 nimTitle	darwin_gateway	cps/private/darwin_gateway.html	module cps/private/darwin_gateway		0
-nim	darwinDefaultRouter	cps/private/darwin_gateway.html#darwinDefaultRouter	proc darwinDefaultRouter(): string		26
+nim	darwinDefaultRouter6	cps/private/darwin_gateway.html#darwinDefaultRouter6	proc darwinDefaultRouter6(): tuple[address: string, interfaceIndex: cuint]		50
+nim	darwinDefaultRouter	cps/private/darwin_gateway.html#darwinDefaultRouter	proc darwinDefaultRouter(): string		60

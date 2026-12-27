@@ -316,15 +316,37 @@ address and any automatically selected gateway.
 Await `discover()` to try PCP ANNOUNCE, the NAT-PMP external address request
 and UPnP IGD discovery in order. Concurrent callers share the probe. Discovery
 requests no mappings. Check `protocol` and `discoveryError` before calling
-`addMapping` with the actual listener port. A private WAN address sets
-`doubleNat`. Supply `outerGatewayIp` to try a known upstream router.
+`addMapping` with the actual listener port. Use `probeProtocol` on a
+diagnostic manager to check additional services, or set `onlyProtocol`
+when creating a manager to pin discovery and grants to one service.
+
+Each listener gets its own grant. A matched refusal lets that transport
+try the next service. Inspect the returned mapping's `natProto` for its
+owner. A timed-out PCP request can advance only after the router confirms
+withdrawal with the original nonce. A lost NAT-PMP or UPnP reply leaves
+the grant uncertain and prevents a second request for the same listener.
+
+A private WAN address sets `doubleNat`. A manager can discover one more
+gateway from the router's advertised WAN service if the route matches
+its WAN IP and subnet. It never guesses an upstream address. A caller
+can also supply a known `outerGatewayIp`. Check `upstreamNotice` for
+carrier address space or an incomplete route. Both leases must be active
+and the outer internal port must match the inner external port.
+
+For IPv6, call `discoverIpv6Firewall()` separately. On macOS an automatic
+manager also checks the system's scoped IPv6 gateway. Only request
+`addPinhole` for the global address and actual port of an accepting
+listener when the result is `ifsEnabled`. Retain the returned handle
+for `checkPinhole` or `deletePinhole`. Router status is independent of
+end-to-end reachability. No packets yet means unknown.
 
 Use the returned `externalPort` while the lease `isActive`. Call
 `startRenewal()` in the background and await `shutdown()` before retiring
 the event loop. Shutdown interrupts discovery and renewal, tries to remove
 each grant and closes the sockets. A router that stops responding can retain
 a temporary lease until it expires. A temporary UPnP request fails if the
-router only offers permanent leases.
+router only offers permanent leases. IPv6 pinholes share the renewal
+and shutdown lifecycle. Inspect `shutdownError` for unconfirmed cleanup.
 
 The `test_nat`, `test_nat_protocols`, `test_nat_http` and
 `test_nat_lifecycle` programs in `tests/io` cover route selection, byte
