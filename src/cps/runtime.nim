@@ -106,6 +106,7 @@ type
     shardWaits: seq[Atomic[pointer]]
     waitBuckets: seq[Atomic[uint]]
     waitBucketMask: int
+    nativePinnedProc, nativePinnedEnv: pointer
 
   RuntimeHandle* = object
     ## Borrowed lightweight runtime reference (Tokio-like Handle).
@@ -542,6 +543,12 @@ proc currentRuntime*(): RuntimeHandle =
     else:
       mainRuntime()
 
+proc initializeMainRuntimePointer(): pointer {.noinline.} =
+  # Balance the owned result after taking its address. The process root
+  # retains this runtime until the application replaces it.
+  let rt = ensureMainRuntime()
+  result = cast[pointer](rt)
+
 proc currentRuntimePointer*(): pointer {.inline.} =
   ## Borrow the current runtime without reference-count traffic. Internal
   ## reactor code uses this while the active runtime is retained by its owner.
@@ -550,7 +557,7 @@ proc currentRuntimePointer*(): pointer {.inline.} =
   let fast = gMainRuntimeFast.load(moAcquire)
   if fast != nil:
     return fast
-  cast[pointer](ensureMainRuntime())
+  initializeMainRuntimePointer()
 
 proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
   ## Defer `cbArg` onto the current multithreaded-runtime worker.
@@ -565,6 +572,37 @@ proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
     return false
   {.cast(gcsafe).}:
     result = rt.pinnedCallbackDispatcher(currentWorkerId, move(cbArg))
+
+proc rememberWorkerDispatcher(rt: CpsRuntime) =
+  # Save comparison keys before the scheduler starts. A custom dispatcher
+  # can be installed after a registration, so compare only on delivery.
+  rt.nativePinnedProc = rawProc(rt.pinnedCallbackDispatcher)
+  rt.nativePinnedEnv = rawEnv(rt.pinnedCallbackDispatcher)
+
+proc singleDelivery(cb: sink proc() {.closure.}): proc() {.closure.} =
+  ## A custom dispatcher may retain or serially replay a job.
+  ## Consume its one registration before calling the reusable callback,
+  ## including on nested delivery or when the callback raises.
+  var pending = move(cb)
+  result = proc() =
+    if pending != nil:
+      let run = move(pending)
+      run()
+
+proc deliverWorkerCompletion(cb: sink proc() {.closure.}) {.inline.} =
+  # A reusable delivery slot can already serve a different wait when a
+  # custom dispatcher replays a job or retains it and declines the enqueue.
+  # Only external dispatchers need a separate one-shot closure.
+  let rt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
+  if rt == nil or rt.flavor != rfMultiThread or not isSchedulerWorker or
+      rt.pinnedCallbackDispatcher == nil:
+    cb()
+  elif rt.nativePinnedProc == rawProc(rt.pinnedCallbackDispatcher) and
+      rt.nativePinnedEnv == rawEnv(rt.pinnedCallbackDispatcher):
+    if not deferCurrentWorker(cb): cb()
+  else:
+    let once = singleDelivery(move(cb))
+    if not deferCurrentWorker(once): once()
 
 proc setLocalFutureDefault*(enabled: bool) {.inline.} =
   ## Select local-fast futures for constructors called on this thread.
@@ -1262,15 +1300,8 @@ proc pinFutureRuntime*[T](fut: CpsFuture[T]) {.inline.} =
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("pinFutureRuntime")
   if fut.ownerRuntime == nil:
-    let rt = cast[CpsRuntime](currentRuntimeCtx)
-    if rt != nil:
-      fut.ownerRuntime = rt
-    else:
-      let fast = loadMainRuntimeFast()
-      if fast != nil:
-        fut.ownerRuntime = cast[CpsRuntime](fast)
-      else:
-        fut.ownerRuntime = ensureMainRuntime()
+    # Keep the borrowed binding out of the runtime's shared ARC/ORC count.
+    fut.ownerRuntime = cast[CpsRuntime](currentRuntimePointer())
   fut.runtimePinned.store(true, moRelease)
   if isSchedulerWorker and fut.localOwnerWorkerId < 0:
     fut.localOwnerWorkerId = currentWorkerId
@@ -1280,15 +1311,8 @@ proc pinFutureRuntime*(fut: CpsVoidFuture) {.inline.} =
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("pinFutureRuntime")
   if fut.ownerRuntime == nil:
-    let rt = cast[CpsRuntime](currentRuntimeCtx)
-    if rt != nil:
-      fut.ownerRuntime = rt
-    else:
-      let fast = loadMainRuntimeFast()
-      if fast != nil:
-        fut.ownerRuntime = cast[CpsRuntime](fast)
-      else:
-        fut.ownerRuntime = ensureMainRuntime()
+    # Keep the borrowed binding out of the runtime's shared ARC/ORC count.
+    fut.ownerRuntime = cast[CpsRuntime](currentRuntimePointer())
   fut.runtimePinned.store(true, moRelease)
   if isSchedulerWorker and fut.localOwnerWorkerId < 0:
     fut.localOwnerWorkerId = currentWorkerId
@@ -1884,6 +1908,24 @@ proc cancellationError[F: CpsFuture | CpsVoidFuture](fut: F): ref CatchableError
   if fut.error == nil: fut.error = newException(CancellationError, "cancelled")
   fut.error
 
+type AwaitStatus {.pure.} = enum pending, succeeded, failed
+
+proc inspectAwait[F: CpsFuture | CpsVoidFuture](fut: F): AwaitStatus {.inline.} =
+  # The generated await code consumes a successful observation immediately.
+  # Do not inspect error or value storage before observing publication.
+  var state: int
+  if fut.perfMode == fpLocalFast:
+    if unlikely(not fut.localAffinityOk()):
+      raiseLocalAffinityViolation("finished")
+    state = int(fut.localState)
+  else:
+    state = fut.atomicState.load(moAcquire)
+  if not isTerminalFutureState(state):
+    return AwaitStatus.pending
+  # Shared cancellation creates its exception lazily in getError().
+  if state == FutureStateCancelled or fut.error != nil: AwaitStatus.failed
+  else: AwaitStatus.succeeded
+
 template checkError(fut, operation: untyped): bool =
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity(operation)
@@ -1930,17 +1972,25 @@ template checkRead(fut: untyped) =
   if fut.error != nil:
     raise fut.error
 
-proc readBorrowed*[T](fut: CpsFuture[T]): lent T {.inline.} =
-  ## Inspect a completed value without copying its strings or sequences.
-  ## Keep the future alive while using the result. Like read(), this
-  ## raises the original error on failure or cancellation.
-  checkRead(fut)
+proc settledSlot[T](fut: CpsFuture[T]): lent T {.inline.} =
   when not supportsCopyMem(T):
     if fut.fromCancelSource:
       return fut.cancelSource.value
     if fut.valueOwner != nil:
       return fut.valueOwner.value
   result = fut.value
+
+proc copyAwaitValue[T](fut: CpsFuture[T]): T {.inline.} =
+  # Only called after inspectAwait succeeds, with the input owner still
+  # retained. Returning T preserves read()'s independent copy semantics.
+  result = settledSlot(fut)
+
+proc readBorrowed*[T](fut: CpsFuture[T]): lent T {.inline.} =
+  ## Inspect a completed value without copying its strings or sequences.
+  ## Keep the future alive while using the result. Like read(), this
+  ## raises the original error on failure or cancellation.
+  checkRead(fut)
+  result = settledSlot(fut)
 
 proc read*[T](fut: CpsFuture[T]): T =
   ## Return the completed future's value or raise its terminal error.

@@ -13,7 +13,7 @@ when not compileOption("gc", "atomicArc") and
 
 import std/[locks, atomics, sysatomics, os, cpuinfo]
 import ../runtime
-from ../runtime {.all.} as waitRuntime import initRunCpsTargets
+from ../runtime {.all.} as waitRuntime import initRunCpsTargets, rememberWorkerDispatcher
 import ../eventloop
 import ./threadpool
 import ./scheduler
@@ -478,6 +478,7 @@ proc createMtRuntime(config: RuntimeConfig): CpsRuntime {.nimcall.} =
     rt.continuationDispatcher = makeContinuationDispatcher(rt)
     rt.callbackDispatcher = makeCallbackDispatcher(rt)
     rt.pinnedCallbackDispatcher = makePinnedCallbackDispatcher(rt)
+    rememberWorkerDispatcher(rt)
     rt.closureReleaseDispatcher = makeClosureReleaseDispatcher(rt)
     rt.ownedClosureDispatcher = makeOwnedClosureDispatcher(rt)
     rt.yieldDispatcher = makeYieldDispatcher(rt)

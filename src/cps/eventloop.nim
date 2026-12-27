@@ -13,7 +13,7 @@ when not defined(windows):
   import std/posix
 import ./runtime
 from ./runtime {.all.} as waitRuntime import
-  withRunCpsWait, watchSignal, withdrawSignal
+  withRunCpsWait, watchSignal, withdrawSignal, deliverWorkerCompletion
 import ./private/mpsc_queue
 when not compileOption("gc", "atomicArc"):
   from ./private/cross_thread_closure import callBorrowedClosure
@@ -796,7 +796,7 @@ when not defined(cpsSharedFuturesOnly):
       resume(frame, nil)
 
     proc dispatch() =
-      if not deferCurrentWorker(deliver): deliver()
+      deliverWorkerCompletion(deliver)
 
     proc arm(loop: EventLoop, frame: Continuation, resume: FrameResume) =
       waiter = frame

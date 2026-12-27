@@ -3,6 +3,7 @@
 
 import std/[nativesockets, os, monotimes, times]
 import ./frame_wait
+from ../runtime {.all.} as socketDelivery import deliverWorkerCompletion, singleDelivery
 when defined(posix):
   from std/posix import IOVec, writev
 import ../eventloop
@@ -204,13 +205,17 @@ proc waitReadableImpl(s: SocketStream, timeoutMs: int,
 proc waitReadable(stream: AsyncStream): CpsVoidFuture =
   waitReadableImpl(SocketStream(stream), 0)
 
+# Convert built-in procedures to their closure types once. Compare both
+# the procedure and its environment every time since a hook can change.
+let builtInWaitReadable: typeof(default(AsyncStream).waitReadableProc) = waitReadable
+
 proc waitSocketReadable*(s: SocketStream, timeoutMs: int): CpsVoidFuture =
   ## Preserve custom stream hooks and registrations proxied to another loop.
   if s == nil or s.closed or s.waitReadableProc == nil:
     return failedVoidFuture(newException(ConnectionClosedError, "Socket closed"))
   if timeoutMs <= 0:
     return s.waitReadableProc(s)
-  if s.waitReadableProc != waitReadable or getEventLoop().shouldProxyToReactor():
+  if s.waitReadableProc != builtInWaitReadable or getEventLoop().shouldProxyToReactor():
     return withTimeout(s.waitReadableProc(s), timeoutMs)
   waitReadableImpl(s, timeoutMs)
 
@@ -296,9 +301,9 @@ proc newReadWatch(): ReadWatch =
       # A current-thread runtime can install a dispatcher after arming.
       # Keep the waiter alive and retire the deadline before handing off.
       alarm.cancel()
-      rt.callbackDispatcher(deliver)
-    elif not deferCurrentWorker(deliver):
-      deliver()
+      rt.callbackDispatcher(singleDelivery(deliver))
+    else:
+      deliverWorkerCompletion(deliver)
 
   proc expired() =
     alarm = default(TimerHandle)
@@ -344,7 +349,7 @@ proc newReadWatch(): ReadWatch =
         # Delivery owns waiter throughout the drive. The suspended
         # frame in turn owns its stop, even if the socket closes.
         if not driver(stop.done) or stop.done(): return
-        if stream.closed or stream.waitReadableProc != waitReadable or
+        if stream.closed or stream.waitReadableProc != builtInWaitReadable or
             stream.isReading() or stream.frameStop != stop or
             stop.withdraw != stream.readWatch.withdraw or
             not reactor.isCurrentEventLoop() or
@@ -420,7 +425,7 @@ proc armRead(ctx: ReadInterest, frame: Continuation,
              resume: FrameResume, slot: var FrameStop): CpsVoidFuture {.nimcall.} =
   let s {.cursor.} = ctx.stream
   # A custom stream may return a future shared by other readers.
-  if s == nil or s.closed or s.waitReadableProc != waitReadable:
+  if s == nil or s.closed or s.waitReadableProc != builtInWaitReadable:
     return waitSocketReadable(s, ctx.timeoutMs)
   let loop = getEventLoop()
   if not loop.isCurrentThreadOwner():
@@ -655,6 +660,12 @@ when defined(posix):
       first: BorrowedSpan(data: first, len: firstLen),
       second: BorrowedSpan(data: second, len: secondLen)))
 
+let builtInWriteBorrowed: typeof(default(AsyncStream).writeBorrowedProc) =
+  socketWriteBorrowed
+when defined(posix):
+  let builtInWritevBorrowed: typeof(default(AsyncStream).writevBorrowedProc) =
+    socketWritevBorrowed
+
 proc startSocketWritev*(s: SocketStream, first: string, second: pointer,
                         size: int, pending: var CpsVoidFuture) =
   ## Poll into an empty operation slot. Keep application-supplied overrides
@@ -662,12 +673,12 @@ proc startSocketWritev*(s: SocketStream, first: string, second: pointer,
   if pending != nil:
     raise newException(ValueError, "Expected an empty write slot")
   if s != nil and not s.closed and first.len > 0:
-    if size <= 0 and s.writeBorrowedProc == socketWriteBorrowed:
+    if size <= 0 and s.writeBorrowedProc == builtInWriteBorrowed:
       s.startWrite(BorrowedSpan(data: unsafeAddr first[0], len: first.len), pending)
       return
     when defined(posix):
       if size > 0 and second != nil and size <= high(int) - first.len and
-          s.writevBorrowedProc == socketWritevBorrowed:
+          s.writevBorrowedProc == builtInWritevBorrowed:
         s.startWrite(BorrowedPair(
           first: BorrowedSpan(data: unsafeAddr first[0], len: first.len),
           second: BorrowedSpan(data: second, len: size)), pending)

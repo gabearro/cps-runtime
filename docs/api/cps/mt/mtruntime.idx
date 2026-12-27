@@ -2,25 +2,25 @@ nimTitle	mtruntime	cps/mt/mtruntime.html	module cps/mt/mtruntime		0
 nim	MtIoSetup	cps/mt/mtruntime.html#MtIoSetup	type MtIoSetup		44
 nim	BlockingProc	cps/mt/mtruntime.html#BlockingProc	type BlockingProc		61
 nim	BlockingVoidProc	cps/mt/mtruntime.html#BlockingVoidProc	type BlockingVoidProc		63
-nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = true): EventLoop		520
-nim	ioShardCount	cps/mt/mtruntime.html#ioShardCount,CpsRuntime	proc ioShardCount(rt: CpsRuntime): int		538
-nim	ioShardLoop	cps/mt/mtruntime.html#ioShardLoop,CpsRuntime,int	proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop		542
-nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,CpsRuntime,MtIoSetup,int	proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		554
-nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,RuntimeHandle,MtIoSetup,int	proc startMtIoShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		590
-nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,CpsRuntime,MtIoSetup,int	proc startMtNetworkShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		595
-nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,RuntimeHandle,MtIoSetup,int	proc startMtNetworkShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		612
-nim	socketReleaseLoad	cps/mt/mtruntime.html#socketReleaseLoad,EventLoop	proc socketReleaseLoad(loop: EventLoop): tuple[pending, credits, capacity: int]		639
-nim	tryAcquireSocketCredit	cps/mt/mtruntime.html#tryAcquireSocketCredit,EventLoop,Positive,Positive	proc tryAcquireSocketCredit(loop: EventLoop; maxOutstanding, maxPending: Positive): bool		653
-nim	releaseSocketCredit	cps/mt/mtruntime.html#releaseSocketCredit,EventLoop	proc releaseSocketCredit(loop: EventLoop)		673
-nim	tryDeferSocketRelease	cps/mt/mtruntime.html#tryDeferSocketRelease,EventLoop,cint	proc tryDeferSocketRelease(loop: EventLoop; fd: cint): bool		686
-nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingProc[T]	proc spawnBlockingOn[T](handle: RuntimeHandle; bodyArg: sink BlockingProc[T]): CpsFuture[\n    T]		710
-nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingVoidProc	proc spawnBlockingOn(handle: RuntimeHandle; bodyArg: sink BlockingVoidProc): CpsVoidFuture		741
-nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingProc[T]	proc spawnBlocking[T](body: sink BlockingProc[T]): CpsFuture[T]		772
-nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingVoidProc	proc spawnBlocking(body: sink BlockingVoidProc): CpsVoidFuture		776
-nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,CpsRuntime	proc shutdownMtRuntime(rt: CpsRuntime)		780
-nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,EventLoop	proc shutdownMtRuntime(loop: EventLoop)		852
-nimgrp	spawnblocking	cps/mt/mtruntime.html#spawnBlocking-procs-all	proc		772
-nimgrp	startmtioshards	cps/mt/mtruntime.html#startMtIoShards-procs-all	proc		554
-nimgrp	spawnblockingon	cps/mt/mtruntime.html#spawnBlockingOn-procs-all	proc		710
-nimgrp	startmtnetworkshards	cps/mt/mtruntime.html#startMtNetworkShards-procs-all	proc		595
-nimgrp	shutdownmtruntime	cps/mt/mtruntime.html#shutdownMtRuntime-procs-all	proc		780
+nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = true): EventLoop		521
+nim	ioShardCount	cps/mt/mtruntime.html#ioShardCount,CpsRuntime	proc ioShardCount(rt: CpsRuntime): int		539
+nim	ioShardLoop	cps/mt/mtruntime.html#ioShardLoop,CpsRuntime,int	proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop		543
+nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,CpsRuntime,MtIoSetup,int	proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		555
+nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,RuntimeHandle,MtIoSetup,int	proc startMtIoShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		591
+nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,CpsRuntime,MtIoSetup,int	proc startMtNetworkShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		596
+nim	startMtNetworkShards	cps/mt/mtruntime.html#startMtNetworkShards,RuntimeHandle,MtIoSetup,int	proc startMtNetworkShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)		613
+nim	socketReleaseLoad	cps/mt/mtruntime.html#socketReleaseLoad,EventLoop	proc socketReleaseLoad(loop: EventLoop): tuple[pending, credits, capacity: int]		640
+nim	tryAcquireSocketCredit	cps/mt/mtruntime.html#tryAcquireSocketCredit,EventLoop,Positive,Positive	proc tryAcquireSocketCredit(loop: EventLoop; maxOutstanding, maxPending: Positive): bool		654
+nim	releaseSocketCredit	cps/mt/mtruntime.html#releaseSocketCredit,EventLoop	proc releaseSocketCredit(loop: EventLoop)		674
+nim	tryDeferSocketRelease	cps/mt/mtruntime.html#tryDeferSocketRelease,EventLoop,cint	proc tryDeferSocketRelease(loop: EventLoop; fd: cint): bool		687
+nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingProc[T]	proc spawnBlockingOn[T](handle: RuntimeHandle; bodyArg: sink BlockingProc[T]): CpsFuture[\n    T]		711
+nim	spawnBlockingOn	cps/mt/mtruntime.html#spawnBlockingOn,RuntimeHandle,sinkBlockingVoidProc	proc spawnBlockingOn(handle: RuntimeHandle; bodyArg: sink BlockingVoidProc): CpsVoidFuture		742
+nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingProc[T]	proc spawnBlocking[T](body: sink BlockingProc[T]): CpsFuture[T]		773
+nim	spawnBlocking	cps/mt/mtruntime.html#spawnBlocking,sinkBlockingVoidProc	proc spawnBlocking(body: sink BlockingVoidProc): CpsVoidFuture		777
+nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,CpsRuntime	proc shutdownMtRuntime(rt: CpsRuntime)		781
+nim	shutdownMtRuntime	cps/mt/mtruntime.html#shutdownMtRuntime,EventLoop	proc shutdownMtRuntime(loop: EventLoop)		853
+nimgrp	spawnblocking	cps/mt/mtruntime.html#spawnBlocking-procs-all	proc		773
+nimgrp	startmtioshards	cps/mt/mtruntime.html#startMtIoShards-procs-all	proc		555
+nimgrp	spawnblockingon	cps/mt/mtruntime.html#spawnBlockingOn-procs-all	proc		711
+nimgrp	startmtnetworkshards	cps/mt/mtruntime.html#startMtNetworkShards-procs-all	proc		596
+nimgrp	shutdownmtruntime	cps/mt/mtruntime.html#shutdownMtRuntime-procs-all	proc		781
