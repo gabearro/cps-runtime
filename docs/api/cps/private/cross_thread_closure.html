@@ -85,6 +85,10 @@
   <li><a class="reference" href="#borrowUntilPinnedReturn%2Cint" title="borrowUntilPinnedReturn(owner: int): bool">borrowUntilPinnedReturn(owner: int): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">callBorrowedClosure
+  <li><a class="reference" href="#callBorrowedClosure%2COwnedClosureTask" title="callBorrowedClosure(task: var OwnedClosureTask)">callBorrowedClosure(task: var OwnedClosureTask)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">clearClosureReturnRoute
   <li><a class="reference" href="#clearClosureReturnRoute" title="clearClosureReturnRoute()">clearClosureReturnRoute()</a></li>
 
@@ -216,6 +220,18 @@
 </div>
 
 </div>
+<div id="callBorrowedClosure-procs-all">
+  <div id="callBorrowedClosure,OwnedClosureTask">
+  <dt><pre><span class="Keyword">proc</span> <a href="#callBorrowedClosure%2COwnedClosureTask"><span class="Identifier">callBorrowedClosure</span></a><span class="Other">(</span><span class="Identifier">task</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="cross_thread_closure.html#OwnedClosureTask"><span class="Identifier">OwnedClosureTask</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Invoke an unowned zero-argument closure without copying or releasing it. Static callbacks have no environment parameter. Let the compiler select the matching calling convention from the original, borrowed pair.
+
+  </dd>
+</div>
+
+</div>
 <div id="clearClosureReturnRoute-procs-all">
   <div id="clearClosureReturnRoute">
   <dt><pre><span class="Keyword">proc</span> <a href="#clearClosureReturnRoute"><span class="Identifier">clearClosureReturnRoute</span></a><span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -312,7 +328,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:05 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:02 UTC</small>
       </div>
     </div>
   </div>

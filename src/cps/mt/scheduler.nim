@@ -28,6 +28,8 @@ const
 
 static:
   doAssert CpsMtIoPollQuantum > 0
+  doAssert LocalPinnedCapacity > 0 and
+    (LocalPinnedCapacity and (LocalPinnedCapacity - 1)) == 0
 
 type
   SchedulerTask* = proc() {.closure, gcsafe.}
@@ -48,8 +50,9 @@ type
     injectQueue: MpscRingQueue[OwnedSchedulerTask]  ## Bounded external submissions
     pinnedQueue: MpscQueue[PinnedItem]  ## Worker-pinned tasks
     localPinned: array[LocalPinnedCapacity, OwnedSchedulerTask]
-    localPinnedHead: int
-    localPinnedLen: int
+    localPinnedHead: uint
+    localPinnedTail: uint
+    localStorage: seq[OwnedSchedulerTask]  ## Expanded FIFO, allocated only on overflow.
     parker: AtomicParker
     parked: Atomic[bool]
 
@@ -100,13 +103,13 @@ type
 # Only meaningful when isSchedulerWorker is true.
 var workerIdx {.threadvar.}: int
 var injectScheduler {.threadvar.}: pointer
-var injectCursor {.threadvar.}: int
+var injectCursor {.threadvar.}: uint
 
 proc continuationTaskMarker() {.nimcall, gcsafe.} = discard
 proc remoteInvokeMarker() {.nimcall, gcsafe.} = discard
 proc remoteReleaseMarker() {.nimcall, gcsafe.} = discard
 proc returnedInvokeMarker() {.nimcall, gcsafe.} = discard
-proc wakeWorkerIfParked(s: ptr SchedulerObj, workerId: int) {.inline.}
+proc wakeWorkerIfParked(s: ptr SchedulerObj, workerId: int) {.inline, gcsafe.}
 
 proc takeTask(task: var SchedulerTask): OwnedSchedulerTask {.inline.} =
   ## SchedulerTask is Nim's two-word closure pair. Transfer it without an RC
@@ -129,6 +132,40 @@ proc pushPinned(ws: ptr WorkerState, task: sink OwnedSchedulerTask,
   var item = PinnedItem(task: task, raw: raw)
   enqueue(ws.pinnedQueue, allocNode(item))
 
+when not compileOption("gc", "atomicArc"):
+  proc prepareCpuReturn(task: var OwnedSchedulerTask, source: int) {.inline.} =
+    let remote = allocMessage(RemoteClosure)
+    remote.task = task
+    remote.sourceWorker = source
+    task = OwnedSchedulerTask(
+      fn: cast[pointer](remoteInvokeMarker), env: cast[pointer](remote))
+
+proc forRelease(task: OwnedSchedulerTask): OwnedSchedulerTask {.inline.} =
+  # A closure's code pointer owns nothing. Its environment carries the
+  # release obligation, so the code word is free to hold the dispatch tag.
+  # This pair must only be destroyed, never invoked.
+  OwnedSchedulerTask(fn: cast[pointer](remoteReleaseMarker), env: task.env)
+
+proc runBorrowed(s: ptr SchedulerObj, source: int,
+                 task: var OwnedSchedulerTask) =
+  var scope = RemoteBorrow(source: source)
+  withRemoteBorrow(scope):
+    try:
+      callBorrowedClosure(task)
+    except CatchableError:
+      discard
+  # A static callback may still post borrowed replies. It has no
+  # captured graph to retire after the borrow scope has finished.
+  var releaseTask = forRelease(task)
+  task = default(OwnedSchedulerTask)
+  if releaseTask.env == nil: return
+  let ws = s.workers[source]
+  # Replies that borrow this closure must precede its release in the
+  # same FIFO. Keep the bounded return path nonblocking on saturation.
+  if scope.orderedRelease or not ws.injectQueue.tryEnqueue(releaseTask):
+    ws.pushPinned(releaseTask)
+  s.wakeWorkerIfParked(source)
+
 proc runTask(s: ptr SchedulerObj,
              task: var OwnedSchedulerTask) {.inline.} =
   if task.fn == cast[pointer](continuationTaskMarker):
@@ -139,46 +176,24 @@ proc runTask(s: ptr SchedulerObj,
     discard runUntilSuspend(move(c))
   elif task.fn == cast[pointer](remoteInvokeMarker):
     let remote = cast[ptr RemoteClosure](task.env)
-    task.fn = nil
-    task.env = nil
-    if remote.sourceWorker == currentWorkerId:
-      var localTask = remote.task
-      remote.task = default(OwnedSchedulerTask)
-      freeMessage(remote)
-      try:
-        runClosureTask(localTask, SchedulerTask)
-      except CatchableError:
-        discard
-      return
-    type RawClosureCall = proc(env: pointer) {.nimcall, gcsafe.}
-    var scope = RemoteBorrow(source: remote.sourceWorker)
-    withRemoteBorrow(scope):
-      try:
-        cast[RawClosureCall](remote.task.fn)(remote.task.env)
-      except CatchableError:
-        discard
-    var releaseTask = OwnedSchedulerTask(
-      fn: cast[pointer](remoteReleaseMarker), env: cast[pointer](remote))
-    let ws = s.workers[remote.sourceWorker]
-    # Replies that borrow this closure must precede its release in the
-    # same FIFO. Otherwise try the bounded ring, but never block if both
-    # workers are returning tasks to a full ring at the same time.
-    if scope.orderedRelease or not ws.injectQueue.tryEnqueue(releaseTask):
-      ws.pushPinned(releaseTask)
-    s.wakeWorkerIfParked(remote.sourceWorker)
-  elif task.fn == cast[pointer](remoteReleaseMarker):
-    let remote = cast[ptr RemoteClosure](task.env)
-    task.fn = nil
-    task.env = nil
-    releaseClosureTask(remote.task, SchedulerTask)
+    let source = remote.sourceWorker
+    task = remote.task
     freeMessage(remote)
+    if source == currentWorkerId:
+      try:
+        runClosureTask(task, SchedulerTask)
+      except CatchableError:
+        discard
+    else:
+      runBorrowed(s, source, task)
+  elif task.fn == cast[pointer](remoteReleaseMarker):
+    releaseClosureTask(task, SchedulerTask)
   elif task.fn == cast[pointer](returnedInvokeMarker):
     let returned = cast[ptr ReturnedClosure](task.env)
     task.fn = nil
     task.env = nil
-    type RawClosureCall = proc(env: pointer) {.nimcall, gcsafe.}
     try:
-      cast[RawClosureCall](returned.task.fn)(returned.task.env)
+      callBorrowedClosure(returned.task)
     except CatchableError:
       discard
     returned.route.release(returned.route.ctx, returned.route.owner,
@@ -216,28 +231,50 @@ proc popPinned(ws: ptr WorkerState, raw: var bool): OwnedSchedulerTask {.inline.
   raw = item.raw
   result = item.task
 
+proc localPinnedLen(ws: ptr WorkerState): uint {.inline.} =
+  # Each cursor may wrap. The outstanding count always fits in uint,
+  # and power-of-two storage keeps the slot masks valid across wrap.
+  ws.localPinnedTail - ws.localPinnedHead
+
+proc growLocalPinned(ws: ptr WorkerState, task: var OwnedSchedulerTask) {.noinline.} =
+  # Full storage is a wrapped FIFO. Move into the new array in service
+  # order once per growth. The first spill moves the inline entries.
+  let capacity = int(ws.localPinnedLen)
+  var larger = newSeq[OwnedSchedulerTask](capacity * 2)
+  for i in 0 ..< capacity:
+    let at = (ws.localPinnedHead + uint(i)) and uint(capacity - 1)
+    if ws.localStorage.len == 0:
+      larger[i] = move(ws.localPinned[at])
+    else:
+      larger[i] = move(ws.localStorage[at])
+  # Install the triggering item before publishing the expanded ring.
+  larger[capacity] = move(task)
+  ws.localStorage = move(larger)
+  ws.localPinnedHead = 0
+  ws.localPinnedTail = uint(capacity) + 1
+
 proc pushLocalPinned(ws: ptr WorkerState,
-                     task: var OwnedSchedulerTask): bool {.inline.} =
-  # Older callbacks can spill into the injection ring during an I/O batch.
-  # Give them available slots before a new callback can jump the queue.
-  # Only refill on push so an unrelated stream of external submissions
-  # cannot keep the local queue full and starve the worker's CPU deque.
-  while ws.localPinnedLen < LocalPinnedCapacity:
-    let tail = (ws.localPinnedHead + ws.localPinnedLen) and
-               (LocalPinnedCapacity - 1)
-    inc ws.localPinnedLen
-    if not ws.injectQueue.tryDequeue(ws.localPinned[tail]):
-      ws.localPinned[tail] = move(task)
-      return true
-  false
+                     task: var OwnedSchedulerTask) {.inline.} =
+  let n = ws.localPinnedLen
+  if ws.localStorage.len == 0 and n < uint(LocalPinnedCapacity):
+    let slot = ws.localPinnedTail and uint(LocalPinnedCapacity - 1)
+    ws.localPinned[slot] = move(task)
+  else:
+    if unlikely(n >= uint(ws.localStorage.len)):
+      ws.growLocalPinned(task)
+      return
+    let slot = ws.localPinnedTail and (uint(ws.localStorage.len) - 1)
+    ws.localStorage[slot] = move(task)
+  inc ws.localPinnedTail
 
 proc popLocalPinned(ws: ptr WorkerState): OwnedSchedulerTask {.inline.} =
-  if ws.localPinnedLen == 0:
-    return default(OwnedSchedulerTask)
-  result = move(ws.localPinned[ws.localPinnedHead])
-  ws.localPinnedHead = (ws.localPinnedHead + 1) and
-                       (LocalPinnedCapacity - 1)
-  dec ws.localPinnedLen
+  let pos = ws.localPinnedHead
+  if pos == ws.localPinnedTail: return
+  if ws.localStorage.len == 0:
+    result = move(ws.localPinned[pos and uint(LocalPinnedCapacity - 1)])
+  else:
+    result = move(ws.localStorage[pos and (uint(ws.localStorage.len) - 1)])
+  ws.localPinnedHead = pos + 1
 
 proc wakeParkedWorker(s: ptr SchedulerObj, workerId: int) {.inline.} =
   # With no poll hook the worker always sleeps on its parker. During the
@@ -247,25 +284,28 @@ proc wakeParkedWorker(s: ptr SchedulerObj, workerId: int) {.inline.} =
   if s.reactorPoll == nil or s.reactorWake == nil or s.shutdown.load(moAcquire):
     s.workers[workerId].parker.notifyOne()
 
-proc wakeWorkerIfParked(s: ptr SchedulerObj, workerId: int) {.inline.} =
+proc wakeWorkerIfParked(s: ptr SchedulerObj, workerId: int) {.inline, gcsafe.} =
   ## Wake one exact worker. The epoch prevents lost notifications if the
   ## worker is between publishing ``parked`` and entering the kernel wait.
   let ws = s.workers[workerId]
   if ws.parked.load(moAcquire):
     s.wakeParkedWorker(workerId)
 
-proc wakeOneWorkerIfParked(s: ptr SchedulerObj) {.inline.} =
-  ## Wake a parked worker without contending on a global mutex.
-  if s.parkedCount.load(moAcquire) <= 0:
-    return
-
-  let start = s.wakeCursor.fetchAdd(1, moRelaxed)
-  for offset in 0 ..< s.numWorkers:
-    let ws = s.workers[(start + offset) mod s.numWorkers]
-    if ws.parked.load(moAcquire):
-      let workerId = (start + offset) mod s.numWorkers
-      s.wakeParkedWorker(workerId)
-      return
+proc wakeOneWorkerIfParked(s: ptr SchedulerObj, owner: int) {.inline.} =
+  # The poll hook can submit work while its own parked flag is still
+  # set. Rotate over the other workers first so a peer can steal it.
+  let peers = s.numWorkers - 1
+  if peers > 0:
+    var rank = int(cast[uint](s.wakeCursor.fetchAdd(1, moRelaxed)) mod uint(peers))
+    for _ in 0 ..< peers:
+      let workerId = rank + ord(rank >= owner)
+      if s.workers[workerId].parked.load(moAcquire):
+        s.wakeParkedWorker(workerId)
+        return
+      inc rank
+      if rank == peers: rank = 0
+  # A custom poll hook may need its own signal before it returns.
+  s.wakeWorkerIfParked(owner)
 
 proc wakeAllWorkersIfParked(s: ptr SchedulerObj) {.inline.} =
   ## Wake every parked worker during shutdown.
@@ -283,8 +323,8 @@ proc nextInjectStart(s: ptr SchedulerObj): int {.inline.} =
   ## Seed each producer once, then route without a shared atomic hot spot.
   if injectScheduler != cast[pointer](s):
     injectScheduler = cast[pointer](s)
-    injectCursor = s.routeSeed.fetchAdd(1, moRelaxed)
-  result = injectCursor mod s.numWorkers
+    injectCursor = cast[uint](s.routeSeed.fetchAdd(1, moRelaxed))
+  result = int(injectCursor mod uint(s.numWorkers))
   inc injectCursor
 
 proc tryEnqueueInjectTask(s: ptr SchedulerObj, task: var OwnedSchedulerTask,
@@ -319,7 +359,7 @@ proc stealFrom(ws: ptr WorkerState): OwnedSchedulerTask {.inline.} =
   ws.deque.steal()
 
 proc hasInboxWork(ws: ptr WorkerState): bool {.inline.} =
-  hasPending(ws.pinnedQueue) or not ws.injectQueue.isEmpty()
+  not ws.pinnedQueue.canPark() or not ws.injectQueue.canPark()
 
 proc drainedForShutdown(s: ptr SchedulerObj, ws: ptr WorkerState): bool =
   ## A callback executed on another worker can return its closure to this
@@ -384,6 +424,7 @@ proc startWorker(s: ptr SchedulerObj, idx: int): bool =
     if s.startup.released.load(moAcquire): break
     s.startup.workers.wait(epoch)
   if s.startup.failed.load(moAcquire):
+    workerIdx = -1
     if prepared and s.reactorTeardown != nil: s.reactorTeardown(s.reactorCtx, idx)
     return false
   # Custom scheduler setup remains asynchronous. It may depend on work
@@ -419,7 +460,7 @@ proc workerMain(arg: WorkerArg) {.thread.} =
   let myState = s.workers[myIdx]
   var rng = initXorShift32(myIdx * 31 + 17)
   var tasksUntilIoPoll = CpsMtIoPollQuantum
-  var nextPriority = 0
+  var turn = 0'u
   # Limit uninterrupted work on this worker. The configured callback
   # count remains a hard upper bound for very short tasks.
   var started = 0'i64
@@ -429,52 +470,53 @@ proc workerMain(arg: WorkerArg) {.thread.} =
     discard s.parkedCount.fetchSub(1, moAcquireRelease)
 
   while true:
+    var raw = false
     var task: OwnedSchedulerTask
 
-    # A callback can keep its own queue nonempty indefinitely. Once per
-    # quantum give one lower-priority source first choice, rotating so each
-    # runnable queue gets a turn even under sustained pinned or CPU load.
-    if tasksUntilIoPoll == 0:
-      if s.reactorPollNow != nil and not s.shutdown.load(moAcquire):
-        discard s.reactorPollNow(s.reactorCtx, myIdx)
-      tasksUntilIoPoll = CpsMtIoPollQuantum
-      case nextPriority
-      of 0: task = popLocal(myState)
-      of 1: task = popInjected(myState)
-      of 2: task = popLocalPinned(myState)
-      else: discard  # normal pinned-first turn, even with a quantum of one
-      nextPriority = (nextPriority + 1) mod 4
+    # Four consecutive tickets per source. Start at the current ticket,
+    # skip a miss to the next range and wrap once to check a skipped prefix.
+    block selected:
+      var slot = turn
+      var prefixEnd = 0'u
+      while true:
+        template visit(boundary, dequeue: untyped) =
+          if slot < boundary:
+            task = dequeue
+            if task.fn != nil:
+              turn = slot + 1'u
+              break selected
+            if prefixEnd == boundary: break
+            slot = boundary
 
-    # 0. Try worker-pinned inbox first.
-    var raw = false
-    if task.fn == nil:
-      task = popPinned(myState, raw)
-
-    # Same-worker callbacks never cross an ownership boundary and use a tiny
-    # owner-only queue to avoid node allocation and atomic producer traffic.
-    if task.fn == nil:
-      task = popLocalPinned(myState)
-
-    # 1. Try local deque (LIFO, cache-friendly)
-    if task.fn == nil:
-      task = popLocal(myState)
-
-    # 2. Try this worker's external injection shard (FIFO, single-consumer)
-    if task.fn == nil:
-      task = popInjected(myState)
+        visit(4'u, popPinned(myState, raw))
+        visit(8'u, popLocalPinned(myState))
+        visit(12'u, popLocal(myState))
+        task = popInjected(myState)
+        if task.fn != nil:
+          turn = (slot + 1'u) and 15'u
+          break selected
+        if turn < 4'u: break
+        prefixEnd = turn and 12'u
+        slot = 0
+      # An idle selector returns directly to the pinned-first scan.
+      turn = 0
 
     # Prefer ready work on this worker's selector before touching remote deque
     # cache lines. Under network load this keeps the I/O path thread-affine and
     # avoids an O(workers) steal scan between every readiness batch. When the
     # selector has nothing ready, CPU work stealing proceeds as before.
-    if task.fn == nil and s.reactorPollNow != nil and
-       not s.shutdown.load(moAcquire) and
-       (s.reactorShouldDrain == nil or
-        s.reactorShouldDrain(s.reactorCtx, myIdx)):
-      if s.reactorPollNow(s.reactorCtx, myIdx):
+    if task.fn == nil and s.reactorPollNow != nil and not s.shutdown.load(moAcquire):
+      if (s.reactorShouldDrain == nil or
+          s.reactorShouldDrain(s.reactorCtx, myIdx)) and
+          s.reactorPollNow(s.reactorCtx, myIdx):
         started = 0
         continue
+      # A hook may report no I/O but submit work to this worker. Neither
+      # owner queue needs a wakeup, so revisit them before stealing or parking.
+      if myState.localPinnedLen != 0 or not myState.deque.isEmpty():
+        continue
 
+    var stolenFrom = -1
     # 3. Steal from peers: random-start round-robin ensures every peer
     #    is checked exactly once (vs pure random which can revisit peers).
     if task.fn == nil and s.numWorkers > 1:
@@ -484,6 +526,10 @@ proc workerMain(arg: WorkerArg) {.thread.} =
         if victimIdx != myIdx:
           task = stealFrom(s.workers[victimIdx])
           if task.fn != nil:
+            when not compileOption("gc", "atomicArc"):
+              # Only a successful thief owns this pair. Its source is
+              # still known here, no message between workers is needed.
+              stolenFrom = victimIdx
             break
 
     if task.fn != nil:
@@ -494,6 +540,8 @@ proc workerMain(arg: WorkerArg) {.thread.} =
           cast[SchedulerPinnedCall](task.fn)(task.env, myIdx)
         except CatchableError:
           discard
+      elif stolenFrom >= 0:
+        runBorrowed(s, stolenFrom, task)
       else:
         {.cast(gcsafe).}:
           runTask(s, task)
@@ -502,6 +550,10 @@ proc workerMain(arg: WorkerArg) {.thread.} =
           (tasksUntilIoPoll == 0 or getMonoTime().ticks - started >= ReactorSliceNs):
         tasksUntilIoPoll = 0
         started = 0
+      if tasksUntilIoPoll == 0:
+        if s.reactorPollNow != nil and not s.shutdown.load(moAcquire):
+          discard s.reactorPollNow(s.reactorCtx, myIdx)
+        tasksUntilIoPoll = CpsMtIoPollQuantum
       continue
 
     # Charge peer work to the same time budget as local tasks.
@@ -514,25 +566,36 @@ proc workerMain(arg: WorkerArg) {.thread.} =
       if s.drainedForShutdown(myState): break
       continue
 
-    # Snapshot the wake epoch before publishing the parked state. Rechecking
-    # both inboxes afterwards closes the enqueue-before-sleep race.
+    # Announce sleep before checking each producer cursor. If a
+    # reservation comes first the cursor has moved. Otherwise its
+    # acquire sees parked before deciding whether to wake this worker.
+    # Ordinary probes and submissions need no extra synchronization.
     let observedEpoch = myState.parker.prepareWait()
     myState.parked.store(true, moRelease)
     discard s.parkedCount.fetchAdd(1, moAcquireRelease)
-    if not myState.injectQueue.isEmpty():
-      unpark()
-      continue
-    if hasPending(myState.pinnedQueue):
+    if not myState.injectQueue.canPark() or not myState.pinnedQueue.canPark():
       unpark()
       continue
     if s.shutdown.load(moAcquire):
       unpark()
       continue
+    if myState.localStorage.len > (16 * 1024) div sizeof(OwnedSchedulerTask):
+      # No queued owner work remains. The park epoch is already published,
+      # so a concurrent submission still wakes this worker during cleanup.
+      doAssert myState.localPinnedLen == 0
+      reset(myState.localStorage)
+      myState.localPinnedHead = 0
+      myState.localPinnedTail = 0
     if s.reactorPoll != nil:
       s.reactorPoll(s.reactorCtx, myIdx)
     else:
       myState.parker.wait(observedEpoch)
     unpark()
+  # No scheduler turn follows teardown. Keep the public worker identity
+  # available for owner cleanup, but close admission to this worker.
+  workerIdx = -1
+  # The worker owns both allocation and release of its spill buffer.
+  reset(myState.localStorage)
   if s.reactorTeardown != nil:
     s.reactorTeardown(s.reactorCtx, myIdx)
   {.cast(gcsafe).}:
@@ -637,6 +700,10 @@ proc newScheduler*(runtime: CpsRuntime, numWorkers: int = 0,
     raise newException(ResourceExhaustedError, "Cannot start scheduler reactor")
   result = Scheduler(obj: obj)
 
+proc retiredHere(obj: ptr SchedulerObj): bool {.inline.} =
+  # A teardown hook may still submit work to another active scheduler.
+  workerIdx < 0 and currentSchedulerPtr == cast[pointer](obj)
+
 proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
   ## Schedule a task for execution.
   ## If called from a worker thread, pushes to the local deque (lock-free).
@@ -644,24 +711,19 @@ proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
   ## Managed captures supplied by an external thread must stay valid through
   ## task retirement. With a thread-local allocator, the producer must also
   ## stay alive through retirement. The callback body can finish before its
-  ## worker has released the closure.
+  ## worker has released the closure. Empty tasks and submissions from
+  ## this scheduler's teardown hook are discarded on the submitting thread.
+  if taskArg == nil: return
   let obj = s.obj
   # shutdownScheduler invalidates the scheduler handle after all workers join.
   # Leave the rejected sink argument with the caller's thread for destruction.
-  if obj == nil: return
+  if obj == nil or obj.retiredHere(): return
   var ownedArg = move(taskArg)
   prepareCrossThreadClosure(ownedArg)
   var task = takeTask(ownedArg)
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
-    # A closure created by this worker may be stolen, but its captured graph
-    # must still be destroyed by this worker under regular ARC/ORC. The thief
-    # invokes it through the raw pair and returns a release marker to source.
-    when not compileOption("gc", "atomicArc"):
-      let remote = allocMessage(RemoteClosure)
-      remote.task = task
-      remote.sourceWorker = workerIdx
-      task = OwnedSchedulerTask(
-        fn: cast[pointer](remoteInvokeMarker), env: cast[pointer](remote))
+    # The deque owns the raw pair. While local it can be invoked and
+    # released directly. A successful thief knows the owner from its victim.
     # On a worker - push to local deque (lock-free LIFO)
     let ws = obj.workers[workerIdx]
     if ws.deque.push(task):
@@ -670,10 +732,14 @@ proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
       # Check parkedCount first (likely cached) to avoid the deque.len() atomic
       # loads on the thief-contended top cache line in the common case.
       if obj.parkedCount.load(moAcquire) > 0 and ws.deque.len() > 1:
-        obj.wakeOneWorkerIfParked()
+        obj.wakeOneWorkerIfParked(workerIdx)
     else:
       # Local deque overflow: prefer another worker's injection shard; if all
       # saturated, execute inline to preserve progress without unbounded growth.
+      when not compileOption("gc", "atomicArc"):
+        # A shard does not retain the origin of its producer.
+        if obj.numWorkers > 1:
+          prepareCpuReturn(task, workerIdx)
       let start = (workerIdx + 1) mod obj.numWorkers
       if obj.tryEnqueueInjectTask(task, start):
         discard
@@ -709,29 +775,29 @@ proc scheduleContinuation*(s: Scheduler, continuation: sink Continuation) =
   ## reference counts and ORC's cycle-root list are thread-local, so it must
   ## return to its owning worker rather than enter the stealable CPU deque.
   ## Fresh, isolated CPU jobs submitted through ``schedule`` remain stealable.
+  ## An active worker can submit while draining. Its teardown hook runs
+  ## after the final drain and cannot schedule another turn on this scheduler.
   let obj = s.obj
-  if obj == nil: return
+  if obj == nil or obj.retiredHere(): return
   var ownedContinuation = move(continuation)
   var task = takeContinuation(ownedContinuation)
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
     let ws = obj.workers[workerIdx]
-    # This worker is both producer and sole consumer of its injection shard;
-    # using the bounded ring retains the 16-byte task footprint and avoids a
-    # pinned-queue node allocation on every await/resume transition.
-    if not ws.injectQueue.tryEnqueue(task):
-      # The current frame can still own the future whose callback queued this
-      # resume. Running it inline would reenter that frame and let a long chain
-      # of saturated resumes bypass the trampoline and grow the native stack.
-      ws.pushPinned(task)
+    # Keep owner resumes deferred in the same FIFO as local callbacks.
+    # No external producer writes this queue. Crossing a shard capacity
+    # must not let a later resume take a higher-priority path.
+    ws.pushLocalPinned(task)
   else:
     if not obj.enqueueInjectTaskBlocking(task):
       releaseContinuation(task)
 
 proc schedulePinned*(s: Scheduler, workerId: int,
                      taskArg: sink SchedulerTask): bool =
-  ## Schedule a task to run on a specific worker's pinned inbox.
+  ## Schedule a task on one worker. Empty tasks are rejected. Calls by
+  ## the target worker retain FIFO order across queue growth. Other sources
+  ## of work may run between them.
   let obj = s.obj
-  if obj == nil:
+  if obj == nil or taskArg == nil:
     return false
   if obj.shutdown.load(moAcquire):
     return false
@@ -744,23 +810,10 @@ proc schedulePinned*(s: Scheduler, workerId: int,
   prepareCrossThreadClosure(task)
   var ownedTask = takeTask(task)
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
-    if currentWorkerId == workerId:
-      # The owner is both producer and consumer. Keep the callback deferred,
-      # but avoid a linked-list node and atomic producer cursor for every local
-      # future completion. This queue is never stolen, so the closure remains
-      # on its ARC/ORC owner.
-      if ws.pushLocalPinned(ownedTask):
-        return true
-      # A single task can fan out beyond the tiny owner queue. The existing
-      # bounded MPSC shard is the allocation-free overflow path.
-      if ws.injectQueue.tryEnqueue(ownedTask):
-        return true
-      # Never invoke an await callback inline while its completed future is
-      # still draining callbacks. That can release the last future reference
-      # and recursively destroy the callback storage being iterated. Queueing
-      # the rare double-overflow preserves deferred callback semantics; the
-      # common owner-local and bounded-ring paths remain allocation-free.
-      ws.pushPinned(ownedTask)
+    if workerIdx == workerId:
+      # Owner callbacks must not change queues on overflow. A later
+      # callback could otherwise run before an older deferred callback.
+      ws.pushLocalPinned(ownedTask)
       return true
     let remote = allocMessage(RemoteClosure)
     remote.task = ownedTask
@@ -806,11 +859,7 @@ proc scheduleClosureRelease*(s: Scheduler, workerId: int,
   if obj == nil or obj.shutdown.load(moAcquire) or
      workerId < 0 or workerId >= obj.numWorkers:
     return false
-  let remote = allocMessage(RemoteClosure)
-  remote.task = closure
-  remote.sourceWorker = workerId
-  var releaseTask = OwnedSchedulerTask(
-    fn: cast[pointer](remoteReleaseMarker), env: cast[pointer](remote))
+  let releaseTask = forRelease(closure)
   obj.workers[workerId].pushPinned(releaseTask)
   obj.wakeWorkerIfParked(workerId)
   result = true
@@ -819,7 +868,7 @@ proc scheduleOwnedClosure*(s: Scheduler, workerId: int,
                            closure: OwnedClosureTask): bool =
   ## Enqueue a refcount-neutral closure on its designated ARC/ORC owner.
   let obj = s.obj
-  if obj == nil or obj.shutdown.load(moAcquire) or
+  if obj == nil or closure.fn == nil or obj.shutdown.load(moAcquire) or
      workerId < 0 or workerId >= obj.numWorkers:
     return false
   var task = closure

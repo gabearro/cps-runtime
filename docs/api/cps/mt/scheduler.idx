@@ -1,15 +1,15 @@
 nimTitle	scheduler	cps/mt/scheduler.html	module cps/mt/scheduler		0
-nim	SchedulerTask	cps/mt/scheduler.html#SchedulerTask	type SchedulerTask		33
-nim	SchedulerPinnedCall	cps/mt/scheduler.html#SchedulerPinnedCall	type SchedulerPinnedCall		34
-nim	SchedulerReactorHook	cps/mt/scheduler.html#SchedulerReactorHook	type SchedulerReactorHook		36
-nim	SchedulerReactorPollHook	cps/mt/scheduler.html#SchedulerReactorPollHook	type SchedulerReactorPollHook		37
-nim	SchedulerReactorPredicateHook	cps/mt/scheduler.html#SchedulerReactorPredicateHook	type SchedulerReactorPredicateHook		38
-nim	Scheduler	cps/mt/scheduler.html#Scheduler	type Scheduler		96
-nim	newScheduler	cps/mt/scheduler.html#newScheduler,CpsRuntime,int,int,pointer,SchedulerReactorHook,SchedulerReactorHook,SchedulerReactorPollHook,SchedulerReactorPredicateHook,SchedulerReactorHook,SchedulerReactorHook,bool,bool	proc newScheduler(runtime: CpsRuntime; numWorkers: int = 0;\n             maxGlobalQueue: int = DefaultGlobalQueueCapacity;\n             reactorCtx: pointer = nil;\n             reactorSetup: SchedulerReactorHook = nil;\n             reactorPoll: SchedulerReactorHook = nil;\n             reactorPollNow: SchedulerReactorPollHook = nil;\n             reactorShouldDrain: SchedulerReactorPredicateHook = nil;\n             reactorWake: SchedulerReactorHook = nil;\n             reactorTeardown: SchedulerReactorHook = nil;\n             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler		544
-nim	schedule	cps/mt/scheduler.html#schedule,Scheduler,sinkSchedulerTask	proc schedule(s: Scheduler; taskArg: sink SchedulerTask)		640
-nim	scheduleContinuation	cps/mt/scheduler.html#scheduleContinuation,Scheduler,sinkContinuation	proc scheduleContinuation(s: Scheduler; continuation: sink Continuation)		705
-nim	schedulePinned	cps/mt/scheduler.html#schedulePinned,Scheduler,int,sinkSchedulerTask	proc schedulePinned(s: Scheduler; workerId: int; taskArg: sink SchedulerTask): bool		730
-nim	schedulePinnedCall	cps/mt/scheduler.html#schedulePinnedCall,Scheduler,int,SchedulerPinnedCall,pointer	proc schedulePinnedCall(s: Scheduler; workerId: int; fn: SchedulerPinnedCall;\n                   ctx: pointer): bool		785
-nim	scheduleClosureRelease	cps/mt/scheduler.html#scheduleClosureRelease,Scheduler,int,OwnedClosureTask	proc scheduleClosureRelease(s: Scheduler; workerId: int; closure: OwnedClosureTask): bool		800
-nim	scheduleOwnedClosure	cps/mt/scheduler.html#scheduleOwnedClosure,Scheduler,int,OwnedClosureTask	proc scheduleOwnedClosure(s: Scheduler; workerId: int; closure: OwnedClosureTask): bool		818
-nim	shutdownScheduler	cps/mt/scheduler.html#shutdownScheduler,Scheduler	proc shutdownScheduler(s: Scheduler)		830
+nim	SchedulerTask	cps/mt/scheduler.html#SchedulerTask	type SchedulerTask		35
+nim	SchedulerPinnedCall	cps/mt/scheduler.html#SchedulerPinnedCall	type SchedulerPinnedCall		36
+nim	SchedulerReactorHook	cps/mt/scheduler.html#SchedulerReactorHook	type SchedulerReactorHook		38
+nim	SchedulerReactorPollHook	cps/mt/scheduler.html#SchedulerReactorPollHook	type SchedulerReactorPollHook		39
+nim	SchedulerReactorPredicateHook	cps/mt/scheduler.html#SchedulerReactorPredicateHook	type SchedulerReactorPredicateHook		40
+nim	Scheduler	cps/mt/scheduler.html#Scheduler	type Scheduler		99
+nim	newScheduler	cps/mt/scheduler.html#newScheduler,CpsRuntime,int,int,pointer,SchedulerReactorHook,SchedulerReactorHook,SchedulerReactorPollHook,SchedulerReactorPredicateHook,SchedulerReactorHook,SchedulerReactorHook,bool,bool	proc newScheduler(runtime: CpsRuntime; numWorkers: int = 0;\n             maxGlobalQueue: int = DefaultGlobalQueueCapacity;\n             reactorCtx: pointer = nil;\n             reactorSetup: SchedulerReactorHook = nil;\n             reactorPoll: SchedulerReactorHook = nil;\n             reactorPollNow: SchedulerReactorPollHook = nil;\n             reactorShouldDrain: SchedulerReactorPredicateHook = nil;\n             reactorWake: SchedulerReactorHook = nil;\n             reactorTeardown: SchedulerReactorHook = nil;\n             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler		607
+nim	schedule	cps/mt/scheduler.html#schedule,Scheduler,sinkSchedulerTask	proc schedule(s: Scheduler; taskArg: sink SchedulerTask)		707
+nim	scheduleContinuation	cps/mt/scheduler.html#scheduleContinuation,Scheduler,sinkContinuation	proc scheduleContinuation(s: Scheduler; continuation: sink Continuation)		771
+nim	schedulePinned	cps/mt/scheduler.html#schedulePinned,Scheduler,int,sinkSchedulerTask	proc schedulePinned(s: Scheduler; workerId: int; taskArg: sink SchedulerTask): bool		794
+nim	schedulePinnedCall	cps/mt/scheduler.html#schedulePinnedCall,Scheduler,int,SchedulerPinnedCall,pointer	proc schedulePinnedCall(s: Scheduler; workerId: int; fn: SchedulerPinnedCall;\n                   ctx: pointer): bool		838
+nim	scheduleClosureRelease	cps/mt/scheduler.html#scheduleClosureRelease,Scheduler,int,OwnedClosureTask	proc scheduleClosureRelease(s: Scheduler; workerId: int; closure: OwnedClosureTask): bool		853
+nim	scheduleOwnedClosure	cps/mt/scheduler.html#scheduleOwnedClosure,Scheduler,int,OwnedClosureTask	proc scheduleOwnedClosure(s: Scheduler; workerId: int; closure: OwnedClosureTask): bool		867
+nim	shutdownScheduler	cps/mt/scheduler.html#shutdownScheduler,Scheduler	proc shutdownScheduler(s: Scheduler)		879

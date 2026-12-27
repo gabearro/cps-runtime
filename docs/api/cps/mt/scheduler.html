@@ -234,7 +234,7 @@
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Schedule a task for execution. If called from a worker thread, pushes to the local deque (lock-free). Otherwise, routes to a per-worker injection shard and wakes its owner. Managed captures supplied by an external thread must stay valid through task retirement. With a thread-local allocator, the producer must also stay alive through retirement. The callback body can finish before its worker has released the closure.
+    Schedule a task for execution. If called from a worker thread, pushes to the local deque (lock-free). Otherwise, routes to a per-worker injection shard and wakes its owner. Managed captures supplied by an external thread must stay valid through task retirement. With a thread-local allocator, the producer must also stay alive through retirement. The callback body can finish before its worker has released the closure. Empty tasks and submissions from this scheduler's teardown hook are discarded on the submitting thread.
     
   </dd>
 </div>
@@ -260,7 +260,7 @@
   <dd>
     
     <p>Schedule a continuation without allocating a closure envelope.</p>
-<p>A resumed CPS graph can still be aliased by its pending future. ARC/ORC reference counts and ORC's cycle-root list are thread-local, so it must return to its owning worker rather than enter the stealable CPU deque. Fresh, isolated CPU jobs submitted through <tt class="docutils literal"><span class="pre">schedule</span></tt> remain stealable.</p>
+<p>A resumed CPS graph can still be aliased by its pending future. ARC/ORC reference counts and ORC's cycle-root list are thread-local, so it must return to its owning worker rather than enter the stealable CPU deque. Fresh, isolated CPU jobs submitted through <tt class="docutils literal"><span class="pre">schedule</span></tt> remain stealable. An active worker can submit while draining. Its teardown hook runs after the final drain and cannot schedule another turn on this scheduler.</p>
 
     
   </dd>
@@ -285,7 +285,7 @@
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Schedule a task to run on a specific worker's pinned inbox.
+    Schedule a task on one worker. Empty tasks are rejected. Calls by the target worker retain FIFO order across queue growth. Other sources of work may run between them.
     
   </dd>
 </div>
@@ -326,7 +326,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:00 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:01 UTC</small>
       </div>
     </div>
   </div>

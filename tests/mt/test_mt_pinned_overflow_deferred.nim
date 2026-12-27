@@ -13,7 +13,7 @@ import cps/transform
 import std/[atomics, os]
 
 # A callback that keeps rescheduling itself must not keep earlier overflow
-# work stranded in the injection ring. Observe the order on a single worker.
+# work stranded in overflow storage. Observe the order on a single worker.
 var callbacksRun: Atomic[int]
 var overflowAt: Atomic[int]
 
@@ -41,7 +41,7 @@ block testPinnedProgress:
     "local callbacks starved an older overflow callback"
 
 # Draining a fixed batch must still yield to the local CPU deque before
-# draining the entire injection ring. Only new arrivals need to check it.
+# draining the entire callback backlog.
 var batchRun: Atomic[int]
 var cpuAt: Atomic[int]
 
@@ -63,7 +63,7 @@ block testLocalCpuProgress:
     sleep(1)
   scheduler.shutdownScheduler()
   doAssert cpuAt.load(moAcquire) in 0 ..< 64,
-    "the injection ring crowded out the worker's local CPU deque"
+    "the callback backlog crowded out the worker's local CPU deque"
   doAssert batchRun.load(moAcquire) == 64
 
 type GateHolder = ref object
@@ -85,8 +85,8 @@ rt.startMtIoShards(proc(shardId: int) {.gcsafe.} =
     let holder = GateHolder(gate: newCpsVoidFuture())
     discard waitDropAndMark(holder, resumed)
 
-    # Fill the 16-entry owner-local queue and two-entry bounded injection ring.
-    # The awaited continuation is therefore forced through the rare overflow.
+    # Fill the 16-entry owner-local queue and spill beyond it.
+    # Completing the awaited future must still defer its callback.
     for _ in 0 ..< 18:
       doAssert rt.pinnedCallbackDispatcher(shardId,
         proc() {.closure, gcsafe.} = discard)

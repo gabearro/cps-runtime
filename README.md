@@ -120,6 +120,13 @@ outside the runtime's owner-affine APIs.
 
 Core single-threaded programs do not need to import `cps/mt`.
 
+Worker-local continuations and callbacks pinned by their owner share a
+first-in, first-out queue. It grows for bursts and releases large buffers
+when the worker becomes idle. Workers take turns among this queue, work
+from other threads and CPU jobs. Socket callbacks can yield the rest of
+a ready batch when timers or posted callbacks need service. See
+[Scheduling under load](docs/development.md#scheduling-under-load).
+
 On macOS, programs that open many short-lived sockets can check
 `loop.socketReleaseLoad()` before scheduling more work. For a shared limit,
 call `tryAcquireSocketCredit` on the owning I/O loop before opening a

@@ -1,0 +1,2 @@
+nimTitle	socket_release	cps/private/socket_release.html	module cps/private/socket_release		0
+nim	releaseSocketFd	cps/private/socket_release.html#releaseSocketFd,EventLoop,SocketHandle,bool	proc releaseSocketFd(loop: EventLoop; fd: SocketHandle; deferRelease: bool)		9

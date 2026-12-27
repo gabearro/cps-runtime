@@ -104,6 +104,10 @@
   <li><a class="reference" href="#close%2CUdpSocket" title="close(sock: UdpSocket)">close(sock: UdpSocket)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">closeOn
+  <li><a class="reference" href="#closeOn%2CUdpSocket%2CEventLoop" title="closeOn(sock: UdpSocket; loop: EventLoop; deferRelease = false)">closeOn(sock: UdpSocket; loop: EventLoop; deferRelease = false)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">extractEndpoint
   <li><a class="reference" href="#extractEndpoint%2Cptr.SockAddr%2CSockLen" title="extractEndpoint(sa: ptr SockAddr; saLen: SockLen): (string, int)">extractEndpoint(sa: ptr SockAddr; saLen: SockLen): (string, int)</a></li>
 
@@ -213,7 +217,7 @@
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="streams.html">streams</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/socket_release.html">../private/socket_release</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="streams.html">streams</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -317,11 +321,23 @@
 </div>
 <div id="close-procs-all">
   <div id="close,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                              <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+                              <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Close the UDP socket.
+    Close the UDP socket synchronously.
+
+  </dd>
+</div>
+
+</div>
+<div id="closeOn-procs-all">
+  <div id="closeOn,UdpSocket,EventLoop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#closeOn%2CUdpSocket%2CEventLoop"><span class="Identifier">closeOn</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="udp.html#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">loop</span><span class="Other">:</span> <a href="../eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a><span class="Other">;</span> <span class="Identifier">deferRelease</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Close on the selector that owns the socket. Watches and pending I/O retire immediately. For ephemeral sockets on a macOS MT reactor, deferRelease permits the blocking pool to release the port later. Use the ordinary close before rebinding a port.
     
   </dd>
 </div>
@@ -590,7 +606,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:49 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:24:55 UTC</small>
       </div>
     </div>
   </div>

@@ -41,13 +41,15 @@ proc tryEnqueue*[T](q: var MpscRingQueue[T], value: var T): bool {.inline.} =
   while true:
     let slot = addr q.slots[pos and q.mask]
     let sequence = slot.sequence.load(moAcquire)
-    let difference = sequence - pos
+    # Compare generation distances modulo a machine word. The maximum
+    # number of active slots is much smaller than the signed half-range.
+    let difference = sequence -% pos
     if difference == 0:
       var expected = pos
-      if q.enqueuePos.compareExchange(expected, pos + 1,
+      if q.enqueuePos.compareExchange(expected, pos +% 1,
                                       moAcquireRelease, moRelaxed):
         slot.value = move(value)
-        slot.sequence.store(pos + 1, moRelease)
+        slot.sequence.store(pos +% 1, moRelease)
         return true
       pos = expected
     elif difference < 0:
@@ -59,17 +61,24 @@ proc tryDequeue*[T](q: var MpscRingQueue[T], value: var T): bool {.inline.} =
   ## Consume one item. This operation must only be called by the owning worker.
   let pos = q.dequeuePos
   let slot = addr q.slots[pos and q.mask]
-  if slot.sequence.load(moAcquire) != pos + 1:
+  if slot.sequence.load(moAcquire) != pos +% 1:
     return false
-  q.dequeuePos = pos + 1
+  q.dequeuePos = pos +% 1
   value = move(slot.value)
-  slot.sequence.store(pos + q.capacity, moRelease)
+  slot.sequence.store(pos +% q.capacity, moRelease)
   true
 
 proc isEmpty*[T](q: var MpscRingQueue[T]): bool {.inline.} =
   ## Return whether the next consumer-owned slot has not been published.
   let pos = q.dequeuePos
-  q.slots[pos and q.mask].sequence.load(moAcquire) != pos + 1
+  q.slots[pos and q.mask].sequence.load(moAcquire) != pos +% 1
+
+proc canPark*[T](q: var MpscRingQueue[T]): bool {.inline.} =
+  ## After announcing sleep, join the same modification order as the
+  ## producer reservation. A reserved but unpublished slot counts as work.
+  ## Only the consumer may call this, or a peer after all consumers stop.
+  var expected = q.dequeuePos
+  q.enqueuePos.compareExchange(expected, q.dequeuePos, moAcquireRelease, moRelaxed)
 
 proc deinitMpscRingQueue*[T](q: var MpscRingQueue[T]) =
   ## Drain and release queue storage after all producers have stopped.

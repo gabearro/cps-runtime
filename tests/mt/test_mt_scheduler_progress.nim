@@ -80,23 +80,28 @@ proc testStealProgress() =
     "the worker must check its reactor while stealing"
   echo "PASS: a stream of stolen tasks still yields to a sparse reactor"
 
-var ownersReady, sent, callbacks, localRuns: Atomic[int]
+var ownersReady, sent, callbacks, localRuns, fillers: Atomic[int]
+var ringsFull: Atomic[bool]
+
+proc fillInjection() {.gcsafe.} =
+  discard fillers.fetchAdd(1, moRelease)
 
 proc rendezvous() {.gcsafe.} =
   discard callbacks.fetchAdd(1, moAcquireRelease)
   waitFor callbacks.load(moAcquire) == 2
+  waitFor ringsFull.load(moAcquire)
 
 proc fillAndSend(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
     let sched {.cursor.} = cast[Scheduler](ctx)
-    # Fill this worker's 16 local slots and both injection ring slots.
+    # Fill this worker's 16 inline slots and grow the owner FIFO.
     for i in 0 ..< 18:
       doAssert sched.schedulePinned(worker, proc() {.gcsafe.} =
         discard localRuns.fetchAdd(1, moRelease))
     discard ownersReady.fetchAdd(1, moAcquireRelease)
     waitFor ownersReady.load(moAcquire) == 2
-    # Each worker invokes a callback from the other worker before draining
-    # either ring. Returning the closure must never wait for the other worker.
+    # Each worker invokes a callback from the other worker. Returning
+    # the closure must never wait for the other worker.
     doAssert sched.schedulePinned(1 - worker, rendezvous)
     discard sent.fetchAdd(1, moAcquireRelease)
     waitFor sent.load(moAcquire) == 2
@@ -106,7 +111,12 @@ proc testRemoteRelease() =
   let sched = newScheduler(rt, 2, maxGlobalQueue = 4, pinWorkers = false)
   for worker in 0..1:
     doAssert sched.schedulePinnedCall(worker, fillAndSend, cast[pointer](sched))
-  waitFor localRuns.load(moAcquire) == 36
+  waitFor callbacks.load(moAcquire) == 2
+  # Both workers are inside callbacks. Fill both two-slot injection
+  # shards using an external producer before either closure can return.
+  for i in 0 ..< 4: sched.schedule(fillInjection)
+  ringsFull.store(true, moRelease)
+  waitFor localRuns.load(moAcquire) == 36 and fillers.load(moAcquire) == 4
   sched.shutdownScheduler()
   echo "PASS: remote closure returns progress when both injection rings are full"
 

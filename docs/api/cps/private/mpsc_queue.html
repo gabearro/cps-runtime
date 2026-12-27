@@ -75,6 +75,14 @@
   <li><a class="reference" href="#allocNode%2CT" title="allocNode[T](val: var T): ptr MpscNode[T]">allocNode[T](val: var T): ptr MpscNode[T]</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">canDequeue
+  <li><a class="reference" href="#canDequeue%2CMpscQueue%5BT%5D" title="canDequeue[T](q: var MpscQueue[T]): bool">canDequeue[T](q: var MpscQueue[T]): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">canPark
+  <li><a class="reference" href="#canPark%2CMpscQueue%5BT%5D" title="canPark[T](q: var MpscQueue[T]): bool">canPark[T](q: var MpscQueue[T]): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">dequeue
   <li><a class="reference" href="#dequeue%2CMpscQueue%5BT%5D" title="dequeue[T](q: var MpscQueue[T]): ptr MpscNode[T]">dequeue[T](q: var MpscQueue[T]): ptr MpscNode[T]</a></li>
 
@@ -127,11 +135,10 @@
     
     <div id="tocRoot"></div>
     
-    <p class="module-desc"><p>Vyukov MPSC (Multi-Producer Single-Consumer) Lock-Free Queue</p>
-<p>Intrusive lock-free queue based on Dmitry Vyukov's algorithm. <a class="reference external" href="https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue">https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue</a></p>
-<p>Generic over payload type T. Multiple producers can enqueue concurrently (wait-free via atomic exchange on tail). A single consumer dequeues from head (no CAS needed).</p>
-<p>Nodes use the process heap and are freed after payload extraction. Owners of managed payloads must separately keep their storage alive. There is a brief window between the tail exchange and the next-link write where the consumer may see an incomplete link — it retries on next drain.</p>
-<p>Cache-line padding separates head (consumer) from tail (producers) to prevent false sharing.</p>
+    <p class="module-desc"><p>Intrusive multi-producer, single-consumer queue.</p>
+<p>Producers reserve their position with a single tail exchange and publish their link with a release store, as in Vyukov's MPSC queue. <a class="reference external" href="https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue">https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue</a></p>
+<p>Only the consumer may remove nodes. It keeps the oldest reachable node in stub.next. The sentinel is never appended behind a producer. A stalled producer can delay delivery but cannot reorder callbacks. Never move the initialized queue or enqueue a node twice.</p>
+<p>Nodes use the process heap. Their owners must preserve the lifetime and release affinity of managed payloads across the handoff.</p>
 </p>
     <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
@@ -189,12 +196,34 @@
 </div>
 
 </div>
+<div id="canDequeue-procs-all">
+  <div id="canDequeue,MpscQueue[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#canDequeue%2CMpscQueue%5BT%5D"><span class="Identifier">canDequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Owner-only hint between socket callbacks. A producer which already reserved the next link can still be writing into the first node. A worker must use canPark before sleeping. Use hasPending to include incomplete reservations when checking for outstanding work.
+
+  </dd>
+</div>
+
+</div>
+<div id="canPark-procs-all">
+  <div id="canPark,MpscQueue[T]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#canPark%2CMpscQueue%5BT%5D"><span class="Identifier">canPark</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Publish the preceding park announcement to the next producer exchange. Fail if a reservation already moved the tail, even before its link.
+
+  </dd>
+</div>
+
+</div>
 <div id="dequeue-procs-all">
   <div id="dequeue,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#dequeue%2CMpscQueue%5BT%5D"><span class="Identifier">dequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#dequeue%2CMpscQueue%5BT%5D"><span class="Identifier">dequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    Consumer: dequeue a node. Returns nil if empty or if the next link is not yet visible (producer still linking). Single-consumer only.
+    Return the original node only after no producer can still link it. Nil means empty or an outstanding link. The consumer may retry later.
     
   </dd>
 </div>
@@ -249,7 +278,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#hasPending%2CMpscQueue%5BT%5D"><span class="Identifier">hasPending</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    True when data is available or a producer is in-flight between tail exchange and link publication. Use this to avoid treating a transient <tt class="docutils literal"><span class="pre">dequeue() == nil</span></tt> as permanently empty.
+    Includes a producer that reserved a position but has yet to link it. Only a successful singleton detach can reset the tail to the stub.
     
   </dd>
 </div>
@@ -260,7 +289,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#initMpscQueue%2CMpscQueue%5BT%5D"><span class="Identifier">initMpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
     
-    Initialize the MPSC queue with the stub as both head and tail.
+    The queue must be at its final address before initialization.
     
   </dd>
 </div>
@@ -268,10 +297,10 @@
 </div>
 <div id="isEmpty-procs-all">
   <div id="isEmpty,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isEmpty%2CMpscQueue%5BT%5D"><span class="Identifier">isEmpty</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isEmpty%2CMpscQueue%5BT%5D"><span class="Identifier">isEmpty</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    Check if the queue appears empty. May briefly return true even when a producer has enqueued but not yet linked (conservative).
+    Advisory consumer probe. A first producer may still be linking.
     
   </dd>
 </div>
@@ -282,7 +311,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#isInitialized%2CMpscQueue%5BT%5D"><span class="Identifier">isInitialized</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
     
-    True after <tt class="docutils literal"><span class="pre">initMpscQueue</span></tt> has been called (head is non-nil).
+    May be called by a producer. Only the atomic tail is shared here.
     
   </dd>
 </div>
@@ -309,7 +338,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:08 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:04 UTC</small>
       </div>
     </div>
   </div>

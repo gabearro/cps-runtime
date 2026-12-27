@@ -56,6 +56,15 @@ proc runClosureTask*[T](task: var OwnedClosureTask, _: typedesc[T]) {.inline.} =
   task.env = nil
   cb()
 
+proc callBorrowedClosure*(task: var OwnedClosureTask) {.inline.} =
+  ## Invoke an unowned zero-argument closure without copying or releasing it.
+  ## Static callbacks have no environment parameter. Let the compiler select
+  ## the matching calling convention from the original, borrowed pair.
+  type Callback = proc() {.closure, gcsafe.}
+  static: doAssert sizeof(Callback) == sizeof(OwnedClosureTask)
+  let cb = cast[ptr Callback](addr task)
+  cb[]()
+
 proc releaseClosureTask*[T](task: var OwnedClosureTask,
                             _: typedesc[T]) {.inline.} =
   ## Release a closure without invoking it, on its original owner worker.

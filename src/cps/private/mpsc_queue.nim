@@ -1,19 +1,16 @@
-## Vyukov MPSC (Multi-Producer Single-Consumer) Lock-Free Queue
+## Intrusive multi-producer, single-consumer queue.
 ##
-## Intrusive lock-free queue based on Dmitry Vyukov's algorithm.
+## Producers reserve their position with a single tail exchange and
+## publish their link with a release store, as in Vyukov's MPSC queue.
 ## https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue
 ##
-## Generic over payload type T. Multiple producers can enqueue concurrently
-## (wait-free via atomic exchange on tail). A single consumer dequeues from
-## head (no CAS needed).
+## Only the consumer may remove nodes. It keeps the oldest reachable
+## node in stub.next. The sentinel is never appended behind a producer.
+## A stalled producer can delay delivery but cannot reorder callbacks.
+## Never move the initialized queue or enqueue a node twice.
 ##
-## Nodes use the process heap and are freed after payload extraction.
-## Owners of managed payloads must separately keep their storage alive.
-## There is a brief window between the tail exchange and the next-link write
-## where the consumer may see an incomplete link — it retries on next drain.
-##
-## Cache-line padding separates head (consumer) from tail (producers) to
-## prevent false sharing.
+## Nodes use the process heap. Their owners must preserve the lifetime
+## and release affinity of managed payloads across the handoff.
 
 import std/atomics
 
@@ -27,11 +24,8 @@ type
     payload*: T
 
   MpscQueue*[T] = object
-    head: ptr MpscNode[T]                      ## consumer reads from here
-    headPad {.align(CacheLineBytes).}: array[CacheLineBytes - sizeof(pointer), byte]
-    tail: Atomic[pointer]                       ## producers exchange here
-    tailPad {.align(CacheLineBytes).}: array[CacheLineBytes - sizeof(Atomic[pointer]), byte]
-    stub: MpscNode[T]                           ## sentinel node
+    stub: MpscNode[T]
+    tail {.align(CacheLineBytes).}: Atomic[pointer]
 
 # -- Private atomic helpers (reduce cast noise) --
 
@@ -53,14 +47,13 @@ proc exchangeTail[T](q: var MpscQueue[T], node: ptr MpscNode[T]): ptr MpscNode[T
 # -- Public API --
 
 proc initMpscQueue*[T](q: var MpscQueue[T]) =
-  ## Initialize the MPSC queue with the stub as both head and tail.
-  q.stub.next.store(nil, moRelaxed)
-  q.head = addr q.stub
+  ## The queue must be at its final address before initialization.
+  clearNext(addr q.stub)
   q.tail.store(cast[pointer](addr q.stub), moRelaxed)
 
 proc isInitialized*[T](q: var MpscQueue[T]): bool {.inline.} =
-  ## True after ``initMpscQueue`` has been called (head is non-nil).
-  q.head != nil
+  ## May be called by a producer. Only the atomic tail is shared here.
+  q.tail.load(moRelaxed) != nil
 
 proc enqueue*[T](q: var MpscQueue[T], node: ptr MpscNode[T]) =
   ## Producer: enqueue a node. Lock-free, wait-free for producers.
@@ -68,45 +61,59 @@ proc enqueue*[T](q: var MpscQueue[T], node: ptr MpscNode[T]) =
   let prev = exchangeTail(q, node)
   storeNext(prev, node)
 
-proc dequeue*[T](q: var MpscQueue[T]): ptr MpscNode[T] =
-  ## Consumer: dequeue a node. Returns nil if empty or if the next link
-  ## is not yet visible (producer still linking). Single-consumer only.
-  var head = q.head
-  var next = loadNext(head)
-  # Skip the stub node
-  if head == addr q.stub:
-    if next == nil:
-      return nil
-    q.head = next
-    head = next
-    next = loadNext(head)
-  if next != nil:
-    q.head = next
+proc detachLast[T](q: var MpscQueue[T], head: ptr MpscNode[T]): ptr MpscNode[T] {.noinline.} =
+  # The consumer cannot detach a node still needed by a producer.
+  # Avoid writing the tail at all while a successor is being linked.
+  if loadTail(q) != head: return nil
+  # Clear the slot before a producer can acquire the sentinel. On
+  # success a new producer can link immediately, even before our return.
+  clearNext(addr q.stub)
+  var expected = cast[pointer](head)
+  if q.tail.compareExchange(expected, cast[pointer](addr q.stub),
+                            moAcquireRelease, moRelaxed):
     return head
-  # head.next is nil — either empty or producer hasn't linked yet
-  if head != loadTail(q):
-    return nil  # producer enqueued but hasn't linked next yet; retry later
-  # Queue is truly empty — re-insert stub to restart
-  enqueue(q, addr q.stub)
-  next = loadNext(head)
-  if next != nil:
-    q.head = next
-    return head
-  return nil
+  # A producer reserved a successor. Only this consumer can reset the
+  # tail to the sentinel, so restoring the first link is still safe.
+  let following = loadNext(head)
+  if following == nil:
+    storeNext(addr q.stub, head)
+    return nil
+  storeNext(addr q.stub, following)
+  return head
 
-proc isEmpty*[T](q: var MpscQueue[T]): bool =
-  ## Check if the queue appears empty. May briefly return true even when
-  ## a producer has enqueued but not yet linked (conservative).
-  let head = q.head
-  if head == addr q.stub:
-    return loadNext(head) == nil
-  false
+proc dequeue*[T](q: var MpscQueue[T]): ptr MpscNode[T] {.inline.} =
+  ## Return the original node only after no producer can still link it.
+  ## Nil means empty or an outstanding link. The consumer may retry later.
+  let head = loadNext(addr q.stub)
+  if head == nil: return nil
+  let following = loadNext(head)
+  if following == nil: return detachLast(q, head)
+  storeNext(addr q.stub, following)
+  return head
+
+proc isEmpty*[T](q: var MpscQueue[T]): bool {.inline.} =
+  ## Advisory consumer probe. A first producer may still be linking.
+  loadNext(addr q.stub) == nil
+
+proc canDequeue*[T](q: var MpscQueue[T]): bool {.inline.} =
+  ## Owner-only hint between socket callbacks. A producer which already
+  ## reserved the next link can still be writing into the first node.
+  ## A worker must use canPark before sleeping. Use hasPending to
+  ## include incomplete reservations when checking for outstanding work.
+  let head = loadNext(addr q.stub)
+  head != nil and (loadNext(head) != nil or loadTail(q) == head)
+
+proc canPark*[T](q: var MpscQueue[T]): bool {.inline.} =
+  ## Publish the preceding park announcement to the next producer exchange.
+  ## Fail if a reservation already moved the tail, even before its link.
+  let sentinel = cast[pointer](addr q.stub)
+  var expected = sentinel
+  q.tail.compareExchange(expected, sentinel, moAcquireRelease, moRelaxed)
 
 proc hasPending*[T](q: var MpscQueue[T]): bool {.inline.} =
-  ## True when data is available or a producer is in-flight between tail
-  ## exchange and link publication. Use this to avoid treating a transient
-  ## ``dequeue() == nil`` as permanently empty.
-  not q.isEmpty() or q.head != loadTail(q)
+  ## Includes a producer that reserved a position but has yet to link it.
+  ## Only a successful singleton detach can reset the tail to the stub.
+  loadTail(q) != addr q.stub
 
 # Producers may exit before the receiver drains the queue. As with the
 # runtime's callback nodes, use storage independent of thread allocators.

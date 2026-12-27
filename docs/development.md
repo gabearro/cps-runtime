@@ -71,12 +71,23 @@ regular ARC and ORC, with AtomicARC available for application-managed sharing.
 
 ## Scheduling under load
 
+A worker checks its pinned inbox, local callbacks and continuations,
+stealable CPU jobs and external injection queue in rotation. It gives
+each source up to four consecutive turns while several are ready. Empty
+sources cost no turns. A local callback that schedules more work cannot
+monopolize the next pass. Workers check for pending submissions after
+announcing that they intend to park, including work reserved by a
+producer that has yet to publish its queue entry.
+
 Worker reactors give posted callbacks, the ready queue, timers and
 socket events a turn under sustained load. A worker processes up to
 64 posted callbacks, ready callbacks or due timers per batch. A selector
 batch holds up to 32 events. Each batch also has a soft time budget of
-150 µs, checked every two items. The scheduler checks elapsed time every
-eight tasks so a long chain of callbacks can yield to I/O early.
+150 µs. During an I/O batch, the loop can yield between socket callbacks
+when a timer becomes due or the tick still has an unused turn for posted
+or ready work. A nested poll uses its own clock sample. The scheduler
+checks elapsed time every eight tasks by default, including stolen jobs,
+so a long chain of callbacks can yield to I/O early.
 A running callback always runs to its next yield or return. Put blocking
 work in the blocking pool.
 
@@ -236,12 +247,17 @@ the unread data and remains valid after buffer compaction.
 
 ## Cross-thread message ownership
 
-Scheduler messages are exactly two pointers and move-only. Resumed
-continuations enter the bounded injection ring of their owner worker because an
-awaited future can still alias that continuation. Worker-created closure tasks
-may enter the Chase-Lev stealing deque, but the thief does not own the closure
-environment: it invokes the raw pair and returns a release marker to the source
-worker. Pinned callbacks follow the same rule.
+A scheduler task moves as a pair of pointers. A worker puts its own
+continuations and callbacks pinned to itself in one FIFO. Its first 16
+entries fit inline. When it grows, older entries keep their position.
+The owner releases spill buffers larger than 16 KiB before parking.
+Submissions from outside the scheduler use bounded injection rings.
+
+An awaited future can still alias a resumed continuation, so the owner keeps
+that work local. A worker can put independent CPU jobs on its Chase-Lev
+deque. Under ARC and ORC, a worker that steals one borrows the closure
+environment and sends a release marker back to the source worker.
+Callbacks pinned to another worker also return their captures to the owner.
 
 A remotely invoked callback borrows its original captures until it returns.
 When it completes, fails or cancels an owner-local future in those captures,

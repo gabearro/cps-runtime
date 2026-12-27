@@ -15,6 +15,8 @@ import ./runtime
 from ./runtime {.all.} as waitRuntime import
   withRunCpsWait, watchSignal, withdrawSignal
 import ./private/mpsc_queue
+when not compileOption("gc", "atomicArc"):
+  from ./private/cross_thread_closure import callBorrowedClosure
 import ./private/frame_wait
 import ./private/turn_budget
 import ./private/platform
@@ -891,9 +893,8 @@ proc drainQueuedPosts(loop: EventLoop, limited: bool): bool =
         continue
       when not compileOption("gc", "atomicArc"):
         if posted.postedOnOtherWorker or posted.returnRoute.release != nil:
-          type RawClosureCall = proc(env: pointer) {.nimcall, gcsafe.}
           try:
-            cast[RawClosureCall](posted.task.fn)(posted.task.env)
+            callBorrowedClosure(posted.task)
             inc drained
           except CatchableError:
             loop.recordCallbackError()
@@ -978,7 +979,7 @@ func waitMillis(ns: int64): int {.inline.} =
   if ns <= 0: int(ns)
   else: int(1 + (ns - 1) div 1_000_000)
 
-proc processIo(loop: EventLoop, timeoutNs: int64, limited, canFire: bool): int {.warning[ProveInit]: off.} =
+proc processIo(loop: EventLoop, timeoutNs: int64, limited, canFire, canPost, canRun: bool): int {.warning[ProveInit]: off.} =
   ## Process I/O events, returning the number of events processed.
   ## Suppress a known ioselectors_kqueue `ProveInit` false-positive from
   ## `getData` template instantiation (tracked upstream in Nim stdlib).
@@ -1033,19 +1034,26 @@ proc processIo(loop: EventLoop, timeoutNs: int64, limited, canFire: bool): int {
     if limited and eventCount > 1:
       let stamp = loop.rearmStamp
       loop.rearmStamp = 0
-      if i > 0 and stamp != 0:
-        # A driver sampled the clock while renewing its deadline. Yield
-        # immediately to a due timer if this turn still has a timer batch.
-        endTurn = stamp - started >= ReactorSliceNs or
-          (canFire and loop.timers.len > 0 and loop.timers[0].deadline.ticks <= stamp)
+      if i > 0 and (stamp != 0 or (canFire and loop.timers.len > 0)):
+        # Reuse a freshly sampled deadline only in this invocation. Every
+        # other callback may also have made a timer due during its turn.
+        let now = if stamp != 0: stamp else: getMonoTime().ticks
+        endTurn = now - started >= ReactorSliceNs or
+          (canFire and loop.timers.len > 0 and loop.timers[0].deadline.ticks <= now)
       else:
         endTurn = endBatch(i, started)
-    if endTurn and batch == loop.ioBatch:
-      # Other work gets a turn even when an inexpensive batch is
-      # immediately followed by slow callbacks. A recursive poll has its
-      # own generation, so never overwrite a suffix it may have saved.
-      loop.pendingEvents = eventCount - i
-      for j in i ..< eventCount: loop.readyEvents[j - i] = ioEvents[j]
+      # A worker grants each queue one batch per tick. Yield promptly
+      # only to work that this tick can actually take.
+      if not endTurn and i > 0:
+        endTurn = (canRun and loop.readyQueue.len > 0) or
+          (canPost and loop.crossThreadQueue.canDequeue())
+    if endTurn:
+      # Preserve an outer suffix only while its generation is current.
+      # A nested poll may already own the saved events. Still-ready
+      # descriptors reappear on the next level-triggered poll.
+      if batch == loop.ioBatch:
+        loop.pendingEvents = eventCount - i
+        for j in i ..< eventCount: loop.readyEvents[j - i] = ioEvents[j]
       break
     let fd = ioEvents[i].fd
     # A previous callback may have replaced this wait or closed the fd.
@@ -1110,6 +1118,9 @@ proc tickImpl(loop: EventLoop, nonBlocking: bool): bool =
   if loop.ownerRuntime != nil and loop.ownerRuntime != prevRt:
     setCurrentRuntime(loop.ownerRuntime)
   defer:
+    # A nested poll can rearm its own read. Its timestamp predates
+    # the remaining work of the parent callback.
+    loop.rearmStamp = 0
     if loop.ownerRuntime != nil and loop.ownerRuntime != prevRt:
       setCurrentRuntime(prevRt)
 
@@ -1158,7 +1169,8 @@ proc tickImpl(loop: EventLoop, nonBlocking: bool): bool =
     if tracksExternalWait:
       runCpsWaitEnter(loop.ownerRuntime)
     try:
-      ioEventsThisTick = loop.processIo(timeoutNs, worker, firedTimers == 0)
+      ioEventsThisTick = loop.processIo(timeoutNs, worker, firedTimers == 0,
+                                           not ranPosts, not hadReady)
     finally:
       if tracksExternalWait:
         runCpsWaitLeave(loop.ownerRuntime)

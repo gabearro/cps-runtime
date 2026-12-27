@@ -89,6 +89,10 @@
   <li><a class="reference" href="#submitRawJob%2CThreadPool%2Cpointer" title="submitRawJob(pool: ThreadPool; job: pointer): bool">submitRawJob(pool: ThreadPool; job: pointer): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">trySubmitRawJob
+  <li><a class="reference" href="#trySubmitRawJob%2CThreadPool%2Cpointer" title="trySubmitRawJob(pool: ThreadPool; job: pointer): bool">trySubmitRawJob(pool: ThreadPool; job: pointer): bool</a></li>
+
+</ul>
 
     </ul>
   </details>
@@ -199,6 +203,18 @@
 </div>
 
 </div>
+<div id="trySubmitRawJob-procs-all">
+  <div id="trySubmitRawJob,ThreadPool,pointer">
+  <dt><pre><span class="Keyword">proc</span> <a href="#trySubmitRawJob%2CThreadPool%2Cpointer"><span class="Identifier">trySubmitRawJob</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="threadpool.html#ThreadPool"><span class="Identifier">ThreadPool</span></a><span class="Other">;</span> <span class="Identifier">job</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    As submitRawJob, but retain ownership and return false on a full queue.
+
+  </dd>
+</div>
+
+</div>
 
   </dl>
 </div>
@@ -209,7 +225,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-08-31 17:32:46 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:01 UTC</small>
       </div>
     </div>
   </div>

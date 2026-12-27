@@ -34,14 +34,17 @@ doAssert workerThread != reactorThread,
 loop.shutdownMtRuntime()
 echo "PASS: MT continuation executes on a scheduler worker"
 
-# An owner can fill its injection shard while it is publishing a batch. None
-# of the resumed frames should run inside that publication, even on overflow.
+# Submit more frames than the injection shard and inline FIFO can hold.
+# Resumes must stay deferred and keep their original publication order.
+type LabelledFrame = ref object of Continuation
+  label: int
 var publishing, published, reentered: Atomic[bool]
 var resumeCount: Atomic[int]
 
 proc observeResume(c: sink Continuation): Continuation =
   if publishing.load(moAcquire): reentered.store(true, moRelease)
-  discard resumeCount.fetchAdd(1, moAcquireRelease)
+  let expected = resumeCount.fetchAdd(1, moAcquireRelease)
+  doAssert LabelledFrame(c).label == expected
   halt(c)
 
 proc publishBatch(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
@@ -49,7 +52,7 @@ proc publishBatch(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
     let scheduler {.cursor.} = cast[Scheduler](ctx)
     publishing.store(true, moRelease)
     for i in 0 ..< 20:
-      scheduler.scheduleContinuation(Continuation.newContinuation(observeResume))
+      scheduler.scheduleContinuation(LabelledFrame(fn: observeResume, state: csRunning, label: i))
     publishing.store(false, moRelease)
     published.store(true, moRelease)
 

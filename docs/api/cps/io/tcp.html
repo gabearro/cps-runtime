@@ -64,7 +64,8 @@
 <li><a class="reference" href="#TcpListener" title="TcpListener = ref object
   fd*: SocketHandle
   closed*: bool">TcpListener</a></li>
-<li><a class="reference" href="#TcpStream" title="TcpStream = ref object of SocketStream">TcpStream</a></li>
+<li><a class="reference" href="#TcpStream" title="TcpStream = ref object of SocketStream
+  when defined(macosx):">TcpStream</a></li>
 
     </ul>
   </details>
@@ -89,6 +90,10 @@
 </ul>
 <ul class="simple nested-toc-section">closeImmediately
   <li><a class="reference" href="#closeImmediately%2CTcpStream" title="closeImmediately(ts: TcpStream)">closeImmediately(ts: TcpStream)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">defersSocketRelease
+  <li><a class="reference" href="#defersSocketRelease%2CTcpStream" title="defersSocketRelease(s: TcpStream): bool">defersSocketRelease(s: TcpStream): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">driveReadableFrame
@@ -123,12 +128,24 @@
     TcpStream]">tcpConnect(host: string; port: int; domain: Domain = AF_INET;
            resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[
     TcpStream]</a></li>
+<li><a class="reference" href="#tcpConnect%2Cstring%2Cint%2CDomain%2CPositive%2Cbool" title="tcpConnect(host: string; port: int; domain: Domain = AF_INET;
+           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;
+           deferRelease: bool): CpsFuture[TcpStream]">tcpConnect(host: string; port: int; domain: Domain = AF_INET;
+           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;
+           deferRelease: bool): CpsFuture[TcpStream]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">tcpConnectIp
   <li><a class="reference" href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cproc%28SocketHandle%29" title="tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;
              configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[
     TcpStream]">tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;
+             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[
+    TcpStream]</a></li>
+<li><a class="reference" href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cbool%2Cproc%28SocketHandle%29" title="tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;
+             deferRelease: bool;
+             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[
+    TcpStream]">tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;
+             deferRelease: bool;
              configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[
     TcpStream]</a></li>
 
@@ -173,7 +190,7 @@
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="../private/turn_budget.html">../private/turn_budget</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="dns.html">dns</a>, <a class="reference external" href="timeouts.html">timeouts</a>, <a class="reference external" href="udp.html">udp</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="../private/socket_release.html">../private/socket_release</a>, <a class="reference external" href="../private/turn_budget.html">../private/turn_budget</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="dns.html">dns</a>, <a class="reference external" href="timeouts.html">timeouts</a>, <a class="reference external" href="udp.html">udp</a>
   </dl>
 </div>
 <div class="section" id="7">
@@ -214,7 +231,8 @@
   </dd>
 </div>
 <div id="TcpStream">
-  <dt><pre><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../private/socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a></pre></dt>
+  <dt><pre><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../private/socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a>
+  <span class="Keyword">when</span> <span class="Identifier">defined</span><span class="Other">(</span><span class="Identifier">macosx</span><span class="Other">)</span><span class="Other">:</span></pre></dt>
   <dd>
     
     
@@ -276,6 +294,18 @@
     <p>Close a TCP stream without half-close/drain processing.</p>
 <p>This is appropriate when a protocol implementation has consumed the complete inbound message and has already queued its complete response. Generic <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> remains graceful for protocols such as IRC where unread peer data could otherwise turn the close into a reset.</p>
 
+
+  </dd>
+</div>
+
+</div>
+<div id="defersSocketRelease-procs-all">
+  <div id="defersSocketRelease,TcpStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#defersSocketRelease%2CTcpStream"><span class="Identifier">defersSocketRelease</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    True if the caller permitted deferred release of this ephemeral TCP fd.
     
   </dd>
 </div>
@@ -364,7 +394,19 @@
                  <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Connect to a remote host:port asynchronously. Resolves the hostname via the async DNS resolver (with caching), then connects to the IP. Each address returned by DNS gets up to <tt class="docutils literal"><span class="pre"><span class="Identifier">resolvedAddressTimeoutMs</span></span></tt> before the next address is tried. Literal IPs skip this retry policy. Use an outer deadline to limit DNS and all connection attempts together.
+    Resolve and dial with a timeout per resolved address. The final descriptor release is synchronous.
+
+  </dd>
+</div>
+<div id="tcpConnect,string,int,Domain,Positive,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnect%2Cstring%2Cint%2CDomain%2CPositive%2Cbool"><span class="Identifier">tcpConnect</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
+    <span class="Identifier">resolvedAddressTimeoutMs</span><span class="Other">:</span> <span class="Identifier">Positive</span> <span class="Other">=</span> <span class="Identifier">TcpConnectPerAddressTimeoutMs</span><span class="Other">;</span>
+                <span class="Identifier">deferRelease</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Connect to a remote host:port asynchronously. Resolves the hostname via the async DNS resolver (with caching), then connects to the IP. Each address returned by DNS gets up to <tt class="docutils literal"><span class="pre"><span class="Identifier">resolvedAddressTimeoutMs</span></span></tt> before the next address is tried. Literal IPs skip this retry policy. Use an outer deadline to limit DNS and all connection attempts together. deferRelease has the same ephemeral-port semantics as tcpConnectIp.
     
   </dd>
 </div>
@@ -374,11 +416,23 @@
   <div id="tcpConnectIp,string,int,Domain,proc(SocketHandle)">
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cproc%28SocketHandle%29"><span class="Identifier">tcpConnectIp</span></a><span class="Other">(</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
                   <span class="Identifier">configureSocket</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Connect to a pre-resolved IP:port asynchronously. Returns a TcpStream. Use this when you already have the IP address and want to skip DNS. An optional source binding runs before connect(). A failed binding closes the new socket and fails this dial without sending a SYN.
+    Dial a numeric address, optionally configuring the socket before connect. The final descriptor release is synchronous.
+
+  </dd>
+</div>
+<div id="tcpConnectIp,string,int,Domain,bool,proc(SocketHandle)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cbool%2Cproc%28SocketHandle%29"><span class="Identifier">tcpConnectIp</span></a><span class="Other">(</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
+                  <span class="Identifier">deferRelease</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span>
+                  <span class="Identifier">configureSocket</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
+    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Connect to a pre-resolved IP:port asynchronously. Returns a TcpStream. Use this when you already have the IP address and want to skip DNS. An optional source binding runs before connect(). A failed binding closes the new socket and fails this dial without sending a SYN. For ephemeral ports, deferRelease lets the macOS worker pool retire the final fd after a failed attempt or graceful stream close. Explicit closeImmediately and all ordinary calls stay synchronous.
     
   </dd>
 </div>
@@ -446,7 +500,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:44 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:24:54 UTC</small>
       </div>
     </div>
   </div>
