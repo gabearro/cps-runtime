@@ -27,7 +27,7 @@ check batch ReadyBatch Renewals
 check deep FiniteService Service
 check fair Fair ServiceBound BatchBound ClassWindows
 check park WakeIdeal WakeControl
-check placement PausedOwner IdleHandoff IdleBatch
+check placement PausedOwner IdleHandoff IdleBatch IdleLease
 check publication Published
 check resume Resume Counterexample Observers Shutdown
 check round ClientService Repeated Compare
@@ -50,6 +50,7 @@ import WakeControl
 import PausedOwner
 import IdleHandoff
 import IdleBatch
+import IdleLease
 import Published
 import Counterexample
 import Chronology
@@ -115,6 +116,21 @@ import Progress
 #print axioms IdleBatch.exclusive
 #print axioms IdleBatch.bounds
 #print axioms IdleBatch.coverage
+#print axioms IdleLease.accounting
+#print axioms IdleLease.exclusive
+#print axioms IdleLease.held
+#print axioms IdleLease.eligibility
+#print axioms IdleLease.stale_return
+#print axioms IdleLease.wrong_peer
+#print axioms IdleLease.deferred_close
+#print axioms IdleLease.fallback
+#print axioms IdleLease.repeated_return
+#print axioms IdleLease.no_replay
+#print axioms IdleLease.owner_only_stall
+#print axioms IdleLease.peer_reoffer
+#print axioms IdleLease.reoffer_bound
+#print axioms IdleLease.coalesced
+#print axioms IdleLease.repair_during_lease
 #print axioms Published.attains
 #print axioms Published.published_progress
 #print axioms Resume.simulation

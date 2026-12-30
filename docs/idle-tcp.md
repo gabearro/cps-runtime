@@ -17,9 +17,10 @@ Transfer is opt-in and requires POSIX.
 
 Each enrolled socket uses a shared slot and promotes its waiting task to
 shared completion state. The original owner and a helper compete for one
-version of the wait. A successful transfer needs a spare descriptor and
-starts a fresh handler. This can add significant setup work if connections
-move frequently. Measure your own workloads before enabling it.
+version of the wait. A permanent transfer needs a spare descriptor and
+starts a fresh handler. An execution lease keeps the original descriptor
+and lets a helper work on it temporarily. Measure the costs of auxiliary
+notifications, ownership checks and handler setup on your workload.
 
 ## Sharing on readiness
 
@@ -79,6 +80,56 @@ including workers that only offer sockets. A zero budget performs only
 local cleanup. Repeat on later turns to drain a backlog. A sleeping
 owner cannot rely on its original read callback when a peer has already
 consumed the bytes.
+
+## Execution leases
+
+On Linux with native epoll, use `newLeaseTcpGroup(workers, slotsPerWorker)`
+in place of `newReadyTcpGroup` to lend execution to a peer. This mode is
+experimental. Install `watchReadyTcp` on every worker before enrolling
+any stream. The watch delivers revocation even when the worker cannot
+accept more clients. An unwatched helper cannot receive a lease.
+
+For each socket accepted normally, enroll it and run its usual local
+handler. The worker's `accept` callback receives a temporary `TcpStream`
+view for a successful peer claim. Keep the view and all its callbacks
+on that helper. Use the helper's parser and application state. Neither
+the original task nor any of its managed objects moves between reactors,
+including with AtomicARC. Never close the borrowed descriptor directly,
+replace its registration, or enroll the view again.
+
+Keep the issuing event loop bound for the entire operation. A nested
+runtime on the same thread can have a different selector. Lease checks,
+cancellation registration, return and close reject a different bound
+loop. These checks do not make a view safe to pass across threads.
+
+* If the handler finishes inline, check `client.leaseStopped()` before
+  sending output. Call `client.returnLease()` only at an empty message
+  boundary after every write has completed. The view then stays closed.
+  A subsequent message can reach a helper while the owner is still paused.
+* If parsing, application work or a write suspends, keep the view on
+  this helper until service finishes. Install a local cancellation hook
+  with `client.setLeaseCancellation`. It can run during registration
+  if cancellation has already arrived. Keep any borrowed buffers alive
+  until the underlying operation settles. Do not retain request data
+  in an unowned pointer across callbacks.
+* To end the connection, call `client.close()` or
+  `client.closeImmediately()` instead of returning the lease. A stopped
+  owner or helper revokes any active loans. The last participant releases
+  the descriptor after both reactors remove their interests.
+
+The primary read watch remains on the owner. If a selected read fires
+during a lease, the owner defers and restores its own interest after
+the helper finishes. A delayed notification must still have current
+input before it can enter the handler. An idle deadline stops applying
+when the helper claims the message. Returning the lease renews it.
+The helper is responsible for any timeouts inside the message.
+
+A helper discovers input through the auxiliary queue. It cannot run the
+owner's pending callbacks. Owner cleanup, application cancellation that
+has not reached the helper, and recovery after an unsuccessful rearm
+can all require another owner turn. Backpressure can still require a
+separate write descriptor. See the [slot model and tests](../verification/placement/IdleLease.md)
+for the progress assumptions.
 
 ## Periodic compatibility API
 

@@ -13,6 +13,7 @@ import ./runtime
 from ./runtime {.all.} as awaitRuntime import AwaitStatus, inspectAwait, copyAwaitValue
 import ./private/frame_wait
 import ./private/failure_context
+import ./private/worker_caches
 
 ## Expand the CPS future mode operation for the current transform.
 template cpsFutureMode*(mode: untyped) {.pragma.}
@@ -90,8 +91,10 @@ proc storeFrame[T: Continuation](frame: sink Continuation) =
         of fcRegistered: discard
         of fcReleased: return
         of fcUnused:
+          if not tryRegisterThreadCache(dropFrames):
+            frameCleanup = fcReleased
+            return
           frameCleanup = fcRegistered
-          onThreadDestruction(dropFrames)
       var i = int(frameSlot[T]())
       if freeFrames[i] != nil:
         # Recursion may have returned a different cell of this type.

@@ -17,6 +17,7 @@ import ../private/mpsc_ring
 import ../private/xorshift
 import ../private/turn_budget
 import ../private/atomic_parker
+import ../private/worker_caches
 import ../private/cross_thread_closure
 when defined(linux):
   import ../private/platform
@@ -690,6 +691,8 @@ proc drainReactor(s: ptr SchedulerObj, ws: ptr WorkerState, id: int,
   seekPeer
 
 proc workerMain(arg: WorkerArg) {.thread.} =
+  beginWorkerCaches()
+  defer: endWorkerCaches()
   let s = arg.scheduler
   let myIdx = arg.idx
   workerIdx = myIdx

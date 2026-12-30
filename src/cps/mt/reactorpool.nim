@@ -16,6 +16,7 @@
 
 import std/[atomics, cpuinfo]
 import ../private/atomic_parker
+import ../private/worker_caches
 import ../runtime
 import ../eventloop
 import ../private/platform
@@ -96,6 +97,8 @@ proc runReactor(arg: ReactorThreadArg) {.gcsafe.} =
       runtimeOwner = nil
 
 proc reactorMain(arg: ReactorThreadArg) {.thread.} =
+  beginWorkerCaches()
+  defer: endWorkerCaches()
   when compileOption("gc", "orc"):
     # Release the thread-local cycle root table after the shard's last
     # callback and its owning runtime have left scope, even on failed setup.

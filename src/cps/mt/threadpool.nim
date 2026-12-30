@@ -7,6 +7,7 @@
 import std/[cpuinfo, atomics, sysatomics]
 import ../private/mpmc_ring
 import ../private/atomic_parker
+import ../private/worker_caches
 import ../private/cross_thread_closure
 when defined(linux):
   import ../private/platform
@@ -45,6 +46,8 @@ proc runPoolTask(task: var OwnedClosureTask) {.inline.} =
   job.run(cast[pointer](job))
 
 proc workerMain(arg: WorkerArg) {.thread.} =
+  beginWorkerCaches()
+  defer: endWorkerCaches()
   if arg.setup != nil:
     arg.setup(arg.setupCtx)
   let s = arg.state

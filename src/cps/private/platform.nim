@@ -16,6 +16,8 @@
 ## importers. On Windows, equivalent symbols are provided directly.
 
 import std/[nativesockets, os, strutils]
+from ./worker_caches import tryRegisterThreadCache
+export tryRegisterThreadCache
 
 when defined(posix):
   import std/posix
@@ -144,6 +146,19 @@ proc waitForIo*(err: OSErrorCode): bool {.inline.} =
   ## Once the immediate retry budget is exhausted the level-triggered
   ## selector will report the still-readable or still-writable socket.
   err.isWouldBlock() or err.isInterrupted()
+
+proc prepareTcpClose*(fd: SocketHandle) =
+  ## Half-close after all writers stop. Drain a bounded amount of unread
+  ## input so a reset on close does not discard the final response.
+  when defined(posix):
+    discard shutdown(fd, SHUT_WR)
+  else:
+    const WindowsShutdownWrite = 1.cint
+    discard shutdown(fd, WindowsShutdownWrite)
+  var drainBuf: array[4096, byte]
+  for i in 0 ..< 16:
+    if recv(fd, addr drainBuf[0], 4096.cint, 0'i32) <= 0:
+      break
 
 when defined(posix):
   when defined(linux) or defined(macosx):

@@ -82,6 +82,26 @@ reads, writes started before and after the offer, cancellation before and
 after transfer, deadline expiry, capacity exhaustion and bidirectional
 traffic after descriptor retirement.
 
+### Temporary execution on a peer
+
+[IdleLease](placement/IdleLease.lean) keeps the primary socket on the
+original worker. A peer can serve it for one lease at a time. Returning
+the lease must make the next offer available without requiring an
+owner turn. The [mapping and counterexample](placement/IdleLease.md)
+explain why an owner-only return queue can strand a second message.
+The model checks exclusive grants, rejection of consumed versions and
+deferred disposal. Its service bound assumes a fair ready queue, spare
+worker turns and completion of callbacks. Linux scheduling, native
+descriptor operations and managed object lifetimes are outside the model.
+
+The native regressions cover [two competing helpers and stale input](../tests/mt/test_mt_idle_lease.nim),
+[foreign cancellation](../tests/mt/test_mt_idle_lease_cancel.nim),
+[close ordering](../tests/mt/test_mt_idle_lease_close.nim),
+[idle deadline renewal](../tests/mt/test_mt_idle_lease_deadline.nim),
+[failed and interrupted hint renewal](../tests/mt/test_mt_idle_lease_hint.nim),
+[descriptor and slot reuse](../tests/mt/test_mt_idle_lease_lifetime.nim)
+and [pending writes](../tests/mt/test_mt_idle_lease_write.nim).
+
 ## From a class to a job
 
 [ServiceBound](fair/ServiceBound.lean) connects two kinds of progress. Suppose a class gets a productive grant at least once every b grants when continuously eligible. Count r eligible jobs through a particular job in that class. A later arrival cannot add to this count. Each grant to the class reduces it while the target is owed, and older jobs may withdraw. Then service is complete within b × r grants. No FIFO representation is required. A policy which repeatedly serves newer jobs can give the class every grant and still fail the job bound.

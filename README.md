@@ -141,11 +141,13 @@ for immediate port reuse.
 On POSIX, services with interchangeable workers can opt into
 [idle TCP handoff](docs/idle-tcp.md). On Linux with native epoll, a worker
 about to sleep can watch for peer input alongside its own I/O. Readiness
-and available capacity drive sharing without a timer. The peer starts a
-fresh handler only at an explicit message boundary. Active requests,
-pending writes and suspended continuations stay on the original worker.
-The periodic API remains available for compatibility. Both are off by
-default and require a protocol that can restart between messages.
+and available capacity drive sharing without a timer. A service can
+transfer a connection at an explicit message boundary or lend execution
+to a peer through an [exclusive lease](docs/idle-tcp.md#execution-leases).
+A lease keeps the primary registration and descriptor on the owner.
+The worker that starts a request keeps it through suspension and pending
+writes. The periodic API remains available for compatibility. Sharing is
+off by default and requires interchangeable handlers.
 
 ### Isolated reactor pools
 

@@ -5,14 +5,11 @@
 
 import std/[monotimes, nativesockets, net, os]
 when defined(linux):
-  from std/posix import shutdown, SHUT_WR, TCP_NODELAY, IPV6_V6ONLY,
+  from std/posix import TCP_NODELAY, IPV6_V6ONLY,
     sysconf, SC_OPEN_MAX
   from std/bitops import fastLog2
 elif defined(posix):
-  from std/posix import shutdown, SHUT_WR, SHUT_RDWR, TCP_NODELAY, IPV6_V6ONLY
-else:
-  from std/winlean import shutdown
-  const WindowsShutdownWrite = 1.cint
+  from std/posix import shutdown, SHUT_RDWR, TCP_NODELAY, IPV6_V6ONLY
 import ../runtime
 when not defined(posix):
   import ../transform
@@ -25,9 +22,10 @@ when defined(posix):
   when defined(linux):
     from ../eventloop {.all.} as reactorDetails import NativeSockets
     when NativeSockets:
-      from ../eventloop {.all.} as sharingDetails import setPeerWait
+      from ../eventloop {.all.} as sharingDetails import setPeerWait, recordCallbackError
       import ../private/idle_wait
       export ReadyTcpGroup, newReadyTcpGroup
+      export LeaseTcpGroup, newLeaseTcpGroup
 import ../private/socket_release
 export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
@@ -109,8 +107,8 @@ proc waitReadableFrame*(s: TcpStream, timeoutMs: int = 0): auto =
 when defined(posix):
   proc waitAtMessageBoundary*(s: TcpStream, timeoutMs: int = 0): auto =
     ## Wait for input without retaining any protocol state across messages.
-    ## An enrolled socket can move to a peer during this wait. In that case
-    ## the old task sees a closed stream and must end without retrying.
+    ## Migration closes the old stream. With execution leases, a helper can
+    ## serve complete messages while the original task remains parked.
     ## A partial message, buffered input or pending write is not a boundary.
     s.socketReadableBoundary(timeoutMs, default(ScopedReadDriver))
 
@@ -140,31 +138,120 @@ when not defined(posix):
     if secondLen > 0:
       await s.writeBorrowed(second, secondLen)
 
+when declared(setPeerWait):
+  type LeaseView = ref object of TcpStream
+    # Created, used, cancelled and destroyed on the helper. No managed
+    # field references the owning worker. The endpoint pins the native
+    # slot table until all I/O on this view has ceased.
+    borrower: IdleEndpoint
+    token: LeaseToken
+    cancel: proc() {.closure.}
+    reactor: EventLoop
+    releasing: bool
+
+  proc isLeased*(s: TcpStream): bool {.inline.} =
+    ## True for an active peer-local execution view.
+    s of LeaseView and LeaseView(s).borrower != nil
+
+  proc checkBorrower(view: LeaseView, closing: static bool = false) =
+    # A nested runtime can temporarily bind another loop on this thread.
+    # All local registration and cleanup must use the issuing selector.
+    if not view.reactor.isCurrentThreadOwner() or not view.reactor.isCurrentEventLoop():
+      when closing:
+        # Both stream close paths mark the view closed before dispatch.
+        # Reject the attempt without losing the issuing worker's cleanup.
+        view.closed = false
+      raise newException(ValueError, "Lease used outside its reactor")
+
+  proc leaseStopped*(s: TcpStream): bool =
+    ## Check cancellation after user code and before starting more work.
+    if not s.isLeased() or s.closed: return true
+    let view {.cursor.} = LeaseView(s)
+    view.checkBorrower()
+    view.borrower.stopped(view.token)
+
+  proc finishView(view: LeaseView, ending: bool, graceful = false) =
+    view.checkBorrower(closing = true)
+    view.releasing = true
+    let ep = move(view.borrower)
+    let token = move(view.token)
+    var cleanup = move(view.cancel)
+    try:
+      # No helper wait or outstanding write can survive the return.
+      view.closeSocketIo()
+    finally:
+      view.fd = osInvalidSocket
+      view.reactor = nil
+      ep.finish(token, ending, graceful)
+      view.releasing = false
+    reset(cleanup)
+
+  proc revoke(view: LeaseView) =
+    if view.closed: return
+    let cancel = move(view.cancel)
+    try:
+      if cancel != nil: cancel()
+    finally:
+      if not view.closed: view.close()
+
+  proc setLeaseCancellation*(s: TcpStream, cancel: proc() {.closure.}) =
+    ## Register a local cancellation callback for suspended work. A
+    ## revocation that arrived during entry is delivered immediately.
+    if not s.isLeased() or s.closed:
+      if cancel != nil: cancel()
+      return
+    let view = LeaseView(s)
+    view.checkBorrower()
+    view.cancel = cancel
+    if view.leaseStopped(): view.revoke()
+
+  proc returnLease*(s: TcpStream) =
+    ## Return after a complete message, with no pending read or write.
+    ## The caller must have consumed any buffered input.
+    if not s.isLeased():
+      raise newException(ValueError, "Expected an active TCP lease")
+    let view = LeaseView(s)
+    view.checkBorrower()
+    if not view.canReturnLease():
+      raise newException(ValueError, "TCP lease still has pending I/O")
+    view.closed = true
+    view.finishView(false)
+
+when defined(posix):
+  proc finishIdleClose(ts: TcpStream, graceful: bool): bool =
+    when declared(setPeerWait):
+      if ts.isLeased():
+        LeaseView(ts).finishView(true, graceful)
+        return true
+    if ts.idleTicket == nil: return false
+    let disposition = ts.idleTicket.retire(graceful)
+    case disposition
+    of normalRetire: return false
+    of transferredRetire:
+      ts.closeSocketIo()
+      ts.fd.close()
+    of gracefulLeaseRetire, immediateLeaseRetire:
+      try:
+        ts.closeSocketIo()
+      finally:
+        if disposition == gracefulLeaseRetire: ts.fd.prepareTcpClose()
+        # trace: lease owner final
+        ts.fd.close()
+    of deferredLeaseRetire:
+      when declared(setPeerWait):
+        try:
+          ts.closeSocketIo()
+        finally:
+          ts.idleTicket.ownerUnregistered()
+          ts.fd = osInvalidSocket
+    true
+
 proc tcpStreamClose(s: AsyncStream) =
   let ts = TcpStream(s)
   when defined(posix):
-    if ts.idleTicket != nil and ts.idleTicket.retire():
-      # A duplicate now belongs to another reactor. shutdown and recv
-      # would also affect that descriptor, even after unregister.
-      ts.closeSocketIo()
-      ts.fd.close()
-      return
+    if ts.finishIdleClose(true): return
   ts.closeSocketIo()
-  # Half-close write side first: the kernel sends FIN *after* all pending
-  # send-buffer data has been transmitted. Without this, close() on a socket
-  # with unread receive-buffer data sends TCP RST, which causes the peer
-  # kernel to discard ALL unread data from its receive buffer — including
-  # data we just wrote (e.g. an IRC QUIT message).
-  when defined(posix):
-    discard shutdown(ts.fd, SHUT_WR)
-  else:
-    discard shutdown(ts.fd, WindowsShutdownWrite)
-  # Drain the receive buffer so close() finds it empty and sends FIN
-  # instead of RST. Non-blocking socket: recv returns -1/EAGAIN when empty.
-  var drainBuf: array[4096, byte]
-  for i in 0 ..< 16:
-    if recv(ts.fd, addr drainBuf[0], 4096.cint, 0'i32) <= 0:
-      break
+  ts.fd.prepareTcpClose()
   when defined(macosx):
     if ts.deferredRelease:
       getEventLoop().releaseSocketFd(ts.fd, true)
@@ -182,7 +269,7 @@ proc closeImmediately*(ts: TcpStream) =
     return
   ts.closed = true
   when defined(posix):
-    if ts.idleTicket != nil: discard ts.idleTicket.retire()
+    if ts.finishIdleClose(false): return
   ts.closeSocketIo()
   ts.fd.close()
 
@@ -203,6 +290,8 @@ when defined(posix):
     loop: EventLoop
     probing: bool
     watching: bool
+    when declared(setPeerWait):
+      views: seq[LeaseView]
 
   proc openIdleTcpWorker*(group: IdleTcpGroup, worker: int): IdleTcpWorker =
     ## Join one service's group on its reactor. Use one distinct index per
@@ -214,6 +303,60 @@ when defined(posix):
     # a ref-object initializer can leave the partial allocation unowned.
     let endpoint = group.attachIdleEndpoint(worker)
     IdleTcpWorker(endpoint: endpoint, loop: loop)
+
+  when declared(setPeerWait):
+    proc newView(w: IdleTcpWorker, token: LeaseToken, fd: SocketHandle,
+                 domain: Domain): TcpStream =
+      # A retained stream or callback must keep seeing the old closed
+      # object. The in-progress guard also covers reentrant cleanup.
+      var spare = -1
+      for i in 0 ..< w.views.len:
+        if w.views[i] != nil and w.views[i].borrower == nil and not w.views[i].releasing:
+          when declared(isUniqueRef):
+            if isUniqueRef(w.views[i]):
+              let view = w.views[i]
+              reset(view[])
+              spare = i
+              break
+          if spare < 0: spare = i
+      if spare < 0:
+        spare = w.views.len
+        w.views.add LeaseView()
+      elif w.views[spare].closed:
+        w.views[spare] = LeaseView()
+      let view = w.views[spare]
+      view.borrower = w.endpoint
+      view.reactor = w.loop
+      view.token = token
+      view.domain = domain
+      view.initSocketIo(fd)
+      view.closeProc = tcpStreamClose
+      result = view
+
+    proc cancelRevoked(w: IdleTcpWorker, stopAll = false) =
+      let ep = w.endpoint
+      if not ep.leasing() or (not stopAll and not ep.checkRevocations()): return
+      # Only cancellation visits the list. Never hold a shared lock while
+      # running the application or failing a pending operation.
+      var i = 0
+      while i < w.views.len:
+        let view = w.views[i]
+        inc i
+        if view != nil and view.isLeased() and (stopAll or view.leaseStopped()):
+          try:
+            view.revoke()
+          except CatchableError:
+            w.loop.recordCallbackError()
+
+    proc openIdleTcpWorker*(group: LeaseTcpGroup, worker: int): IdleTcpWorker =
+      ## Join a lease group on the current worker. Install watchReadyTcp
+      ## before enrollment or a manual claim so revocation can interrupt
+      ## suspended operations. Keep each stream on its issuing reactor.
+      let loop = getEventLoop()
+      if not loop.isCurrentThreadOwner():
+        raise newException(ValueError, "Lease TCP worker needs a local reactor")
+      let endpoint = group.attachIdleEndpoint(worker)
+      IdleTcpWorker(endpoint: endpoint, loop: loop)
 
   when declared(setPeerWait):
     proc openIdleTcpWorker*(group: ReadyTcpGroup, worker: int): IdleTcpWorker =
@@ -236,6 +379,8 @@ when defined(posix):
     ## False means the stream stays on this worker.
     w.checkWorker()
     if client == nil or client.closed or client.idleTicket != nil: return false
+    when declared(setPeerWait):
+      if client.isLeased() or (w.endpoint.leasing() and not w.watching): return false
     client.idleTicket = w.endpoint.enroll(client, client.fd, client.domain)
     client.idleTicket != nil
 
@@ -244,6 +389,10 @@ when defined(posix):
     # clears the service's handle. Do not start a recursive probe.
     w.checkWorker()
     if w.endpoint.stopped or w.probing: return
+    when declared(setPeerWait):
+      # A suspended helper needs the retirement wake even for a manual
+      # claim. Without it, revocation can leave a blocked read forever.
+      if w.endpoint.leasing() and not w.watching: return
     w.probing = true
     result = w
 
@@ -253,9 +402,19 @@ when defined(posix):
       let i = ep.nextMoved()
       if i < 0: break
       let client = TcpStream(ep.clients[i])
-      assert client != nil and client.idleTicket.transferred()
-      client.close()
-      # A close callback can consume capacity or enter a nested loop.
+      assert client != nil and client.idleTicket != nil
+      when declared(setPeerWait):
+        if ep.leasing():
+          let repair = client.idleTicket.repairLease()
+          if repair.close or ((repair.read or repair.alarm) and
+              not client.resumeLeasedBoundary(repair)):
+            client.closeImmediately()
+        else:
+          assert client.idleTicket.transferred()
+          client.close()
+      else:
+        assert client.idleTicket.transferred()
+        client.close()
       result = false
       if ep.stopped: return
 
@@ -276,9 +435,16 @@ when defined(posix):
                 getMonoTime().ticks - start >= ReactorSliceNs):
               break
             var domain: Domain
-            let fd = ep.tryTake(source, domain)
+            var lease: LeaseToken
+            let fd = ep.tryTake(source, domain, lease)
             if fd == osInvalidSocket: break
-            yield newTcpStream(fd, domain)
+            when declared(setPeerWait):
+              if lease.borrowed():
+                yield active.newView(lease, fd, domain)
+              else:
+                yield newTcpStream(fd, domain)
+            else:
+              yield newTcpStream(fd, domain)
       finally:
         active.probing = false
 
@@ -287,13 +453,15 @@ when defined(posix):
     ## yield transfers one stream. Start service or close it before
     ## continuing. Break when capacity runs out. No second socket is
     ## claimed while application code is running.
+    ## Lease workers can claim only after installing watchReadyTcp.
     for client in w.takeFrom(maxBatch, -1):
       yield client
 
   proc takeIdleTcp*(w: IdleTcpWorker, accept = true): TcpStream =
     ## Call at regular intervals on the reactor, even when at capacity.
     ## A false accept only publishes progress and retires local duplicates.
-    ## On success the caller owns one new TCP stream at a message boundary.
+    ## A leased stream is a helper-local view. Return it at the next
+    ## clean message boundary or close it to terminate the connection.
     for client in w.takeIdleTcpBatch(ord(accept)):
       result = client
 
@@ -327,7 +495,8 @@ when defined(posix):
           if ep.stopped: return
           ep.drainRetirements()
           try:
-            discard ep.serviceLocal()
+            w.cancelRevoked()
+            if not ep.stopped: discard ep.serviceLocal()
           finally:
             if not ep.stopped: ep.continueRetirements()
         )
@@ -337,8 +506,8 @@ when defined(posix):
         raise
 
   proc close*(w: IdleTcpWorker) =
-    ## Prevent new transfers. Already claimed sockets continue on their new
-    ## workers. All other streams stay on their original event loops.
+    ## Stop offers and revoke active borrows. Migrated streams stay on
+    ## their new workers. Idle streams resume on the original reactor.
     if w == nil or w.endpoint.stopped: return
     w.checkWorker()
     let ep = w.endpoint
@@ -348,9 +517,19 @@ when defined(posix):
         w.watching = false
         w.loop.setPeerWait(nil)
         w.loop.unregister(ep.retirementFd())
+      w.cancelRevoked(true)
     for i in 0 ..< ep.clients.len:
       let client = TcpStream(ep.clients[i])
-      if client == nil: continue
+      if client == nil or client.closed: continue
+      when declared(setPeerWait):
+        if ep.leasing():
+          if client.idleTicket.needsLeaseClose():
+            client.closeImmediately()
+            continue
+          let repair = client.idleTicket.repairLease()
+          if (repair.read or repair.alarm) and not client.resumeLeasedBoundary(repair):
+            client.closeImmediately()
+            continue
       if client.idleTicket.transferred(): client.close()
       else: discard client.idleTicket.retire()
     ep.detach()

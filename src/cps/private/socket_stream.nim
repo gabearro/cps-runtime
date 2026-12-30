@@ -50,6 +50,8 @@ type
 
   ReadWatch = object
     withdraw: proc() {.closure.}
+    when declared(LeaseRepair):
+      resumeLease: proc(repair: LeaseRepair): bool {.closure.}
     arm: proc(s: SocketStream, loop: EventLoop, timeoutMs: int,
               frame: Continuation, resume: FrameResume,
               stop: FrameStop, drive: SignalReadDriver, scoped: bool,
@@ -316,7 +318,7 @@ proc newReadWatch(): ReadWatch =
       if watch.boundary and watch.stream.idleTicket != nil and
           not watch.stream.isWriting():
         let due = if watch.timed: (watch.lastWait + interval).ticks else: 0'i64
-        watch.stream.idleTicket.offer(due)
+        watch.stream.idleTicket.offer(due, if watch.timed: interval.inNanoseconds else: 0'i64)
 
   template keepBoundary(): bool =
     when defined(posix):
@@ -353,6 +355,8 @@ proc newReadWatch(): ReadWatch =
   proc withdraw() =
     if not armed(): return
     let departed = if keepBoundary(): nil else: watch.stream
+    # Block reentrant use from destructors while dropping the frame.
+    if departed != nil: departed.closed = true
     watch.observer = nil
     watch.stream.releaseFrame()
     watch.driver = nil
@@ -362,7 +366,7 @@ proc newReadWatch(): ReadWatch =
     watch.stream = nil
     watch.reactor = nil
     watch.waiter = nil
-    if departed != nil: departed.close()
+    if departed != nil: departed.closeProc(departed)
 
   proc hasDispatcher(rt: CpsRuntime, workerReactor: bool): bool {.inline.} =
     # Active worker reactors never use the runtime callback dispatcher. Keep
@@ -426,6 +430,18 @@ proc newReadWatch(): ReadWatch =
       scheduled = due
       watch.alarm = watch.reactor.registerTimerAt(scheduled, expired)
       return
+    when declared(LeaseRepair):
+      if watch.boundary and watch.stream.idleTicket.leasing():
+        let now = getMonoTime()
+        let deadline = watch.stream.idleTicket.leaseTimeout(now.ticks)
+        if deadline == -1: return
+        if deadline == -2:
+          watch.stream.close()
+          return
+        if deadline > 0:
+          scheduled = now + initDuration(nanoseconds = deadline - now.ticks)
+          watch.alarm = watch.reactor.registerTimerAt(scheduled, expired)
+          return
     if not keepBoundary():
       watch.stream.close()
       return
@@ -460,9 +476,31 @@ proc newReadWatch(): ReadWatch =
   proc ready() =
     if not armed(): return
     watch.reactor.enterFrameRead(watch.stream.fd)
-    if not keepBoundary():
-      watch.stream.close()
-      return
+    when declared(LeaseRepair):
+      if watch.boundary and watch.stream.idleTicket.leasing():
+        case watch.stream.idleTicket.leaseRead()
+        of deferToPeer: return
+        of peerClosed:
+          watch.stream.close()
+          return
+        of staleGrant:
+          # Reuse the primary watch. The peer has already published the
+          # next offer and its deadline, so neither should change here.
+          let start = default(MonoTime)
+          try:
+            if not watch.reactor.continueFrameRead(watch.stream.fd, start):
+              watch.reactor.rearmFrameRead(watch.stream.fd, ready, start)
+          except CatchableError:
+            watch.stream.close()
+          return
+        of serveLocal: discard
+      elif not keepBoundary():
+        watch.stream.close()
+        return
+    else:
+      if not keepBoundary():
+        watch.stream.close()
+        return
     if hasDispatcher(watch.reactor.ownerRuntime, watch.reactor.mtActive):
       finish(nil)
       return
@@ -571,7 +609,38 @@ proc newReadWatch(): ReadWatch =
     s.frameRead = watchWait
     offerBoundary()
 
-  ReadWatch(arm: arm, close: endWatch, withdraw: withdraw)
+  result = ReadWatch(arm: arm, close: endWatch, withdraw: withdraw)
+  when declared(LeaseRepair):
+    proc resumeLease(repair: LeaseRepair): bool =
+      if not armed() or not watch.boundary or watch.stream.closed or
+          not watch.reactor.isCurrentEventLoop() or not watch.reactor.isCurrentThreadOwner():
+        return false
+      try:
+        if repair.read:
+          watch.reactor.rearmFrameRead(watch.stream.fd, ready, default(MonoTime))
+        if watch.timed and repair.deadline != 0:
+          # A clean peer return renews the idle interval. On detach the
+          # ticket disappears, so even an existing alarm must be able to
+          # recover the new deadline from the local watch alone.
+          let due = watch.lastWait + initDuration(
+            nanoseconds = repair.deadline - watch.lastWait.ticks)
+          watch.lastWait = due - interval
+          if repair.alarm and not watch.alarm.hasTimerState():
+            scheduled = due
+            watch.alarm = watch.reactor.registerTimerAt(scheduled, expired)
+        return true
+      except CatchableError:
+        return false
+    result.resumeLease = resumeLease
+
+when declared(LeaseRepair):
+  proc resumeLeasedBoundary*(s: SocketStream, repair: LeaseRepair): bool =
+    ## Only the original reactor may restore its consumed read or alarm.
+    s != nil and s.readWatch.resumeLease != nil and s.readWatch.resumeLease(repair)
+
+  proc canReturnLease*(s: SocketStream): bool =
+    ## A pending read or write retains exclusive access to this view.
+    not s.closed and not s.isWriting() and not s.isReading() and not s.closed
 
 proc completionCheck(signal: FrameSignal): proc(): bool {.closure.} =
   result = proc(): bool = signal.stopped

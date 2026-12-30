@@ -16,6 +16,7 @@ import std/[deques, atomics, locks, sysatomics, os, typetraits]
 from std/bitops import countTrailingZeroBits
 import ./private/cross_thread_closure
 import ./private/failure_context
+import ./private/worker_caches
 
 ## Opt a callback type into direct awaits. The supplied adapter takes
 ## the callback and its positional arguments. Ordinary calls are unchanged.
@@ -1441,7 +1442,8 @@ proc takeCompleted[F: CpsVoidFuture | CpsFuture[bool]](slots: var openArray[F]):
       when declared(onThreadDestruction):
         if signalsReleased: return F()
         if completedWrites[0] == nil and completedReads[0] == nil:
-          onThreadDestruction(dropCompletedSignals)
+          if not tryRegisterThreadCache(dropCompletedSignals):
+            return F()
       for i in 0 ..< slots.len: slots[i] = F()
       return slots[0]
     for i in 0 ..< slots.len:
