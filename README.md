@@ -139,11 +139,13 @@ for immediate port reuse.
 ### Idle TCP handoff
 
 On POSIX, services with interchangeable workers can opt into
-[idle TCP handoff](docs/idle-tcp.md). If a worker stops reporting progress,
-a peer can take a readable socket at an explicit message boundary. The peer
-starts a new handler with its own buffers. Active requests, pending writes
-and suspended continuations stay on the original worker. This feature is
-off by default and requires a protocol that can restart between messages.
+[idle TCP handoff](docs/idle-tcp.md). On Linux with native epoll, a worker
+about to sleep can watch for peer input alongside its own I/O. Readiness
+and available capacity drive sharing without a timer. The peer starts a
+fresh handler only at an explicit message boundary. Active requests,
+pending writes and suspended continuations stay on the original worker.
+The periodic API remains available for compatibility. Both are off by
+default and require a protocol that can restart between messages.
 
 ### Isolated reactor pools
 

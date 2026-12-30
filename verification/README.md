@@ -37,7 +37,35 @@ generations, expiry, cancellation and the rule against shutting down a
 transferred socket. The negative example shows why observing only a queued
 cleanup callback can lose a prior cancellation.
 
-For a fixed table with the target initially d positions from the scan
+[IdleBatch](placement/IdleBatch.lean) checks the readiness-driven
+alternative. Its counterexample shows how a blind suppression after a
+concurrent rearm can lose the new offer. An exact generation check gives
+one side responsibility for restoring the consumed hint. A failed
+restoration is different. No watch remains, so the helper records that
+the next offer must retry, even if the owner changed its generation.
+The model checks that intervening withdrawals preserve this obligation.
+A stale enrollment key cannot grant service. A successful claim excludes
+local service and a second successful claim.
+
+With `p` peer lanes, `a` lanes before the target in cyclic order and `q`
+earlier hints in its queue, the model reaches the target in at most
+`q * p + a + 1` eligible spare turns. It admits arbitrary earlier peer
+readiness and permits a yield after the first hint on any turn. It assumes
+that a spare worker makes progress, a continuously ready target is visible
+to the poll, new hints enter behind it, and each target-lane visit can lock
+the lane and consume its head. Cancellation, deadline expiry, resource
+failure or lack of spare capacity invalidate this progress argument. The
+model does not verify the Linux implementation of epoll, Nim code
+generation, or elapsed time. The native tests separately check
+[parked helpers](../tests/mt/test_mt_idle_ready.nim),
+[nested waits and saved events](../tests/mt/test_mt_idle_priority.nim),
+[rearming and bounded claims](../tests/mt/test_mt_idle_batch.nim)
+and [failed kernel operations and descriptor reuse](../tests/io/test_io_syscalls.nim).
+The [wait failure test](../tests/mt/test_mt_idle_wait.nim) interrupts and
+rejects the helper's sleep, wakes it through the ordinary local selector,
+and checks that an exception in one handler leaves the next claim usable.
+
+For the periodic algorithm, with the target initially d positions from the scan
 cursor, the peer reaches the target within d + 1 eligible scans. Each
 scan starts after the last processed slot. Earlier slots can change their
 readiness arbitrarily. This requires a continuously eligible target, a

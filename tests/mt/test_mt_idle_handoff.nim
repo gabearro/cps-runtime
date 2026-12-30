@@ -75,8 +75,9 @@ when defined(linux) or defined(macosx):
     worker.close()
     worker.close()
     for client in clients: client.closeImmediately()
-    clients.setLen(0)
-    tasks.setLen(0)
+    # Thread-local sequences must also release their backing allocations.
+    reset(clients)
+    reset(tasks)
     blockedWrite = nil
     lateWrite = nil
     worker = nil
@@ -121,18 +122,21 @@ when defined(linux) or defined(macosx):
     let limit = getMonoTime() + initDuration(seconds = 5)
     while transferred.load(moAcquire) < Offered:
       doAssert getMonoTime() < limit
-      let next = worker.takeIdleTcp()
-      if next == nil:
-        sleep(1)
-        continue
-      let id = next.receive().ord
-      doAssert id < Offered, "unexpected socket " & $id
-      doAssert seen[id].fetchAdd(1, moAcquireRelease) == 0
-      clients.add next
-      discard transferred.fetchAdd(1, moAcquireRelease)
-      if clients.len == 1:
-        discard haveOne.fetchAdd(1, moAcquireRelease)
-        until haveOne.load(moAcquire) == Workers - 1
+      var taken = 0
+      let limit = if currentWorkerId == 1: 4 else: 16
+      for next in worker.takeIdleTcpBatch(limit):
+        let id = next.receive().ord
+        doAssert id < Offered, "unexpected socket " & $id
+        doAssert seen[id].fetchAdd(1, moAcquireRelease) == 0
+        clients.add next
+        inc taken
+        discard transferred.fetchAdd(1, moAcquireRelease)
+        if clients.len == 1:
+          # A callback waiting on another peer must not hold the lane lock.
+          discard haveOne.fetchAdd(1, moAcquireRelease)
+          until haveOne.load(moAcquire) == Workers - 1
+      doAssert taken <= limit
+      if taken == 0: sleep(1)
     for i in 1 .. 8: doAssert worker.takeIdleTcp() == nil
     discard finished.fetchAdd(1, moRelease)
   for i in 1 ..< Workers:

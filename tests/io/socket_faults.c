@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 
-enum operation { Send, Vector, Receive, Duplicate, Accept, Dial, Status, Add, Wait, SetFlags, OpenPipe, Remove, PacketOut, PacketIn, Recheck, Count };
+enum operation { Send, Vector, Receive, Duplicate, Accept, Dial, Status, Add, Wait, SetFlags, OpenPipe, Remove, PacketOut, PacketIn, Recheck, HintAdd, HintRenew, Count };
 struct rule { int fd, left, error, limit, hits; };
 static _Thread_local struct rule rules[Count];
 static _Thread_local void (*on_attempt)(void);
@@ -185,6 +185,10 @@ int __wrap_getsockopt(int fd, int level, int name, void *val, socklen_t *len) {
 
 int __real_epoll_ctl(int, int, int, struct epoll_event *);
 int __wrap_epoll_ctl(int epfd, int cmd, int fd, struct epoll_event *ev) {
+  if (ev && (ev->events & EPOLLONESHOT)) {
+    if (cmd == EPOLL_CTL_ADD && take(HintAdd, fd)) return -1;
+    if (cmd == EPOLL_CTL_MOD && take(HintRenew, fd)) return -1;
+  }
   if (cmd == EPOLL_CTL_ADD && take(Add, fd)) return -1;
   if (cmd == EPOLL_CTL_DEL && take(Remove, fd)) return -1;
   return __real_epoll_ctl(epfd, cmd, fd, ev);

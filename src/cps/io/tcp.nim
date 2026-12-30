@@ -22,6 +22,12 @@ import ../private/socket_stream
 when defined(posix):
   import ../private/idle_slots
   export IdleTcpGroup, newIdleTcpGroup
+  when defined(linux):
+    from ../eventloop {.all.} as reactorDetails import NativeSockets
+    when NativeSockets:
+      from ../eventloop {.all.} as sharingDetails import setPeerWait
+      import ../private/idle_wait
+      export ReadyTcpGroup, newReadyTcpGroup
 import ../private/socket_release
 export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
@@ -189,10 +195,14 @@ proc newTcpStream*(fd: SocketHandle, domain: Domain = AF_INET): TcpStream =
   result.closeProc = tcpStreamClose
 
 when defined(posix):
+  const MaxIdleTcpBatch* = 16
+
   type IdleTcpWorker* = ref object
     ## Local half of an opt-in group. Keep this object on its reactor.
     endpoint: IdleEndpoint
     loop: EventLoop
+    probing: bool
+    watching: bool
 
   proc openIdleTcpWorker*(group: IdleTcpGroup, worker: int): IdleTcpWorker =
     ## Join one service's group on its reactor. Use one distinct index per
@@ -200,7 +210,20 @@ when defined(posix):
     let loop = getEventLoop()
     if not loop.isCurrentThreadOwner():
       raise newException(ValueError, "Idle TCP worker needs a local reactor")
-    IdleTcpWorker(endpoint: group.attachIdleEndpoint(worker), loop: loop)
+    # Validate membership before allocating the wrapper. An exception in
+    # a ref-object initializer can leave the partial allocation unowned.
+    let endpoint = group.attachIdleEndpoint(worker)
+    IdleTcpWorker(endpoint: endpoint, loop: loop)
+
+  when declared(setPeerWait):
+    proc openIdleTcpWorker*(group: ReadyTcpGroup, worker: int): IdleTcpWorker =
+      ## Join one interchangeable service on this reactor. Install
+      ## watchReadyTcp before relying on automatic peer service.
+      let loop = getEventLoop()
+      if not loop.isCurrentThreadOwner():
+        raise newException(ValueError, "Ready TCP worker needs a local reactor")
+      let endpoint = group.attachIdleEndpoint(worker)
+      IdleTcpWorker(endpoint: endpoint, loop: loop)
 
   proc checkWorker(w: IdleTcpWorker) =
     if w == nil or not w.loop.isCurrentThreadOwner() or
@@ -216,25 +239,102 @@ when defined(posix):
     client.idleTicket = w.endpoint.enroll(client, client.fd, client.domain)
     client.idleTicket != nil
 
+  proc beginIdleProbe(w: IdleTcpWorker): IdleTcpWorker =
+    # Keep a strong reference if a nested callback closes the worker and
+    # clears the service's handle. Do not start a recursive probe.
+    w.checkWorker()
+    if w.endpoint.stopped or w.probing: return
+    w.probing = true
+    result = w
+
+  proc serviceLocal(ep: IdleEndpoint): bool =
+    result = true
+    for _ in 0 ..< 32:
+      let i = ep.nextMoved()
+      if i < 0: break
+      let client = TcpStream(ep.clients[i])
+      assert client != nil and client.idleTicket.transferred()
+      client.close()
+      # A close callback can consume capacity or enter a nested loop.
+      result = false
+      if ep.stopped: return
+
+  iterator takeFrom(w: IdleTcpWorker, maxBatch, selected: int): TcpStream =
+    if maxBatch < 0 or maxBatch > MaxIdleTcpBatch:
+      raise newException(ValueError, "Invalid idle TCP batch size")
+    let active = w.beginIdleProbe()
+    if active != nil:
+      try:
+        let ep = active.endpoint
+        if selected < 0: ep.heartbeat()
+        if (selected >= 0 or ep.serviceLocal()) and maxBatch > 0:
+          let source = if selected >= 0: selected else: ep.nextPeer()
+          let start = if maxBatch > 1: getMonoTime().ticks else: 0'i64
+          for i in 0 ..< maxBatch:
+            if i > 0 and (ep.stopped or not active.loop.isCurrentEventLoop() or
+                not active.loop.isCurrentThreadOwner() or
+                getMonoTime().ticks - start >= ReactorSliceNs):
+              break
+            var domain: Domain
+            let fd = ep.tryTake(source, domain)
+            if fd == osInvalidSocket: break
+            yield newTcpStream(fd, domain)
+      finally:
+        active.probing = false
+
+  iterator takeIdleTcpBatch*(w: IdleTcpWorker, maxBatch: int): TcpStream =
+    ## Manually visit one peer. Zero only performs local cleanup. Each
+    ## yield transfers one stream. Start service or close it before
+    ## continuing. Break when capacity runs out. No second socket is
+    ## claimed while application code is running.
+    for client in w.takeFrom(maxBatch, -1):
+      yield client
+
   proc takeIdleTcp*(w: IdleTcpWorker, accept = true): TcpStream =
     ## Call at regular intervals on the reactor, even when at capacity.
     ## A false accept only publishes progress and retires local duplicates.
     ## On success the caller owns one new TCP stream at a message boundary.
-    w.checkWorker()
-    let ep = w.endpoint
-    if ep.stopped: return
-    var retired = false
-    for i in ep.heartbeat():
-      let client = TcpStream(ep.clients[i])
-      if client != nil and client.idleTicket.transferred():
-        client.close()
-        retired = true
-        if ep.stopped: return
-    # A close callback may have changed capacity or entered a nested loop.
-    if not accept or retired: return
-    var domain: Domain
-    let fd = ep.tryTake(domain)
-    if fd != osInvalidSocket: result = newTcpStream(fd, domain)
+    for client in w.takeIdleTcpBatch(ord(accept)):
+      result = client
+
+  when declared(setPeerWait):
+    proc watchReadyTcp*(w: IdleTcpWorker, maxBatch: int,
+                        available: proc(): bool {.closure, raises: [].},
+                        accept: proc(client: TcpStream) {.closure.}) =
+      ## On an MT worker, include peer input when this reactor would park.
+      ## The capacity check must only inspect owner-local state. The
+      ## receiver owns each new stream and must start service or close it.
+      ## Only one service can install this wait on a worker.
+      w.checkWorker()
+      if w.watching or w.endpoint.stopped or maxBatch notin 1 .. MaxIdleTcpBatch or
+          available == nil or accept == nil:
+        raise newException(ValueError, "Invalid ready TCP worker configuration")
+      let ep = w.endpoint
+      let peers = ep.peerWait()
+      peers.available = available
+      peers.service = proc(source: int) =
+        if ep.stopped or not available(): return
+        for client in w.takeFrom(maxBatch, source):
+          try:
+            accept(client)
+          except CatchableError:
+            client.closeImmediately()
+            raise
+          if ep.stopped or not available(): break
+      w.loop.setPeerWait(peers)
+      try:
+        w.loop.armReadWatch(ep.retirementFd(), proc() =
+          if ep.stopped: return
+          ep.drainRetirements()
+          try:
+            discard ep.serviceLocal()
+          finally:
+            if not ep.stopped: ep.continueRetirements()
+        )
+        w.watching = true
+      except:
+        w.loop.setPeerWait(nil)
+        raise
 
   proc close*(w: IdleTcpWorker) =
     ## Prevent new transfers. Already claimed sockets continue on their new
@@ -243,6 +343,11 @@ when defined(posix):
     w.checkWorker()
     let ep = w.endpoint
     ep.stopOffering()
+    when declared(setPeerWait):
+      if w.watching:
+        w.watching = false
+        w.loop.setPeerWait(nil)
+        w.loop.unregister(ep.retirementFd())
     for i in 0 ..< ep.clients.len:
       let client = TcpStream(ep.clients[i])
       if client == nil: continue

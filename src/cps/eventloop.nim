@@ -43,6 +43,9 @@ const NativeSockets =
 when NativeSockets:
   import ./private/socket_selector
   from ./private/socket_selector {.all.} as socketOrder import refreshHandle, claimGrant, noteRearm
+  when defined(linux):
+    import ./private/idle_wait
+    from ./private/socket_selector {.all.} as socketWait import borrowSelector
   type IoSelector[T] = SocketSelector[T]
   type IoEvent = SocketEvent
   template newIoSelector(T: typedesc): untyped = newSocketSelector[T]()
@@ -150,6 +153,9 @@ type
     inDispatch: bool
     workerStep: proc(mayBlock: bool) {.nimcall, gcsafe.}
     stats*: LoopStats
+    when NativeSockets and defined(linux):
+      peerWait: PeerWait
+      ownerWaiting: bool
 
 proc `=copy`(dest: var OwnedSelector, source: OwnedSelector) {.error.}
 
@@ -488,6 +494,15 @@ proc claimCurrentThread*(loop: EventLoop) {.inline.} =
 proc isCurrentThreadOwner*(loop: EventLoop): bool {.inline.} =
   ## Return whether the calling thread owns this selector.
   loop.ownerThreadToken == currentThreadIdentity()
+
+when NativeSockets and defined(linux):
+  proc setPeerWait(loop: EventLoop, wait: PeerWait) =
+    # Only the outer scheduler park can serve peer work. Manual loops,
+    # foreign selectors and nested synchronous waits keep normal semantics.
+    if wait != nil and (loop.peerWait != nil or not isSchedulerWorker or
+        loop.workerStep == nil or not loop.mtActive):
+      raise newException(ValueError, "Ready TCP sharing needs a free MT worker reactor")
+    loop.peerWait = wait
 
 proc markWakeDrained*(loop: EventLoop) {.inline.} =
   ## Mark the wake signal as drained so producers can signal again.
@@ -1565,14 +1580,38 @@ proc tickImpl(loop: EventLoop, nonBlocking: static bool,
       loop.ownerRuntime.flavor == rfMultiThread and not isSchedulerWorker
     if tracksExternalWait:
       runCpsWaitEnter(loop.ownerRuntime)
+    when not nonBlocking and NativeSockets and defined(linux):
+      var source = -1
+      var peers: PeerWait
     try:
-      ioEventsThisTick = loop.processIo(timeoutNs, IoTurn(limited: worker,
+      var selectNs = timeoutNs
+      when not nonBlocking and NativeSockets and defined(linux):
+        if timeoutNs != 0 and loop.peerWait != nil and worker and
+            ownerReady != nil and not loop.ownerWaiting and
+            not loop.inDispatch and loop.pendingEvents == 0:
+          peers = loop.peerWait
+          if peers.available() and peers == loop.peerWait:
+            source = peers.waitForPeer(loop.selector.borrowSelector(), timeoutNs)
+            if source != UseLocalWait: selectNs = 0
+      ioEventsThisTick = loop.processIo(selectNs, IoTurn(limited: worker,
         canFire: firedTimers == 0, canPost: not ranPosts, canRun: not hadReady))
     finally:
       if tracksExternalWait:
         runCpsWaitLeave(loop.ownerRuntime)
     if loop.mtActive and (not worker or not ranPosts):
       if loop.drainPosts(true): ranPosts = true
+    when not nonBlocking and NativeSockets and defined(linux):
+      # A peer wake is a hint. Give the local selector, owner queues and
+      # deadlines one final chance before admitting any peer work.
+      if source >= 0 and ioEventsThisTick == 0 and not ranPosts and
+          loop.pendingEvents == 0 and loop.readyQueue.len == 0 and
+          not ownerReady() and peers == loop.peerWait and
+          (loop.timers.len == 0 or loop.timers[0].deadline > getMonoTime()):
+        try:
+          peers.service(source)
+        except CatchableError:
+          loop.recordCallbackError()
+        inc ioEventsThisTick
   else:
     # No remaining interest can use this generation of events.
     loop.pendingEvents = 0
@@ -1816,6 +1855,10 @@ template driveWait(loop, targetRt, fut, shard: untyped) =
   if shard >= 0 and loop.workerStep != nil and loop.ownerRuntime == targetRt:
     # Only an owner driving its own bound shard can run scheduler jobs.
     # A pending target may require both its reactor and its worker FIFO.
+    when NativeSockets and defined(linux):
+      let outerWait = loop.ownerWaiting
+      loop.ownerWaiting = true
+      defer: loop.ownerWaiting = outerWait
     while not fut.finished:
       let busy = loop.poll()
       if not fut.finished:

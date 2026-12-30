@@ -19,7 +19,7 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
   type Operation = enum
     sendCall, vectorCall, receiveCall, duplicateCall, acceptCall, dialCall,
     statusCall, addCall, waitCall, setFlagsCall, pipeCall, removeCall,
-    packetOut, packetIn, recheckCall
+    packetOut, packetIn, recheckCall, hintAddCall, hintRenewCall
 
   proc inject(op, fd, count, err, limit: cint) {.importc: "socket_fault".}
   proc hits(op: cint): cint {.importc: "socket_hits".}
@@ -733,6 +733,104 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
         doAssert read.read() == "abc"
 
     from std/posix import socketpair, AF_UNIX, SOCK_STREAM, write, read, close
+
+    when declared(ReadyTcpGroup) and not defined(cpsSharedFuturesOnly):
+      from std/posix import dup
+
+      proc waitAtBoundary(s: TcpStream): CpsVoidFuture {.cps.} =
+        await s.waitAtMessageBoundary()
+
+      proc openPair(pair: var array[2, cint]): TcpStream =
+        doAssert socketpair(posix.AF_UNIX, posix.SOCK_STREAM, 0, pair) == 0
+        for fd in pair: setBlocking(SocketHandle(fd), false)
+        newTcpStream(SocketHandle(pair[0]))
+
+      proc sendByte(fd: cint, b: char) =
+        var byte = b
+        doAssert posix.write(fd, addr byte, 1) == 1
+
+      proc takeByte(s: TcpStream, b: char) =
+        var byte: char
+        doAssert s.readIntoProc(s, addr byte, 1) == 1 and byte == b
+
+      test "readyHintErrors":
+        # A failed auxiliary operation must keep the original read viable,
+        # avoid an endless retry on the same input and recover next time.
+        for op in [hintAddCall, hintRenewCall, duplicateCall, recheckCall]:
+          let group = newReadyTcpGroup(2, slotsPerWorker = 1)
+          let owner = group.openIdleTcpWorker(0)
+          let peer = group.openIdleTcpWorker(1)
+          var pair: array[2, cint]
+          let s = openPair(pair)
+          doAssert owner.enrollIdleTcp(s)
+          if op == hintAddCall: fault(op, s.fd, ENOSPC)
+          let first = s.waitAtBoundary()
+          doAssert not first.finished
+          pair[1].sendByte('a')
+          case op
+          of hintRenewCall:
+            fault(recheckCall, s.fd, EINTR)
+            fault(op, s.fd, ENOSPC)
+          of duplicateCall: fault(op, s.fd, EMFILE)
+          of recheckCall: fault(op, s.fd, EIO)
+          else: discard
+          doAssert peer.takeIdleTcp() == nil and hits(op.cint) == 1
+          doAssert peer.takeIdleTcp() == nil
+          runCps(first)
+          s.takeByte('a')
+          let second = s.waitAtBoundary()
+          doAssert not second.finished
+          pair[1].sendByte('b')
+          # An interruption, unlike a hard failure, retries this same wait.
+          fault(recheckCall, s.fd, EINTR)
+          doAssert peer.takeIdleTcp() == nil and hits(recheckCall.cint) == 1
+          let claimed = peer.takeIdleTcp()
+          doAssert claimed != nil and claimed.fd != s.fd
+          claimed.takeByte('b')
+          doAssert owner.takeIdleTcp(false) == nil
+          doAssert second.finished and second.getError() of ConnectionClosedError
+          claimed.closeImmediately()
+          owner.close()
+          peer.close()
+          discard posix.close(pair[1])
+
+      test "readyHintReplacement":
+        let group = newReadyTcpGroup(2, slotsPerWorker = 1)
+        let owner = group.openIdleTcpWorker(0)
+        let peer = group.openIdleTcpWorker(1)
+        var first, second: array[2, cint]
+        let old = openPair(first)
+        doAssert owner.enrollIdleTcp(old)
+        let abandoned = old.waitAtBoundary()
+        doAssert not abandoned.finished
+        abandoned.cancel()
+        doAssert abandoned.isCancelled
+        # An alias keeps the old file description registered after a
+        # failed deletion. Reuse its slot, number and wait generation.
+        let alias = posix.dup(first[0])
+        doAssert alias >= 0
+        fault(removeCall, old.fd, EIO)
+        old.closeImmediately()
+        doAssert hits(removeCall.cint) == 1
+        first[1].sendByte('x')
+        let fresh = openPair(second)
+        doAssert second[0] == first[0] and owner.enrollIdleTcp(fresh)
+        let waiting = fresh.waitAtBoundary()
+        doAssert not waiting.finished
+        second[1].sendByte('y')
+        # The first hint is stale even though the new socket is readable.
+        doAssert peer.takeIdleTcp() == nil and not waiting.finished
+        let claimed = peer.takeIdleTcp()
+        doAssert claimed != nil
+        claimed.takeByte('y')
+        var byte: char
+        doAssert posix.read(alias, addr byte, 1) == 1 and byte == 'x'
+        doAssert owner.takeIdleTcp(false) == nil and fresh.closed
+        doAssert waiting.finished and waiting.getError() of ConnectionClosedError
+        claimed.closeImmediately()
+        owner.close()
+        peer.close()
+        for fd in [alias, first[1], second[1]]: discard posix.close(fd)
 
     test "nestedProbeInterrupted":
       # The winner of the first kernel selection can be either socket.

@@ -161,6 +161,13 @@ proc rebuild[T](s: SocketSelector[T]) {.noinline.} =
   s.needsRepair = false
   if old != s.handle: discard posix.close(old)
 
+when defined(linux):
+  proc borrowSelector[T](s: SocketSelector[T]): cint =
+    # Only for a synchronous owner-side wait. Another registration or
+    # callback could replace this handle, so never save it across a turn.
+    if unlikely(s.needsRepair): s.rebuild()
+    s.handle
+
 proc unlink[T](s: SocketSelector[T], fd: int) {.noinline.} =
   let item = addr slot(s, fd)
   assert item.grant == queued

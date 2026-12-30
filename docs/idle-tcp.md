@@ -15,14 +15,72 @@ Keep TLS sessions, connection-bound authentication, streaming sessions
 and protocols with connection-local state on their original worker.
 Transfer is opt-in and requires POSIX.
 
-The trade-off is periodic probes, one shared slot per enrolled socket,
-promotion of its waiting task to shared completion state and an atomic
-operation when the owner resumes service. A successful transfer needs a
-spare descriptor and starts a fresh handler. A healthy but temporarily
-late worker can also miss a heartbeat. Choose the stall threshold and
-probe interval based on measurements for the service.
+Each enrolled socket uses a shared slot and promotes its waiting task to
+shared completion state. The original owner and a helper compete for one
+version of the wait. A successful transfer needs a spare descriptor and
+starts a fresh handler. This can add significant setup work if connections
+move frequently. Measure your own workloads before enabling it.
 
-## Lifecycle
+## Sharing on readiness
+
+On Linux with the native epoll selector, construct one
+`newReadyTcpGroup(workers, slotsPerWorker = 1024)` for the whole service.
+Use at least two workers. On each MT I/O shard open its own
+`let worker = group.openIdleTcpWorker(index)`. Configure that handle once.
+
+```nim
+worker.watchReadyTcp(
+  maxBatch = 1,
+  available = proc(): bool = hasRoom(),
+  accept = proc(client: TcpStream) =
+    discard worker.enrollIdleTcp(client)
+    startClient(client)
+)
+```
+
+Install the watch on **every** participating reactor. Even a worker
+that only offers sockets needs the watch to close its old descriptors
+after a peer has consumed the input. It can always return false from
+`hasRoom`. Changes in capacity do not require reinstalling the watch.
+
+Here `hasRoom` is a nonthrowing read of local capacity. The application
+provides `startClient`, which takes responsibility for the stream and
+its task. Enroll ordinary accepted streams the same way. An enrollment
+that returns false leaves the stream on this reactor. Await
+`client.waitAtMessageBoundary()` only at a clean protocol boundary.
+Close the worker on this reactor before teardown. Stop every shard.
+
+One service per MT reactor can extend the blocking wait. When the worker
+is about to park, the scheduler waits on its own selector and the other
+lanes' read queues together. Local I/O, posted work, due timers and nested
+synchronous waits take priority. Among ready lanes the worker rotates its
+starting position. The recipient checks capacity before each claim and
+calls the handler outside the lock. A turn ends on a miss, exhaustion of
+the selected budget (1 through 16), the end of the time slice or shutdown.
+The existing reactor time slice bounds additional work between callbacks.
+No elapsed time, timer or owner heartbeat triggers a transfer. The owner
+can be healthy, busy, or paused before or after selecting the socket.
+
+Each lane keeps one auxiliary epoll queue and a nonblocking wake pipe
+until the group is released. Each socket gets a one-shot read hint with
+an enrollment key. A helper checks the key, snapshots the wait version,
+then verifies current input before claiming it. If the owner already
+started work, the helper suppresses further hints for that wait. Either
+the next offer or the racing helper restores the watch. The ordinary
+selector remains armed on the owner. A failed duplicate leaves this wait
+local. The original worker is notified of successful claims even if the
+new handler consumes all the input before the original worker wakes.
+Retirement is bounded and coalesced.
+
+Embedders with their own polling policy may use `takeIdleTcpBatch` to
+inspect a single peer per call and start each returned stream before
+requesting another. Without a watch, arrange to poll every endpoint,
+including workers that only offer sockets. A zero budget performs only
+local cleanup. Repeat on later turns to drain a backlog. A sleeping
+owner cannot rely on its original read callback when a peer has already
+consumed the bytes.
+
+## Periodic compatibility API
 
 1. Import `cps/io/tcp` and construct `newIdleTcpGroup(workers)` once
    before launching the workers. Use at least two workers. By default
@@ -55,10 +113,10 @@ the old task after the transfer cannot cancel the new worker's task.
 
 The owner publishes a fresh generation after arming a clean wait. Before
 local service it withdraws that generation. A late writer also withdraws
-the offer or fails if a peer has won. A peer can probe up to 32 slots
-on one overdue worker and take at most one readable socket per call. The
-peer duplicates the descriptor with close-on-exec and checks the deadline,
-heartbeat, task state and generation. A failed duplicate leaves the original
+the offer or fails if a peer has won. In periodic mode a peer probes up to
+32 slots on one overdue worker and `takeIdleTcp` takes at most one readable
+socket. In both modes the peer duplicates the descriptor with close-on-exec
+and checks the deadline, task state and generation. A failed duplicate leaves the original
 registration untouched. The slot lock protects descriptor and completion
 state lifetimes. No application callback runs under it.
 
