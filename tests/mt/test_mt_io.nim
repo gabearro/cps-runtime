@@ -260,7 +260,7 @@ block testDeferredReplacement:
   # Queue both registrations and the optional removal before polling. A
   # byte is already waiting when the owner processes the first request.
   var oldCalls, newCalls: int
-  proc exercise(writing, remove: bool) =
+  proc exercise(writing, remove, burst: bool) =
     var ends: array[2, cint]
     doAssert posix.pipe(ends) == 0
     var c = 'r'
@@ -280,6 +280,11 @@ block testDeferredReplacement:
             inc newCalls
             owner.unregister(target)
         proc old() = inc oldCalls
+        # Also put the replacement at the end of a full post batch.
+        # The optional unregister is a separate command in the next one.
+        if burst:
+          for i in 1 .. 62:
+            ev.postToEventLoop(proc() {.gcsafe.} = discard)
         if writing:
           ev.registerWrite(fd, old)
           ev.registerWrite(fd, create(fd))
@@ -294,13 +299,20 @@ block testDeferredReplacement:
       doAssert getMonoTime() < deadline
       os.sleep(1)
     doAssert posted.read() == 1
+    # A producer finishing means the commands were posted. A bounded
+    # poll may interleave I/O before the last command is applied. Test
+    # that no retired callback can run *after* replacement or removal.
+    loop.drainCrossThreadQueue()
+    doAssert oldCalls == 0 and newCalls == 0
+    doAssert loop.userIoHandleCount == ord(not remove)
     for i in 0 ..< 4: discard loop.poll()
     doAssert oldCalls == 0 and newCalls == ord(not remove)
     doAssert loop.userIoHandleCount == 0
     for value in ends: doAssert posix.close(value) == 0
 
-  for writing in [false, true]:
-    for remove in [false, true]: exercise(writing, remove)
+  for burst in [false, true]:
+    for writing in [false, true]:
+      for remove in [false, true]: exercise(writing, remove, burst)
   echo "PASS: Deferred replacement and removal retire the old socket wait"
 
 block testDeferredCallbackOwnership:

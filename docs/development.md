@@ -261,6 +261,13 @@ worker. Ordinary MT `disarm` removes the registration immediately.
 A shared future or a registration made through another reactor keeps
 the ordinary path.
 
+Registration, replacement and removal submitted from another thread
+are separate commands. Posting them in order preserves their order on
+the reactor. A bounded poll can serve I/O between commands. To change
+several registrations as a unit, post one callback that performs the
+changes on the owning reactor. To observe removal from another thread,
+wait for an acknowledgement from the owner before reusing a descriptor.
+
 For a single consumer, `await stream.waitReadableFrame(timeoutMs)` lets
 the owning socket store the suspended continuation directly. A successful
 readiness notification releases the slot before resuming the frame.
