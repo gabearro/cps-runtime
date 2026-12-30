@@ -51,6 +51,18 @@ caller's frame. The first suspension publishes a future. Keeping the
 result of the call in a variable first preserves its identity for sharing,
 cancellation or repeated reads.
 
+On an eligible worker, a direct `await cpsYield()` queues the suspended
+frame in a reusable slot. The worker still queues the yield and the
+continuation separately. This preserves the order of callbacks already
+waiting in either queue. A stored `cpsYield()` still creates its own
+future. Shared-only builds and custom dispatchers use ordinary delivery.
+
+An await inside an exception handler preserves its active exception
+across a suspension. The next step restores the caller's exception
+context before returning control. If cancellation or a failed accessor
+prevents an accepted grant from reaching the next step, the runtime
+returns the permit to the next waiter.
+
 The frame owns any local callback that it keeps through a suspension.
 When a stored lambda captures a mutable local, the generated code
 shares that binding with the callback. A callback returned to a caller
@@ -71,6 +83,13 @@ regular ARC and ORC, with AtomicARC available for application-managed sharing.
 
 ## Scheduling under load
 
+Linux schedules workers across the CPUs available to the calling thread.
+Pass `pinWorkers = true` to `newMultiThreadRuntime`, `initMtRuntime` or
+`newScheduler` to request a single allowed CPU per worker. The scheduler
+assigns these CPUs in descending order and wraps when there are more
+workers than CPUs. A worker keeps its I/O shard, callbacks and connections
+when the kernel moves the thread between CPUs.
+
 A worker checks its pinned inbox, local callbacks and continuations,
 stealable CPU jobs and external injection queue in rotation. It gives
 each source up to four consecutive turns while several are ready. Empty
@@ -78,6 +97,21 @@ sources cost no turns. A local callback that schedules more work cannot
 monopolize the next pass. Workers check for pending submissions after
 announcing that they intend to park, including work reserved by a
 producer that has yet to publish its queue entry.
+
+A worker stays with a productive local reactor while it has no published
+CPU tasks. Every turn checks the four task sources and shutdown. A custom
+poll policy can post owner work even when declining a poll. In that case
+the worker rechecks local work without restarting its CPU budget. Empty
+queue observations while running never authorize a worker to sleep.
+
+A reactor that keeps finding I/O can still help a busy producer on
+another worker. After eight productive nonblocking polls without local
+CPU work, the worker tries the public end of one peer's CPU deque. It
+advances a rotating cursor even if the deque is empty or another worker
+wins a race. With N workers, at most 8(N−1) such polls separate attempts
+on a given peer. The [rotation proof](../verification/turn/PeerService.lean)
+counts attempts. It assumes the polling worker keeps making progress.
+Pinned callbacks and connections stay on the original worker.
 
 Worker reactors give posted callbacks, the ready queue, timers and
 socket events a turn under sustained load. A worker processes up to
@@ -91,12 +125,39 @@ so a long chain of callbacks can yield to I/O early.
 A running callback always runs to its next yield or return. Put blocking
 work in the blocking pool.
 
-If a worker yields during a selector batch, the loop saves the
-remaining events. Each native event identifies the descriptor and the
-registration that produced it. The loop checks both before it looks up
-the callback. A wait armed during or after a poll cannot inherit one of
-that poll's events. Nested polls have their own batches. Explicit queue
-drains and shutdown still run to completion.
+Each loop owns one ready array and a cursor. The loop claims a token
+before entering a callback. Yielding leaves the rest in place. A nested
+POSIX poll rechecks the first eligible socket with a zero timeout. If
+that socket is dry, the loop checks all remaining candidates in one call
+and takes the first ready entry. An interrupted or empty search preserves
+the original cursor. A fresh nonempty selection replaces the suffix.
+Outer dispatch stops when its batch has changed.
+
+Native events carry a descriptor and registration generation. An arm
+epoch also rejects readiness observed before the current wait. Renewals
+that precede service keep their place in a FIFO on the registrations.
+Replacing a callback can run a destructor that itself polls the loop.
+The native selector holds the old position until the matching install
+finishes. Closing the registration or installing a different one ends
+that reservation. The loop probes at most 64 positions per check and
+returns to native selection after a productive check.
+
+The [service contracts](../verification/README.md) describe what progress
+requires. A continuously ready admitted socket with `r` older tokens
+needs at most `r + 1` enabled attempts under the
+[batch model](../verification/batch/README.md). Time waiting for selector
+admission, callback completion, CPU time or TCP recovery is outside that bound.
+
+### Worker storage
+
+The scheduler allocates one aligned block for all workers. The heads and
+tails updated by different threads occupy separate regions, as do the
+parking state and the owner's active task cursor. The block stays alive
+through the final worker join, including a failed startup. The default
+spacing is 64 bytes. A build targeting a different cache line size can set
+`-d:CpsCacheLineBytes=128`, for example. Rebuild all runtime consumers
+together when changing this setting. It changes the type layout. Queue
+correctness still relies on publication and atomic ordering.
 
 When a thief claims a slot on the CPU deque, the owner can keep
 working while the thief moves the task. The slot stays occupied until
@@ -109,6 +170,23 @@ result. If a shard cannot start, the parent signals the active shards
 and joins all created threads before reporting the error. The MT
 runtime also waits for its workers to initialize their reactors.
 Standalone schedulers can opt into this barrier with `waitForSetup`.
+
+### Finishing cross-thread work
+
+Stop producers before shutting down a runtime. An external publisher
+that obtained a dispatcher borrow before the admission gate closed
+can still send its callbacks to the registered owners. A worker
+can return to the shutdown barrier between two callbacks of one
+completion. Workers wait until all admitted publishers have returned,
+then check for queued work again before retiring.
+The [shutdown model](../verification/resume/Shutdown.lean)
+and [two-worker test](../tests/mt/test_mt_repeated_drain.nim) cover
+that interleaving.
+
+A late submission whose owner has retired cannot run there. Destroying
+its captures on the submitting thread can violate their affinity.
+Such rejected captures may remain allocated indefinitely. The drain
+assumes callbacks return and the amount of further work is finite.
 
 ## Invariants
 
@@ -190,6 +268,15 @@ An immediate rearm can reuse the deadline registration. A handler that
 suspends or waits for output leaves no active read timeout. Use the
 ordinary `waitReadable` API to retain a separately cancellable future.
 
+A read driver may process a complete turn on the owner while its
+continuation stays parked. The socket releases its read slot before
+calling the driver. Returning true requests a fresh wait. The runtime
+checks the task, socket, reactor and current hooks again before
+renewing interest. Returning false hands control back to the frame.
+Record any pending operation and keep its inputs alive before returning.
+A recursive poll, a different reader or a replaced descriptor can
+invalidate the original registration.
+
 On a native selector, `disarmReadWatch` pauses delivery while the loop
 still owns the callback. A recursive poll must skip that registration.
 `armReadWatch` can reuse the callback only when its procedure and
@@ -244,6 +331,15 @@ When a header delimiter spans two reads, resume
 `searchHeaderEndOffset(start)` at `max(0, available - 3)`, using the
 number of unread bytes from before the fill. The offset is relative to
 the unread data and remains valid after buffer compaction.
+
+### Transferring a pending callback
+
+Use `replaceLocalCallback` to transfer the sole inline registration of a
+pending local future on its owner. The old callback must match both
+the procedure and its environment. The replacement must target the
+same runtime and preserve any resources held by the original callback.
+If the transfer returns false, all registrations stay in place. The
+caller can register a separate completion callback as usual.
 
 ## Cross-thread message ownership
 

@@ -20,6 +20,7 @@ import ../eventloop
 import ../private/platform except AF_INET, AF_INET6, IPPROTO_TCP, IPPROTO_IPV6, SOCK_STREAM
 import ../private/socket_stream
 import ../private/socket_release
+export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
 import ./streams
 import ./dns
@@ -103,6 +104,14 @@ proc driveReadableFrame*(s: TcpStream, timeoutMs: int, drive: ReadDriver): auto 
   ## The driver must record its progress before returning, check done after
   ## invoking user code, and own any buffers passed to a pending operation.
   s.socketReadableFrame(timeoutMs, drive)
+
+proc driveReadableSignal*(s: TcpStream, timeoutMs: int, drive: SignalReadDriver): auto =
+  ## Wait for input. On the owning reactor, drive one synchronous step
+  ## when ready. Returning true requests another wait with a fresh deadline.
+  ## On false, on fallback or if rearm is declined, resume the awaiting task.
+  ## The driver must record its progress before returning, check signal.stopped after
+  ## invoking user code, and own any buffers passed to a pending operation.
+  s.socketReadableSignal(timeoutMs, drive)
 
 when not defined(posix):
   proc tcpStreamWritevBorrowed(s: AsyncStream, first: pointer, firstLen: int,

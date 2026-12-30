@@ -21,11 +21,11 @@
 ## (CAS on `top`).
 
 import std/atomics
+import ./cache_layout
 
 const
   ChaseLevCapacity* = 8192  ## Fixed buffer size (power of 2)
   ChaseLevMask = ChaseLevCapacity - 1
-  CacheLineBytes = 64
 
 type
   DequeStorage[T] = object
@@ -34,9 +34,8 @@ type
 
   ChaseLevDeque*[T] = object
     buffer: ptr DequeStorage[T]
-    top: Atomic[int64]                           ## Thieves CAS here
-    topPad {.align(CacheLineBytes).}: array[CacheLineBytes - sizeof(Atomic[int64]), byte]
-    bottom: Atomic[int64]                        ## Owner pushes/pops here
+    top: Atomic[int64]  ## Thieves CAS here
+    bottom {.align(CpsCacheLineBytes).}: Atomic[int64]  ## Owner pushes/pops here
 
 proc initChaseLevDeque*[T](d: var ChaseLevDeque[T]) =
   ## Initialize the deque. Allocates a zero-initialized shared buffer.
@@ -98,6 +97,18 @@ proc steal*[T](d: var ChaseLevDeque[T]): T {.inline.} =
     var expected = t
     if d.top.compareExchange(expected, t + 1, moSequentiallyConsistent, moRelaxed):
       result = d.takeSlot(t)
+
+proc claimOldest*[T](d: var ChaseLevDeque[T]): T {.inline.} =
+  ## FIFO discipline for a producer that appends while all consumers,
+  ## including the owner, claim the oldest entry. Do not mix with pop()
+  ## until all consumers have stopped. The published end then only grows.
+  ## The acquire reads the producer's release publication. The CAS
+  ## selects one reader and takeSlot releases the storage for reuse.
+  let t = d.top.load(moRelaxed)
+  if t >= d.bottom.load(moAcquire): return default(T)
+  var expected = t
+  if d.top.compareExchange(expected, t + 1, moRelaxed, moRelaxed):
+    result = d.takeSlot(t)
 
 proc drainAll*[T](d: var ChaseLevDeque[T]) =
   ## Owner: pop and destroy all remaining items. Call during shutdown

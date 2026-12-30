@@ -8,11 +8,12 @@
 #include <stdarg.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 
-enum operation { Send, Vector, Receive, Duplicate, Accept, Dial, Status, Add, Wait, SetFlags, OpenPipe, Remove, PacketOut, PacketIn, Count };
+enum operation { Send, Vector, Receive, Duplicate, Accept, Dial, Status, Add, Wait, SetFlags, OpenPipe, Remove, PacketOut, PacketIn, Recheck, Count };
 struct rule { int fd, left, error, limit, hits; };
 static _Thread_local struct rule rules[Count];
 static _Thread_local void (*on_attempt)(void);
@@ -36,6 +37,35 @@ static struct rule *take(enum operation op, int fd) {
   errno = p->error;
   return p;
 }
+
+static int interrupt_probe(struct pollfd *set, nfds_t n, int timeout) {
+  /* Only the zero-time owner probes use this rule. */
+  if (timeout == 0 && rules[Recheck].left) {
+    for (nfds_t i = 0; i < n; ++i) {
+      if (take(Recheck, set[i].fd)) return 1;
+    }
+  }
+  return 0;
+}
+
+int __real_poll(struct pollfd *, nfds_t, int);
+int __wrap_poll(struct pollfd *set, nfds_t n, int timeout) {
+  if (interrupt_probe(set, n, timeout)) return -1;
+  return __real_poll(set, n, timeout);
+}
+
+#if defined(__GLIBC__)
+# if __GLIBC_PREREQ(2, 16)
+/* With fortification, the compiler may check a stack array with a
+ * runtime count via __poll_chk. Never inspect beyond the stated extent.
+ * Leave invalid sizes and all uninjected calls to libc's checked entry. */
+int __real___poll_chk(struct pollfd *, nfds_t, int, size_t);
+int __wrap___poll_chk(struct pollfd *set, nfds_t n, int timeout, size_t bytes) {
+  if (n <= bytes / sizeof(*set) && interrupt_probe(set, n, timeout)) return -1;
+  return __real___poll_chk(set, n, timeout, bytes);
+}
+# endif
+#endif
 
 ssize_t __real_send(int, const void *, size_t, int);
 ssize_t __wrap_send(int fd, const void *buf, size_t n, int flags) {

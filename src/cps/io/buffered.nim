@@ -10,6 +10,8 @@ when not (defined(js) or defined(nimdoc) or defined(nimscript)):
 import ../runtime
 import ../eventloop
 import ./streams
+when not (defined(js) or defined(nimdoc) or defined(nimscript)):
+  from ../private/socket_stream import readIntoStream
 
 # ============================================================
 # BufferedReader
@@ -27,6 +29,7 @@ type
     cap: int       ## Valid data end in buf
     bufSize: int   ## Chunk size for reads
     eof: bool
+    generation: uint64
 
 proc newBufferedReader*(stream: AsyncStream, bufSize: int = 8192): BufferedReader =
   ## Create a new buffered reader.
@@ -37,6 +40,7 @@ proc newBufferedReader*(stream: AsyncStream, bufSize: int = 8192): BufferedReade
     pos: 0,
     cap: 0,
     bufSize: initialSize,
+    generation: 1,
     eof: false
   )
 
@@ -53,6 +57,17 @@ proc bufferData*(br: BufferedReader): ptr UncheckedArray[char] {.inline.} =
   else:
     nil
 
+proc startGeneration*(br: BufferedReader): uint64 {.inline.} =
+  ## A nonzero value identifies the same start of the storage on this
+  ## reader until it grows or is handed off. Never infer contents from
+  ## this value. A parser must validate bytes and lengths on every fill.
+  ## Unread data starting at a pipeline offset always returns zero.
+  if br.pos == 0: br.generation else: 0'u64
+
+proc changeStorage(br: BufferedReader) {.inline.} =
+  # Never recycle a generation. Zero disables reuse permanently.
+  if br.generation != 0: inc br.generation
+
 proc bufferedChar*(br: BufferedReader, offset: int): char {.inline.} =
   ## Read at an offset relative to the first unread byte.
   br.buf[br.pos + offset]
@@ -60,10 +75,12 @@ proc bufferedChar*(br: BufferedReader, offset: int): char {.inline.} =
 proc consumeBuffered*(br: BufferedReader, count: int) {.inline.} =
   ## Consume bytes previously inspected through `bufferData`/`bufferedChar`.
   assert count >= 0 and count <= br.available
-  br.pos += count
-  if br.pos == br.cap:
+  let next = br.pos + count
+  if next == br.cap:
     br.pos = 0
     br.cap = 0
+  else:
+    br.pos = next
 
 proc atEof*(br: BufferedReader): bool {.inline.} =
   ## Returns true if the underlying stream has reached EOF and no buffered data remains.
@@ -100,20 +117,22 @@ proc compact(br: BufferedReader) {.inline.} =
 proc ensureSpace(br: BufferedReader) {.inline.} =
   ## Ensure buffer has room for at least bufSize bytes after cap.
   if br.buf.len - br.cap < br.bufSize:
+    br.changeStorage()
     br.buf.setLen(br.cap + br.bufSize)
 
-proc pollFillBuffer*(br: BufferedReader): BufferFillPoll =
-  ## Attempt one non-blocking, zero-copy fill without registering readiness.
-  ## Protocol drivers can inspect buffered data between retries and defer all
-  ## future/callback allocation until the socket actually needs to wait.
-  if br.eof:
-    return bfpEof
+proc prepareAppend(br: BufferedReader) {.noinline.} =
   br.compact()
-  if br.stream.readIntoProc == nil:
-    return bfpUnsupported
-  br.ensureSpace()
-  let n = br.stream.readIntoProc(br.stream,
-    addr br.buf[br.cap], br.bufSize)
+  if br.stream.readIntoProc != nil: br.ensureSpace()
+
+proc pollIntoSpace(br: BufferedReader, offset: int): BufferFillPoll {.inline.} =
+  # The caller has reserved a complete chunk starting at offset. Look up
+  # the live stream and its current hook on every fill. Only a successful
+  # read publishes data, including after a custom hook runs recursively.
+  if br.stream.readIntoProc == nil: return bfpUnsupported
+  when declared(readIntoStream):
+    let n = readIntoStream(br.stream, addr br.buf[offset], br.bufSize)
+  else:
+    let n = br.stream.readIntoProc(br.stream, addr br.buf[offset], br.bufSize)
   if n > 0:
     br.cap += n
     bfpData
@@ -124,6 +143,26 @@ proc pollFillBuffer*(br: BufferedReader): BufferFillPoll =
     bfpWouldBlock
   else:
     bfpError
+
+proc pollFillBuffer*(br: BufferedReader): BufferFillPoll =
+  ## Attempt one non-blocking, zero-copy fill without registering readiness.
+  ## Protocol drivers can inspect buffered data between retries and defer all
+  ## future/callback allocation until the socket actually needs to wait.
+  if br.eof:
+    return bfpEof
+  # A reader that just transferred a full header block can be
+  # empty without any storage. Give it a new chunk before reading.
+  if br.cap != 0 or br.buf.len < br.bufSize: br.prepareAppend()
+  br.pollIntoSpace(br.cap)
+
+proc tryPollEmpty*(br: BufferedReader, outcome: var BufferFillPoll): bool {.inline.} =
+  ## Attempt one fill of an idle reader with existing storage. False means
+  ## no attempt was made and outcome is untouched. In particular, leave
+  ## buffered input and any storage repair to the ordinary parser.
+  if unlikely(br.cap != 0 or br.buf.len < br.bufSize): return false
+  assert br.pos == 0
+  outcome = if br.eof: bfpEof else: br.pollIntoSpace(0)
+  true
 
 proc takeFillError*(br: BufferedReader): ref streams.AsyncIoError =
   ## Consume the transport's explanation for bfpError. Streams that only
@@ -198,6 +237,7 @@ template readAfterFill(br, fut, consume: untyped) =
 proc appendReadData(br: BufferedReader, data: string) {.inline.} =
   let needed = br.cap + data.len
   if needed > br.buf.len:
+    br.changeStorage()
     br.buf.setLen(needed)
   copyMem(addr br.buf[br.cap], unsafeAddr data[0], data.len)
   br.cap += data.len
@@ -390,6 +430,7 @@ proc extractHeaderBlock*(br: BufferedReader, endIdx: int): string {.inline.} =
   # backing string instead of allocating and copying it. The next fill grows a
   # fresh buffer lazily. Pipelined/body bytes still use the preserving path.
   if br.pos == 0 and endIdx + 4 == br.cap:
+    br.changeStorage()
     result = move(br.buf)
     result.setLen(endIdx)
     br.pos = 0

@@ -68,7 +68,7 @@ type
   RuntimeConfig* = object
     flavor*: RuntimeFlavor
     numWorkers*: int
-    pinWorkers*: bool
+    pinWorkers*: bool  ## Request one allowed CPU per worker on Linux.
     numBlockingThreads*: int
     maxSchedulerQueue*: int
     maxBlockingQueue*: int
@@ -88,6 +88,8 @@ type
     callbackDispatcher*: proc(cb: sink proc() {.closure.}) {.closure, gcsafe.}
     pinnedCallbackDispatcher*: proc(workerId: int,
       cb: sink proc() {.closure.}): bool {.closure, gcsafe.}
+    admittedCancellationDispatcher: proc(workerId: int,
+      cb: sink proc() {.closure.}): bool {.closure, gcsafe.}
     closureReleaseDispatcher*: proc(workerId: int,
       task: OwnedClosureTask): bool {.closure, gcsafe.}
     ownedClosureDispatcher*: proc(workerId: int,
@@ -106,7 +108,18 @@ type
     shardWaits: seq[Atomic[pointer]]
     waitBuckets: seq[Atomic[uint]]
     waitBucketMask: int
+    # Compare identities at publication. A worker can install a different
+    # delivery hook after the same reusable callback was registered.
     nativePinnedProc, nativePinnedEnv: pointer
+    nativeCallbackProc, nativeCallbackEnv: pointer
+    ownerCompletion: proc(rt: CpsRuntime, worker: int,
+      cb: var proc() {.closure.}): bool {.nimcall, gcsafe.}
+    # Cold path publication gate. The high bit closes admission and the
+    # remaining bits count external scheduler borrowers.
+    schedulerBorrowState: Atomic[uint]
+    # Wake calls use a distinct lifetime gate because worker-owned loops are
+    # retired before the scheduler publication gate closes.
+    wakeBorrowState: Atomic[uint]
 
   RuntimeHandle* = object
     ## Borrowed lightweight runtime reference (Tokio-like Handle).
@@ -117,6 +130,23 @@ type
     ## Scoped enter guard restoring prior runtime context.
     prev* {.cursor.}: CpsRuntime
     active*: bool
+
+  DispatcherBorrowKind = enum
+    ## Scope protecting managed runtime dispatch fields from final teardown.
+    dbRejected
+    dbLocal
+    dbExternal
+    dbNested
+
+  DispatcherBorrow = object
+    kind: DispatcherBorrowKind
+    previousRuntime: pointer
+    previousDepth: int
+    activeDepth: int
+
+  DispatcherActivation = object
+    previousRuntime: pointer
+    previousDepth: int
 
   RuntimeAffinityError* = object of CatchableError
     ## Raised when a future/resource cannot move across runtimes.
@@ -140,16 +170,19 @@ type
     base: CallbackNode
     newer: ptr CallbackNode
 
+  # Pack two nonconcurrent flags so the overlap hint fits without
+  # growing the common future headers, including byte-valued futures.
+  FutureFlag = enum lastCallbackAlways, forwardedSource
+
   CpsFuture*[T] {.cpsMtAcyclic.} = ref object
     ## A future value produced by a CPS computation.
     ## Uses atomic state + lock-free callback stack.
-    # Pack the small fields together to make room for a cleanup callback.
     perfMode: FuturePerfMode
-    localLastAlways: bool
+    flags: set[FutureFlag]
     inlineTargetWorker: int16
     runtimePinned: Atomic[bool]
     localState: uint8
-    fromCancelSource: bool
+    ioCancelPosted: Atomic[bool]
     value: T
     error: ref CatchableError
     atomicState: Atomic[int]  # FutureState*, published with release ordering
@@ -173,20 +206,23 @@ type
     ## Uses atomic state + lock-free callback stack.
     # Group the small fields so the cleanup slot fits in the same footprint.
     perfMode: FuturePerfMode
-    localLastAlways: bool
+    flags: set[FutureFlag]
     inlineTargetWorker: int16
     runtimePinned: Atomic[bool]
     permitTaken: Atomic[bool]
     localState: uint8
+    ioCancelPosted: Atomic[bool]
+    # Reading an owner-local completion checks the state and its
+    # affinity together. Keep the queue and callback owners separate.
+    localOwnerThreadToken: pointer
+    localOwnerSchedulerPtr: pointer
+    localOwnerWorkerId: int
     error: ref CatchableError
     atomicState: Atomic[int]  # FutureState*, published with release ordering
     callbackHead: Atomic[pointer]
     inlineCallback: proc() {.closure.}
     localLastCallback: proc() {.closure.}
     inlineTargetRuntime {.cursor.}: CpsRuntime
-    localOwnerThreadToken: pointer
-    localOwnerSchedulerPtr: pointer
-    localOwnerWorkerId: int
     localCallbacks: seq[LocalCallbackThunk]
     ownerRuntime* {.cursor.}: CpsRuntime
     rootContinuationPtr: pointer
@@ -200,10 +236,9 @@ const
   FutureStatePending = 0
   FutureStateCompleting = 2
   FutureStateCancelling = 4
-  # Only a shared, already pending syscall can enter InIo. A concurrent
-  # cancellation may replace this state with a rooted, aligned reference
-  # to the outermost future to cancel. Its low terminal bit is also clear.
-  # The reactor consumes the reference exactly once on commit or retry.
+  # During a shared I/O attempt a cancellation may replace InIo with the
+  # rooted source itself or a stack of linked requests. All three are
+  # nonterminal. Only the owner exchanges out and consumes these roots.
   FutureStateInIo = 6
   # Only the owner's byte uses this marker. A promoted future uses
   # atomicState thereafter, including on the worker that shared it.
@@ -321,6 +356,8 @@ var currentSchedulerPtr* {.threadvar.}: pointer
 var currentEventLoopPtr* {.threadvar.}: pointer
 var currentEventLoopRuntimePtr* {.threadvar.}: pointer
 var currentIoShardId* {.threadvar.}: int
+var dispatcherBorrowRuntime {.threadvar.}: pointer
+var dispatcherBorrowDepth {.threadvar.}: int
 
 var mtModeEnabled* {.threadvar.}: bool
 var mtDispatcher* {.threadvar.}: proc(c: sink Continuation) {.nimcall, gcsafe.}
@@ -386,7 +423,7 @@ proc defaultRuntimeConfig*(): RuntimeConfig =
   RuntimeConfig(
     flavor: rfCurrentThread,
     numWorkers: 0,
-    pinWorkers: true,
+    pinWorkers: false,
     numBlockingThreads: 0,
     maxSchedulerQueue: DefaultSchedulerQueueCap,
     maxBlockingQueue: DefaultBlockingQueueCap
@@ -434,6 +471,187 @@ proc tryCurrentRuntime*(): RuntimeHandle =
   ## Return the runtime bound to this thread without creating one.
   toHandle(cast[CpsRuntime](currentRuntimeCtx))
 
+const SchedulerBorrowClosed = 1'u shl (sizeof(uint) * 8 - 1)
+
+when defined(cpsDispatchBorrowProbe):
+  ## Diagnostic barrier after an external dispatcher borrow is admitted and
+  ## before its managed field is read. The separate closer signal lets a test
+  ## release the publisher while shutdown is waiting for that borrow.
+  var
+    dispatchBorrowProbeTarget*: Atomic[pointer]
+    dispatchBorrowProbeSecondTarget*: Atomic[pointer]
+    dispatchBorrowProbeEntered*: Atomic[int]
+    dispatchBorrowProbeClosing*: Atomic[int]
+    dispatchBorrowProbeRelease*: Atomic[int]
+
+  proc pauseDispatchBorrowProbe(rt: CpsRuntime) {.inline.} =
+    if dispatchBorrowProbeTarget.load(moAcquire) == cast[pointer](rt):
+      dispatchBorrowProbeEntered.store(1, moRelease)
+      while dispatchBorrowProbeRelease.load(moAcquire) == 0:
+        cpuRelax()
+
+  proc dispatchBorrowProbeClean*(): bool {.inline.} =
+    ## Test whether this thread restored its dispatcher state after a probe.
+    dispatcherBorrowRuntime == nil and dispatcherBorrowDepth == 0
+
+proc beginSchedulerBorrow(rt: CpsRuntime): bool {.inline.} =
+  ## Protect an external scheduler submission from final retirement. The
+  ## closed bit and borrower count share one atomic modification order, so a
+  ## publisher cannot enter after shutdown has observed the last borrower.
+  if rt == nil: return false
+  var state = rt.schedulerBorrowState.load(moAcquire)
+  while (state and SchedulerBorrowClosed) == 0:
+    doAssert state < SchedulerBorrowClosed - 1
+    if rt.schedulerBorrowState.compareExchange(
+        state, state + 1'u, moAcquireRelease, moAcquire):
+      return true
+
+proc endSchedulerBorrow(rt: CpsRuntime) {.inline.} =
+  ## Release one successful beginSchedulerBorrow after the submission ends.
+  doAssert rt != nil
+  let prior = rt.schedulerBorrowState.fetchSub(1'u, moAcquireRelease)
+  doAssert (prior and not SchedulerBorrowClosed) != 0
+
+proc localDispatcherBorrow(): DispatcherBorrow {.inline.} =
+  # A worker cannot outlive its join. No external admission is needed.
+  DispatcherBorrow(kind: dbLocal, activeDepth: 1)
+
+proc beginDispatcherBorrow(rt: CpsRuntime): DispatcherBorrow {.inline.} =
+  ## Read managed dispatcher fields only while final teardown cannot clear
+  ## their closure environments. The runtime's own scheduler workers cannot
+  ## outlive their join, so their ordinary path needs no atomic operation.
+  if rt == nil:
+    return DispatcherBorrow(kind: dbRejected)
+  if dispatcherBorrowRuntime == cast[pointer](rt) and
+      dispatcherBorrowDepth > 0:
+    inc dispatcherBorrowDepth
+    return DispatcherBorrow(kind: dbNested,
+      activeDepth: dispatcherBorrowDepth)
+  if rt.flavor != rfMultiThread or
+      (isSchedulerWorker and currentRuntimeCtx == cast[pointer](rt)):
+    return localDispatcherBorrow()
+  if not rt.beginSchedulerBorrow():
+    return DispatcherBorrow(kind: dbRejected)
+  result = DispatcherBorrow(kind: dbExternal,
+    previousRuntime: dispatcherBorrowRuntime,
+    previousDepth: dispatcherBorrowDepth,
+    activeDepth: 1)
+  dispatcherBorrowRuntime = cast[pointer](rt)
+  dispatcherBorrowDepth = 1
+
+proc endDispatcherBorrow(rt: CpsRuntime, borrow: DispatcherBorrow) {.inline.} =
+  ## Finish a matching beginDispatcherBorrow on the same thread. Release
+  ## nested borrows first. Local and rejected borrows need no cleanup.
+  case borrow.kind
+  of dbNested:
+    doAssert dispatcherBorrowRuntime == cast[pointer](rt) and
+      dispatcherBorrowDepth > 1
+    dec dispatcherBorrowDepth
+  of dbExternal:
+    doAssert dispatcherBorrowRuntime == cast[pointer](rt) and
+      dispatcherBorrowDepth == 1
+    dispatcherBorrowRuntime = borrow.previousRuntime
+    dispatcherBorrowDepth = borrow.previousDepth
+    rt.endSchedulerBorrow()
+  else:
+    discard
+
+proc dispatcherBorrowAccepted(borrow: DispatcherBorrow): bool {.inline.} =
+  ## Return whether the caller may access the dispatcher during this borrow.
+  borrow.kind != dbRejected
+
+proc dispatcherBorrowActive(rt: CpsRuntime): bool {.inline.} =
+  ## Return whether this thread currently tracks a borrow for this runtime.
+  ## Worker-local access can succeed without installing a tracked borrow.
+  rt != nil and dispatcherBorrowDepth > 0 and
+    dispatcherBorrowRuntime == cast[pointer](rt)
+
+proc activateDispatcherBorrow(rt: CpsRuntime,
+                              borrow: DispatcherBorrow): DispatcherActivation {.inline.} =
+  ## A publication cohort can hold raw borrows for several runtimes. Make the
+  ## selected runtime visible to its nested native dispatcher without changing
+  ## any borrow count, then restore the acquisition stack after this node.
+  doAssert borrow.dispatcherBorrowAccepted()
+  result = DispatcherActivation(previousRuntime: dispatcherBorrowRuntime,
+    previousDepth: dispatcherBorrowDepth)
+  dispatcherBorrowRuntime = cast[pointer](rt)
+  dispatcherBorrowDepth = max(1, borrow.activeDepth)
+
+proc deactivateDispatcherBorrow(activation: DispatcherActivation) {.inline.} =
+  dispatcherBorrowRuntime = activation.previousRuntime
+  dispatcherBorrowDepth = activation.previousDepth
+
+proc retainRejectedCallback[T](cb: var T) {.inline.} =
+  ## No owner remains after the dispatcher gate closes. Refcount atomics do
+  ## not make an arbitrary captured destructor owner-agnostic, so keep the raw
+  ## closure pair inert under every memory mode.
+  discard takeClosureTask(cb)
+
+proc retainRejectedContinuation(c: var Continuation) {.inline.} =
+  ## Transfer the caller's existing reference into an inert root without any
+  ## refcount operation on the publishing thread. The recorded owner has
+  ## stopped, so neither execution nor destruction is valid here.
+  if c != nil:
+    zeroMem(addr c, sizeof(c))
+
+proc closeSchedulerBorrows(rt: CpsRuntime) =
+  ## Reject new external submissions and wait for admitted publishers.
+  ## Workers can still run callbacks during this wait. The scheduler checks
+  ## the queues again before allowing any worker to retire.
+  if rt == nil: return
+  discard rt.schedulerBorrowState.fetchOr(
+    SchedulerBorrowClosed, moAcquireRelease)
+  when defined(cpsDispatchBorrowProbe):
+    var closing = 0
+    if dispatchBorrowProbeTarget.load(moAcquire) == cast[pointer](rt):
+      closing = closing or 1
+    if dispatchBorrowProbeSecondTarget.load(moAcquire) == cast[pointer](rt):
+      closing = closing or 2
+    if closing != 0:
+      discard dispatchBorrowProbeClosing.fetchOr(closing, moAcquireRelease)
+  var spins = 0
+  while (rt.schedulerBorrowState.load(moAcquire) and
+      not SchedulerBorrowClosed) != 0:
+    inc spins
+    if spins < 64:
+      cpuRelax()
+    else:
+      sleep(0)
+      spins = 0
+
+proc beginWakeBorrow(rt: CpsRuntime): bool {.inline.} =
+  ## Protect a foreign-thread selector wake from loop retirement. The closed
+  ## bit and borrower count share one atomic order, matching scheduler borrows.
+  if rt == nil: return false
+  var state = rt.wakeBorrowState.load(moAcquire)
+  while (state and SchedulerBorrowClosed) == 0:
+    doAssert state < SchedulerBorrowClosed - 1
+    if rt.wakeBorrowState.compareExchange(
+        state, state + 1'u, moAcquireRelease, moAcquire):
+      return true
+
+proc endWakeBorrow(rt: CpsRuntime) {.inline.} =
+  ## Release one successful beginWakeBorrow after the last access to the
+  ## target loop. Shutdown waits for these wake operations to finish.
+  doAssert rt != nil
+  let prior = rt.wakeBorrowState.fetchSub(1'u, moAcquireRelease)
+  doAssert (prior and not SchedulerBorrowClosed) != 0
+
+proc closeWakeBorrows(rt: CpsRuntime) =
+  ## Close foreign wake admission before any worker-owned loop can retire.
+  if rt == nil: return
+  discard rt.wakeBorrowState.fetchOr(
+    SchedulerBorrowClosed, moAcquireRelease)
+  var spins = 0
+  while (rt.wakeBorrowState.load(moAcquire) and
+      not SchedulerBorrowClosed) != 0:
+    inc spins
+    if spins < 64:
+      cpuRelax()
+    else:
+      sleep(0)
+      spins = 0
+
 proc newCurrentThreadRuntime*(): CpsRuntime =
   ## Create a new current thread runtime.
   result = CpsRuntime()
@@ -443,12 +661,15 @@ proc newCurrentThreadRuntime*(): CpsRuntime =
   result.ioShardSetPtr = nil
   result.ioShardCount = 0
   result.schedulerPtr = nil
+  result.schedulerBorrowState.store(0'u, moRelaxed)
+  result.wakeBorrowState.store(0'u, moRelaxed)
   result.blockingPoolPtr = nil
   result.blockingThreadCount = 0
   result.maxBlockingQueue = DefaultBlockingQueueCap
   result.continuationDispatcher = nil
   result.callbackDispatcher = nil
   result.pinnedCallbackDispatcher = nil
+  result.admittedCancellationDispatcher = nil
   result.closureReleaseDispatcher = nil
   result.ownedClosureDispatcher = nil
   result.yieldDispatcher = nil
@@ -467,8 +688,9 @@ proc newMultiThreadRuntime*(numWorkers: int = 0,
                             numBlockingThreads: int = 0,
                             maxSchedulerQueue: int = DefaultSchedulerQueueCap,
                             maxBlockingQueue: int = DefaultBlockingQueueCap,
-                            pinWorkers: bool = true): CpsRuntime =
-  ## Create a new multi thread runtime.
+                            pinWorkers: bool = false): CpsRuntime =
+  ## Create a multi-threaded runtime. Workers inherit the caller's CPU
+  ## affinity by default. On Linux, set `pinWorkers` for per-worker binding.
   if gMtRuntimeFactory == nil:
     raise newException(ValueError, "MT runtime factory not registered; import cps/mt first")
   let cfg = RuntimeConfig(
@@ -573,11 +795,28 @@ proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
   {.cast(gcsafe).}:
     result = rt.pinnedCallbackDispatcher(currentWorkerId, move(cbArg))
 
-proc rememberWorkerDispatcher(rt: CpsRuntime) =
-  # Save comparison keys before the scheduler starts. A custom dispatcher
-  # can be installed after a registration, so compare only on delivery.
+proc bindAdmittedCancellation(rt: CpsRuntime,
+    dispatcher: typeof(rt.admittedCancellationDispatcher)) =
+  # Only the native scheduler can return previously admitted cancellation
+  # work to an owner after submissions close.
+  rt.admittedCancellationDispatcher = dispatcher
+
+proc rememberWorkerDispatcher(rt: CpsRuntime, finish: typeof(rt.ownerCompletion)) =
+  # Bind completion separately from new admissions. Only the original
+  # dispatchers may use this route, even if a hook changes mid-wait.
+  rt.ownerCompletion = finish
   rt.nativePinnedProc = rawProc(rt.pinnedCallbackDispatcher)
   rt.nativePinnedEnv = rawEnv(rt.pinnedCallbackDispatcher)
+  rt.nativeCallbackProc = rawProc(rt.callbackDispatcher)
+  rt.nativeCallbackEnv = rawEnv(rt.callbackDispatcher)
+
+proc usesWorkerQueue(rt: CpsRuntime): bool {.inline.} =
+  rt.nativePinnedProc == rawProc(rt.pinnedCallbackDispatcher) and
+    rt.nativePinnedEnv == rawEnv(rt.pinnedCallbackDispatcher)
+
+proc usesRuntimeQueue(rt: CpsRuntime): bool {.inline.} =
+  rt.nativeCallbackProc == rawProc(rt.callbackDispatcher) and
+    rt.nativeCallbackEnv == rawEnv(rt.callbackDispatcher)
 
 proc singleDelivery(cb: sink proc() {.closure.}): proc() {.closure.} =
   ## A custom dispatcher may retain or serially replay a job.
@@ -597,9 +836,9 @@ proc deliverWorkerCompletion(cb: sink proc() {.closure.}) {.inline.} =
   if rt == nil or rt.flavor != rfMultiThread or not isSchedulerWorker or
       rt.pinnedCallbackDispatcher == nil:
     cb()
-  elif rt.nativePinnedProc == rawProc(rt.pinnedCallbackDispatcher) and
-      rt.nativePinnedEnv == rawEnv(rt.pinnedCallbackDispatcher):
-    if not deferCurrentWorker(cb): cb()
+  elif likely(rt.usesWorkerQueue()):
+    if not rt.ownerCompletion(rt, currentWorkerId, cb) and not deferCurrentWorker(cb):
+      cb()
   else:
     let once = singleDelivery(move(cb))
     if not deferCurrentWorker(once): once()
@@ -869,9 +1108,21 @@ proc bounce*(t: var Trampoline): bool {.inline.} =
     return false
   result = not t.current.fn.isNil
 
-proc needsDispatch(targetRt: CpsRuntime): bool {.inline.} =
-  targetRt != nil and targetRt.continuationDispatcher != nil and
-     (not isSchedulerWorker or currentRuntimeCtx != cast[pointer](targetRt))
+proc localRuntimeOwner(targetRt: CpsRuntime): bool {.inline.} =
+  targetRt == nil or
+    (isSchedulerWorker and currentRuntimeCtx == cast[pointer](targetRt))
+
+proc canRunInline(targetRt: CpsRuntime): bool {.inline.} =
+  ## Inspect an off-runtime dispatcher only while teardown cannot clear it.
+  if targetRt.localRuntimeOwner():
+    return true
+  let borrow = targetRt.beginDispatcherBorrow()
+  if not borrow.dispatcherBorrowAccepted():
+    return false
+  try:
+    result = targetRt.continuationDispatcher == nil
+  finally:
+    targetRt.endDispatcherBorrow(borrow)
 
 template withOwner(targetRt: CpsRuntime, body: untyped) =
   let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
@@ -898,7 +1149,7 @@ template runInlineIfLocal*(frame: Continuation, body: untyped) =
   ## through its owner. Restore the original binding on all exits.
   block:
     let targetRt {.cursor.} = frame.runtimeOwner
-    if not needsDispatch(targetRt) and mtDispatcher == nil:
+    if targetRt.canRunInline() and mtDispatcher == nil:
       withOwner(targetRt):
         body
 
@@ -908,9 +1159,17 @@ proc run*(c: sink Continuation): Continuation {.discardable.} =
   ## The fn pointer is loaded exactly once per iteration to prevent
   ## TOCTOU races when another thread modifies the continuation.
   let targetRt {.cursor.} = if c != nil: c.runtimeOwner else: nil
-  if needsDispatch(targetRt):
-    targetRt.continuationDispatcher(c)
-    return nil
+  if not targetRt.localRuntimeOwner():
+    let borrow = targetRt.beginDispatcherBorrow()
+    if not borrow.dispatcherBorrowAccepted():
+      retainRejectedContinuation(c)
+      return nil
+    try:
+      if targetRt.continuationDispatcher != nil:
+        targetRt.continuationDispatcher(move(c))
+        return nil
+    finally:
+      targetRt.endDispatcherBorrow(borrow)
   # Compatibility hook for embedders using the original MT dispatcher API.
   if mtDispatcher != nil:
     mtDispatcher(c)
@@ -962,23 +1221,43 @@ proc rootedOwnerOp[F: CpsFuture | CpsVoidFuture](
       let held {.cursor.} = cast[F](target)
       GC_unref(held)
 
+proc dispatchLocalOwnerOp(rt: CpsRuntime, owner: int,
+                          op: sink proc() {.closure.},
+                          acceptedCancellation: bool): bool {.inline.} =
+  # Only the native scheduler knows that this work was already accepted.
+  # A replacement pinned hook keeps its existing behavior and ownership.
+  if acceptedCancellation and rt.usesWorkerQueue() and
+      rt.admittedCancellationDispatcher != nil:
+    return rt.admittedCancellationDispatcher(owner, move(op))
+  rt.pinnedCallbackDispatcher(owner, move(op))
+
 proc tryHopLocalOpToOwner[F: CpsFuture | CpsVoidFuture](
-    fut: F, op: sink proc() {.closure.}): bool =
+    fut: F, op: sink proc() {.closure.},
+    acceptedCancellation = false): bool =
   let rt {.cursor.} = fut.ownerRuntime
   let owner = fut.localOwnerWorkerId
-  if rt == nil or rt.pinnedCallbackDispatcher == nil or owner < 0:
+  if rt == nil or owner < 0:
     return false
-  if currentSchedulerPtr == fut.localOwnerSchedulerPtr and
-      borrowUntilPinnedReturn(owner):
-    # The scheduler will return the borrowed task to this same inbox
-    # after the operation. Only the owner touches the future's ARC count.
-    return rt.pinnedCallbackDispatcher(owner, move(op))
+  let dispatchBorrow = rt.beginDispatcherBorrow()
+  if not dispatchBorrow.dispatcherBorrowAccepted():
+    retainRejectedCallback(op)
+    return false
+  try:
+    if rt.pinnedCallbackDispatcher == nil:
+      return false
+    if currentSchedulerPtr == fut.localOwnerSchedulerPtr and
+        borrowUntilPinnedReturn(owner):
+      # The scheduler will return the borrowed task to this same inbox
+      # after the operation. Only the owner touches the future's ARC count.
+      return rt.dispatchLocalOwnerOp(owner, move(op), acceptedCancellation)
 
-  var rooted = rootedOwnerOp(fut, move(op))
-  GC_ref(fut)
-  result = rt.pinnedCallbackDispatcher(owner, move(rooted))
-  if not result:
-    GC_unref(fut)
+    var rooted = rootedOwnerOp(fut, move(op))
+    GC_ref(fut)
+    result = rt.dispatchLocalOwnerOp(owner, move(rooted), acceptedCancellation)
+    if not result:
+      GC_unref(fut)
+  finally:
+    rt.endDispatcherBorrow(dispatchBorrow)
 
 proc raiseLocalAffinityViolation(opName: string) {.noinline.} =
   let msg = "local-fast future " & opName &
@@ -1243,15 +1522,20 @@ template defineRunCheck*(name: untyped, output: typed) =
   ## an output on first suspension, but never replaces a published one.
   ## Use the pending state only on its owner. A transition, promotion or
   ## unverified entry always falls back to the full check in the step.
-  var recheck = UseSharedState
+  var recheck {.noinit.}: uint8
   let signal =
     if output != nil and isLocalFast(output) and localAffinityOk(output): addr output.localState
-    else: addr recheck
-  template name(value: untyped): bool =
+    else:
+      recheck = UseSharedState
+      addr recheck
+  template name(value: untyped, missing: untyped = nil): bool =
     (if likely(signal[] == FutureStatePending):
        false
      else:
-       checkedCompletion(value))
+       when missing is bool:
+         if value == nil: missing
+         else: checkedCompletion(value)
+       else: checkedCompletion(value))
 
 template ownerRuntimeRef(fut: typed): CpsRuntime =
   ## Borrow the future's cursor field directly at the call site. Returning it
@@ -1378,35 +1662,69 @@ proc migrateTo*(fut: CpsVoidFuture, handle: RuntimeHandle) =
       ": future is runtime-pinned")
 
 proc dispatchCallback(rt: CpsRuntime, targetWorker: int,
-                      cb: sink proc() {.closure.}) {.inline.} =
+                      cb: sink proc() {.closure.},
+                      fromFuture: static bool = true) {.inline.} =
   ## Fire a single callback on the target runtime, dispatching to workers
   ## when the runtime has a scheduler dispatcher configured.
-  statInc(rtCallbacksFired)
-  if rt != nil and targetWorker != -1 and
-     rt.pinnedCallbackDispatcher != nil:
-    {.cast(gcsafe).}:
-      discard rt.pinnedCallbackDispatcher(targetWorker, move(cb))
-  elif rt != nil and rt.callbackDispatcher != nil:
-    {.cast(gcsafe).}:
-      rt.callbackDispatcher(move(cb))
+  # Direct worker turns share dispatcher semantics without registering a
+  # future callback. Keep those turns out of the future counters.
+  when fromFuture:
+    statInc(rtCallbacksFired)
+  if rt != nil:
+    let dispatchBorrow = rt.beginDispatcherBorrow()
+    if not dispatchBorrow.dispatcherBorrowAccepted():
+      retainRejectedCallback(cb)
+      return
+    try:
+      if targetWorker != -1 and rt.pinnedCallbackDispatcher != nil:
+        {.cast(gcsafe).}:
+          if likely(rt.usesWorkerQueue()):
+            if not rt.ownerCompletion(rt, targetWorker, cb):
+              discard rt.pinnedCallbackDispatcher(targetWorker, move(cb))
+          else:
+            discard rt.pinnedCallbackDispatcher(targetWorker,
+              singleDelivery(move(cb)))
+        return
+      if rt.callbackDispatcher != nil:
+        {.cast(gcsafe).}:
+          # Decide at publication. The owner can install a dispatcher
+          # after the same reusable callback was registered on a future.
+          if unlikely(not rt.usesRuntimeQueue()):
+            rt.callbackDispatcher(singleDelivery(move(cb)))
+          elif not isSchedulerWorker or
+              currentRuntimePointer() != cast[pointer](rt) or
+              not rt.ownerCompletion(rt, currentWorkerId, cb):
+            rt.callbackDispatcher(move(cb))
+        return
+
+      let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
+      var mustEnter = rt != prevRt
+      # ST fast path: if this callback targets the default current-thread
+      # runtime and no explicit runtime is entered, avoid enter/leave churn.
+      if mustEnter and prevRt == nil and rt.flavor == rfCurrentThread and
+          cast[pointer](rt) == loadMainRuntimeFast():
+        mustEnter = false
+      if mustEnter:
+        setCurrentRuntime(rt)
+      try:
+        try:
+          cb()
+        except CatchableError:
+          statInc(rtCallbackErrors)
+      finally:
+        if mustEnter:
+          setCurrentRuntime(prevRt)
+    finally:
+      rt.endDispatcherBorrow(dispatchBorrow)
   else:
     let prevRt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
-    var mustEnter = rt != nil and rt != prevRt
-    # ST fast path: if this callback targets the default current-thread
-    # runtime and no explicit runtime is entered, avoid enter/leave churn.
-    if mustEnter and prevRt == nil and rt.flavor == rfCurrentThread and
-       cast[pointer](rt) == loadMainRuntimeFast():
-      mustEnter = false
-    if mustEnter:
-      setCurrentRuntime(rt)
     try:
       try:
         cb()
       except CatchableError:
         statInc(rtCallbackErrors)
     finally:
-      if mustEnter:
-        setCurrentRuntime(prevRt)
+      discard prevRt
 
 # Callback nodes may outlive their registering OS thread. Nim 2.2's
 # allocShared uses the thread allocator under ARC, and a later thread may
@@ -1436,19 +1754,25 @@ proc takeCallbackProc(node: ptr CallbackNode): proc() {.closure.} {.inline.} =
   copyMem(addr result, addr node.task, sizeof(result))
   node.task = default(OwnedClosureTask)
 
-proc fireCallbackNode(node: ptr CallbackNode) {.inline.} =
+proc fireCallbackNode(node: ptr CallbackNode, admitted: bool) {.inline.} =
   var task = node.task
   node.task = default(OwnedClosureTask)
   let targetRt {.cursor.} = cast[CpsRuntime](node.targetRuntime)
   let targetWorker = int(node.targetWorker)
-  if targetRt != nil and targetWorker != -1 and
-     targetRt.ownedClosureDispatcher != nil:
-    {.cast(gcsafe).}:
-      if targetRt.ownedClosureDispatcher(targetWorker, task):
-        return
-    when compileOption("gc", "atomicArc"):
-      releaseClosureTask(task, proc() {.closure.})
-    return
+  if targetRt != nil and targetWorker != -1:
+    if not admitted:
+      # The target owner has closed admission. Keep the raw owner-affine
+      # capture inert under every memory mode.
+      return
+    when defined(cpsDispatchBorrowProbe):
+      pauseDispatchBorrowProbe(targetRt)
+    if targetRt.ownedClosureDispatcher != nil:
+      {.cast(gcsafe).}:
+        if targetRt.ownedClosureDispatcher(targetWorker, task):
+          return
+      # A rejected raw pair still belongs to the recorded owner. That owner is
+      # unavailable, so no publishing thread may destroy the capture.
+      return
   var cb: proc() {.closure.}
   copyMem(addr cb, addr task, sizeof(cb))
   task = default(OwnedClosureTask)
@@ -1460,6 +1784,92 @@ proc fireCallbackNode(node: ptr CallbackNode) {.inline.} =
 proc freeCallbackNode(node: ptr CallbackNode) {.inline.} =
   statInc(rtCallbackNodesFreed)
   freeCallbackStorage(node)
+
+const InlineCallbackBorrowCapacity = 4
+
+type CallbackBorrowEntry = object
+  runtime: pointer
+  borrow: DispatcherBorrow
+
+proc fireCallbackStack(head: pointer) {.inline.} =
+  ## One future completion publishes one detached observer cohort. Acquire at
+  ## most one borrow per target runtime before transferring any callback, so
+  ## gate closure cannot split observers of this completion for that runtime.
+  ## Multiple runtimes linearize independently in first-observer order.
+  var inlineBorrows: array[InlineCallbackBorrowCapacity, CallbackBorrowEntry]
+  var inlineLen = 0
+  var overflow: seq[CallbackBorrowEntry]
+
+  var scan = head
+  while scan != nil and scan != CallbackClosed:
+    let node = cast[ptr CallbackNode](scan)
+    let target = node.targetRuntime
+    if target != nil:
+      var known = false
+      for i in 0 ..< inlineLen:
+        if inlineBorrows[i].runtime == target:
+          known = true
+          break
+      if not known:
+        for entry in overflow:
+          if entry.runtime == target:
+            known = true
+            break
+      if not known:
+        let rt {.cursor.} = cast[CpsRuntime](target)
+        let entry = CallbackBorrowEntry(runtime: target,
+          borrow: rt.beginDispatcherBorrow())
+        if inlineLen < InlineCallbackBorrowCapacity:
+          inlineBorrows[inlineLen] = entry
+          inc inlineLen
+        else:
+          overflow.add(entry)
+    scan = node.next
+
+  try:
+    var p = head
+    while p != nil and p != CallbackClosed:
+      let node = cast[ptr CallbackNode](p)
+      p = node.next
+      var selected: DispatcherBorrow
+      var found = node.targetRuntime == nil
+      if not found:
+        for i in 0 ..< inlineLen:
+          if inlineBorrows[i].runtime == node.targetRuntime:
+            selected = inlineBorrows[i].borrow
+            found = true
+            break
+        if not found:
+          for entry in overflow:
+            if entry.runtime == node.targetRuntime:
+              selected = entry.borrow
+              found = true
+              break
+      let admitted = node.targetRuntime == nil or
+        (found and selected.dispatcherBorrowAccepted())
+      try:
+        if admitted and node.targetRuntime != nil:
+          let rt {.cursor.} = cast[CpsRuntime](node.targetRuntime)
+          let activation = rt.activateDispatcherBorrow(selected)
+          try:
+            fireCallbackNode(node, true)
+          finally:
+            deactivateDispatcherBorrow(activation)
+        else:
+          fireCallbackNode(node, admitted)
+      except CatchableError:
+        statInc(rtCallbackErrors)
+      finally:
+        freeCallbackNode(node)
+  finally:
+    if overflow.len > 0:
+      for i in countdown(overflow.high, 0):
+        let rt {.cursor.} = cast[CpsRuntime](overflow[i].runtime)
+        rt.endDispatcherBorrow(overflow[i].borrow)
+    if inlineLen > 0:
+      for i in countdown(inlineLen - 1, 0):
+        let rt {.cursor.} = cast[CpsRuntime](inlineBorrows[i].runtime)
+        rt.endDispatcherBorrow(inlineBorrows[i].borrow)
 
 proc closeAndTakeCallbackStack[T](fut: CpsFuture[T]): pointer {.inline.} =
   while true:
@@ -1496,16 +1906,7 @@ proc fireCallbacks[T](fut: CpsFuture[T], head: pointer) {.inline.} =
       except CatchableError:
         statInc(rtCallbackErrors)
     return
-  var p = head
-  while p != nil and p != CallbackClosed:
-    let node = cast[ptr CallbackNode](p)
-    p = node.next
-    try:
-      fireCallbackNode(node)
-    except CatchableError:
-      statInc(rtCallbackErrors)
-    finally:
-      freeCallbackNode(node)
+  fireCallbackStack(head)
 
 proc fireCallbacks(fut: CpsVoidFuture, head: pointer) {.inline.} =
   if head == CallbackInline:
@@ -1522,19 +1923,11 @@ proc fireCallbacks(fut: CpsVoidFuture, head: pointer) {.inline.} =
       except CatchableError:
         statInc(rtCallbackErrors)
     return
-  var p = head
-  while p != nil and p != CallbackClosed:
-    let node = cast[ptr CallbackNode](p)
-    p = node.next
-    try:
-      fireCallbackNode(node)
-    except CatchableError:
-      statInc(rtCallbackErrors)
-    finally:
-      freeCallbackNode(node)
+  fireCallbackStack(head)
 
 proc fireLocalCallback(workerId: int, targetRt: CpsRuntime,
-                          cbArg: sink proc() {.closure.}) {.inline.} =
+                       cbArg: sink proc() {.closure.},
+                       fromFuture: static bool = true) {.inline.} =
   var cb = move(cbArg)
   if cb == nil:
     return
@@ -1543,7 +1936,7 @@ proc fireLocalCallback(workerId: int, targetRt: CpsRuntime,
     if targetRt == nil:
       cb()
     else:
-      dispatchCallback(targetRt, workerId, move(cb))
+      dispatchCallback(targetRt, workerId, move(cb), fromFuture)
   except CatchableError:
     statInc(rtCallbackErrors)
 
@@ -1555,7 +1948,7 @@ proc fireLocalCallbacks[F: CpsFuture | CpsVoidFuture](fut: F) =
   let target {.cursor.} = fut.inlineTargetRuntime
   fut.inlineTargetRuntime = nil
   var last = move(fut.localLastCallback)
-  let runLast = fut.localLastAlways or fut.error != nil
+  let runLast = lastCallbackAlways in fut.flags or fut.error != nil
   if fut.localCallbacks.len > 0:
     var pending = move(fut.localCallbacks)
     for i in countdown(pending.high, 0):
@@ -1974,7 +2367,7 @@ template checkRead(fut: untyped) =
 
 proc settledSlot[T](fut: CpsFuture[T]): lent T {.inline.} =
   when not supportsCopyMem(T):
-    if fut.fromCancelSource:
+    if forwardedSource in fut.flags:
       return fut.cancelSource.value
     if fut.valueOwner != nil:
       return fut.valueOwner.value
@@ -2154,7 +2547,7 @@ proc addCallbackOnRuntime[F: CpsFuture | CpsVoidFuture](fut: F,
       # Two listeners on one runtime can share the inline slots. Put
       # the older one last, just like pushing onto the callback stack.
       fut.localLastCallback = move(fut.inlineCallback)
-      fut.localLastAlways = true
+      fut.flags.incl(lastCallbackAlways)
       fut.inlineCallback = move(cb)
       return
     fut.localCallbacks.add LocalCallbackThunk(cb: move(cb), targetRuntime: targetRt)
@@ -2182,6 +2575,29 @@ proc addCallback*(fut: CpsVoidFuture,
   ## Register a callback to run when the future completes.
   addCallbackOnRuntime(fut,
     cast[CpsRuntime](defaultCallbackRuntimePtr()), move(cb))
+
+proc transferLocalCallback[F: CpsFuture | CpsVoidFuture](fut: F,
+    previous, replacement: proc() {.closure.}): bool {.inline.} =
+  if fut.perfMode == fpLocalFast:
+    fut.ensureLocalAffinity("replaceLocalCallback")
+    if previous != nil and replacement != nil and
+        fut.localState == FutureStatePending and fut.localCallbacks.len == 0 and
+        fut.inlineTargetRuntime == cast[CpsRuntime](defaultCallbackRuntimePtr()) and
+        fut.inlineCallback == previous:
+      fut.inlineCallback = replacement
+      return true
+
+proc replaceLocalCallback*[T](fut: CpsFuture[T],
+                              previous, replacement: proc() {.closure.}): bool =
+  ## Hand a pending local subscription to another callback on the same
+  ## runtime, in place. Only the newest, exact inline registration can be
+  ## transferred. A declined transfer leaves every callback untouched.
+  fut.transferLocalCallback(previous, replacement)
+
+proc replaceLocalCallback*(fut: CpsVoidFuture,
+                           previous, replacement: proc() {.closure.}): bool =
+  ## As with a value future, transfer only the exact latest subscription.
+  fut.transferLocalCallback(previous, replacement)
 
 proc watchSignal(signal: CpsVoidFuture, cb: sink proc() {.closure.}): uint =
   # Only the event loop creates these private, uniquely owned callbacks.
@@ -2320,7 +2736,7 @@ proc promoteLocal[F: CpsFuture | CpsVoidFuture](fut: F) =
     fut.callbackHead.store(nil, moRelaxed)
     if fut.localLastCallback != nil:
       # Rebuild the stack in registration order before sharing it.
-      if fut.localLastAlways:
+      if lastCallbackAlways in fut.flags:
         addCallbackOnRuntime(fut, inlineRt, move(fut.localLastCallback))
       else:
         registerFailureCallback(fut, inlineRt, move(fut.localLastCallback))
@@ -2390,16 +2806,49 @@ proc publishCancellation[F: CpsFuture | CpsVoidFuture](fut: F) =
     else:
       fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
-proc deferIoCancellation[F: CpsFuture | CpsVoidFuture](requested: F,
-    state: var Atomic[int], expected: var int): bool {.noinline.} =
-  # No waiting on a syscall or another worker. Retain the entire timeout
-  # chain only when cancellation actually overlaps an active I/O attempt.
-  let token = cast[int](requested)
-  assert cast[uint](token) > FutureStateInIo.uint and not isTerminalFutureState(token)
+type IoCancellation = object
+  requested: pointer
+  prior: ptr IoCancellation
+
+when defined(cpsAttemptCounters):
+  var ioCancellationNodes {.threadvar.}: int
+
+proc deferIoCancellation[F: CpsFuture | CpsVoidFuture](fut, requested: F,
+    expected: var int) {.noinline.} =
+  # A direct request cannot be invalidated by a wrapper settling. Coalesce
+  # further requests behind it, without allocating anything in this case.
+  let direct = cast[int](fut)
+  assert cast[uint](direct) > FutureStateInIo.uint and not isTerminalFutureState(direct)
+  if expected == direct or requested.ioCancelPosted.load(moAcquire): return
+  if expected == FutureStateInIo and requested == fut:
+    GC_ref(fut)
+    if fut.atomicState.compareExchange(expected, direct, moAcquireRelease, moAcquire):
+      return
+    GC_unref(fut)
+    if expected == direct or cast[uint](expected) < FutureStateInIo.uint: return
+
+  # A linked request may become ineffective before the owner can retry it.
+  # Append competing requests without dereferencing any published node.
+  let node = cast[ptr IoCancellation](allocCallbackStorage(sizeof(IoCancellation).csize_t))
+  if node == nil: raise newException(OutOfMemDefect, "Cannot retain I/O cancellation")
+  node.requested = cast[pointer](requested)
   GC_ref(requested)
-  if state.compareExchange(expected, token, moAcquireRelease, moAcquire):
-    return true
+  # A local wrapper has just one publisher. Mark it before transferring
+  # its root, with no late store after the owner has taken the request.
+  let local = requested.isLocalFast
+  if local: requested.ioCancelPosted.store(true, moRelease)
+  while expected != direct and cast[uint](expected) >= FutureStateInIo.uint:
+    if not local and requested.ioCancelPosted.load(moAcquire): break
+    node.prior = if expected == FutureStateInIo: nil else: cast[ptr IoCancellation](expected)
+    if fut.atomicState.compareExchange(expected, cast[int](node), moAcquireRelease, moAcquire):
+      # Shared callers may coalesce only after successful publication.
+      # Never inspect the node again, even if a callback already ran.
+      if not local: requested.ioCancelPosted.store(true, moRelease)
+      when defined(cpsAttemptCounters): inc ioCancellationNodes
+      return
+  if local: requested.ioCancelPosted.store(false, moRelease)
   GC_unref(requested)
+  freeCallbackStorage(node)
 
 proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut, requested: F): bool =
   # The source arbitrates cancellation against handoff. Once a permit or a
@@ -2417,8 +2866,9 @@ proc reserveCancellation[F: CpsFuture | CpsVoidFuture](fut, requested: F): bool 
       if fut.atomicState.compareExchange(expected, FutureStateCancelling,
                                           moAcquireRelease, moAcquire):
         return true
-      if expected != FutureStateInIo: break
-      if deferIoCancellation(requested, fut.atomicState, expected): return false
+      if cast[uint](expected) < FutureStateInIo.uint: break
+      deferIoCancellation(fut, requested, expected)
+      if cast[uint](expected) >= FutureStateInIo.uint: return false
       # An attempt which made no progress may already be pending again.
       if expected != FutureStatePending: break
   # A caller explicitly settled the wrapper during reservation. Never leave
@@ -2433,13 +2883,22 @@ proc cancelHere[F: CpsFuture | CpsVoidFuture](fut: sink F) {.noinline.} =
   if reserveCancellation(fut, fut):
     publishCancellation(fut)
 
-proc cancelOnOwner[F: CpsFuture | CpsVoidFuture](fut: F) {.noinline.} =
+proc cancelOnOwner[F: CpsFuture | CpsVoidFuture](
+    fut: F, acceptedCancellation = false) {.noinline.} =
   let target = cast[pointer](fut)
-  if not fut.tryHopLocalOpToOwner(proc() {.closure.} =
+  var op = proc() {.closure.} =
     let local {.cursor.} = cast[F](target)
     cancelHere(local)
-  ):
+  if not fut.tryHopLocalOpToOwner(move(op), acceptedCancellation):
     raiseLocalAffinityViolation("cancel")
+
+proc cancelAcceptedIoRequest[F: CpsFuture | CpsVoidFuture](fut: F) {.inline.} =
+  # The source reserved this request before its I/O attempt completed.
+  # Processing that reservation is not a new public cancellation request.
+  if fut.perfMode == fpLocalFast and not fut.localAffinityOk():
+    cancelOnOwner(fut, acceptedCancellation = true)
+  else:
+    cancelHere(fut)
 
 proc cancel*[T](fut: CpsFuture[T]) =
   ## Cancel a pending operation and notify its waiters.
@@ -2452,12 +2911,12 @@ proc publishForwarded[T](dest: sink CpsFuture[T], source: CpsFuture[T]) =
   # Hold the last reference across inline callbacks, after checking affinity.
   if dest.tryClaimHandoff():
     publishHandoff(dest):
-      if dest.cancelSource == source and not source.fromCancelSource and
+      if dest.cancelSource == source and forwardedSource notin source.flags and
           source.valueOwner == nil:
-        dest.fromCancelSource = true
+        dest.flags.incl(forwardedSource)
       elif source.valueOwner != nil:
         dest.valueOwner = source.valueOwner
-      elif source.fromCancelSource:
+      elif forwardedSource in source.flags:
         dest.valueOwner = source.cancelSource
       else:
         dest.valueOwner = source
@@ -2483,7 +2942,7 @@ proc completeFrom*[T](dest, source: CpsFuture[T]) =
         let canRetain = not (dest.isSharedSafe and source.isLocalFast)
       else:
         let canRetain = dest.isLocalFast and source.isLocalFast
-      let linked = dest.cancelSource == source and not source.fromCancelSource and
+      let linked = dest.cancelSource == source and forwardedSource notin source.flags and
                    source.valueOwner == nil
       if (canRetain or linked) and (dest.isSharedSafe or dest.localAffinityOk()):
         dest.publishForwarded(source)
@@ -2506,6 +2965,49 @@ proc beginIoAttempt*[F: CpsFuture | CpsVoidFuture](fut: F): bool {.inline.} =
   var expected = FutureStatePending
   fut.atomicState.compareExchange(expected, FutureStateInIo, moAcquireRelease, moAcquire)
 
+proc finishIoCancellations[F: CpsFuture | CpsVoidFuture](fut: F,
+    previous: int, committed: bool) {.noinline.} =
+  if previous == cast[int](fut):
+    try:
+      if not committed: fut.cancel()
+    finally:
+      GC_unref(fut)
+    return
+  # Only the owner can inspect this detached list. Honor the earliest
+  # still effective request first, even if a callback runs synchronously.
+  var head: ptr IoCancellation
+  var node = cast[ptr IoCancellation](previous)
+  while node != nil:
+    let prior = node.prior
+    node.prior = head
+    head = node
+    node = prior
+  try:
+    if not committed:
+      var failure: ref CatchableError
+      node = head
+      while node != nil and not fut.finished:
+        let requested {.cursor.} = cast[F](node.requested)
+        # A foreign local wrapper queues the cancellation back to its own
+        # worker. That worker can find the source inside a later attempt.
+        # Release this attempt's hint before dispatching or entering it.
+        if requested.isLocalFast:
+          requested.ioCancelPosted.store(false, moRelease)
+        try:
+          requested.cancelAcceptedIoRequest()
+        except CatchableError as err:
+          # A rejected owner hop cannot consume another request.
+          if failure == nil: failure = err
+        node = node.prior
+      if failure != nil: raise failure
+  finally:
+    while head != nil:
+      let requested {.cursor.} = cast[F](head.requested)
+      GC_unref(requested)
+      node = head
+      head = head.prior
+      freeCallbackStorage(node)
+
 proc endIoAttempt*[F: CpsFuture | CpsVoidFuture](fut: F, committed: bool) {.inline.} =
   ## Commit a successful transfer for completeHandoff. Otherwise restore a
   ## cancellable wait. A deferred cancellation can run inline on this path.
@@ -2517,11 +3019,7 @@ proc endIoAttempt*[F: CpsFuture | CpsVoidFuture](fut: F, committed: bool) {.inli
   let previous = fut.atomicState.exchange(next, moAcquireRelease)
   if unlikely(previous != FutureStateInIo):
     assert cast[uint](previous) > FutureStateInIo.uint and not isTerminalFutureState(previous)
-    let requested {.cursor.} = cast[F](previous)
-    try:
-      if not committed: requested.cancel()
-    finally:
-      GC_unref(requested)
+    finishIoCancellations(fut, previous, committed)
 
 # ============================================================
 # Atomic counter for thread-safe waitAll / allTasks

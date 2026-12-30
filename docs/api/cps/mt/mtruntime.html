@@ -72,9 +72,9 @@
       <ul class="simple nested-toc-section">initMtRuntime
   <li><a class="reference" href="#initMtRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool" title="initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
               maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;
-              pinWorkers: bool = true): EventLoop">initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
+              pinWorkers: bool = false): EventLoop">initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
               maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;
-              pinWorkers: bool = true): EventLoop</a></li>
+              pinWorkers: bool = false): EventLoop</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">ioShardCount
@@ -194,11 +194,11 @@
   <div id="initMtRuntime,int,int,int,int,bool">
   <dt><pre><span class="Keyword">proc</span> <a href="#initMtRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool"><span class="Identifier">initMtRuntime</span></a><span class="Other">(</span><span class="Identifier">numWorkers</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span> <span class="Identifier">numBlockingThreads</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                    <span class="Identifier">maxSchedulerQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">65536</span><span class="Other">;</span>
-                   <span class="Identifier">maxBlockingQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">65536</span><span class="Other">;</span> <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="../eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a> {.
+                   <span class="Identifier">maxBlockingQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">65536</span><span class="Other">;</span> <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="../eventloop.html#EventLoop"><span class="Identifier">EventLoop</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Compatibility wrapper: create an MT runtime and install it as main/current.
+    Create an MT runtime and install it as main/current. Workers inherit the caller's CPU mask unless Linux CPU pinning is requested.
     
   </dd>
 </div>

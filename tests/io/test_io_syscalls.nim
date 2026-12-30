@@ -5,6 +5,8 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
   from std/posix import EINTR, EAGAIN, ENOSPC, EMFILE, EIO, ECONNABORTED, EADDRNOTAVAIL,
     alarm, fcntl, FD_CLOEXEC, F_GETFD, ENOSYS, O_NONBLOCK, F_GETFL
   import cps/[eventloop, transform]
+  from cps/eventloop {.all.} as loopInternals import NativeSockets
+  from std/importutils import privateAccess
   from cps/private/platform import SocketAttemptLimit
   when compileOption("threads"):
     import cps/[reactorpool, mt]
@@ -12,12 +14,12 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
 
   {.compile: "socket_faults.c".}
   {.passL: "-Wl,--wrap=send,--wrap=writev,--wrap=recv,--wrap=sendto,--wrap=recvfrom,--wrap=fcntl,--wrap=accept4".}
-  {.passL: "-Wl,--wrap=connect,--wrap=getsockopt,--wrap=epoll_create1,--wrap=epoll_ctl,--wrap=epoll_wait,--wrap=pipe2,--wrap=pthread_create".}
+  {.passL: "-Wl,--wrap=connect,--wrap=getsockopt,--wrap=epoll_create1,--wrap=epoll_ctl,--wrap=epoll_wait,--wrap=poll,--wrap=__poll_chk,--wrap=pipe2,--wrap=pthread_create".}
 
   type Operation = enum
     sendCall, vectorCall, receiveCall, duplicateCall, acceptCall, dialCall,
     statusCall, addCall, waitCall, setFlagsCall, pipeCall, removeCall,
-    packetOut, packetIn
+    packetOut, packetIn, recheckCall
 
   proc inject(op, fd, count, err, limit: cint) {.importc: "socket_fault".}
   proc hits(op: cint): cint {.importc: "socket_hits".}
@@ -375,21 +377,22 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
 
     # Bound a startup deadlock when run directly or by the Nimble test task.
     discard alarm(30)
-    test "poolSelectorFailure":
-      # Selector creation runs inside the runtime initialization lock.
-      # The other shards must be able to finish starting and unwind.
-      let before = openFds()
-      selectorFault(2)
-      var rejected = false
-      try:
-        let pool = startReactorPool(ready, numReactors = 4, pinReactors = false)
-        pool.shutdown()
-      except CatchableError:
-        rejected = true
-      doAssert rejected and openFds() == before
-      let fresh = startReactorPool(ready, numReactors = 2, pinReactors = false)
-      fresh.shutdown()
-      doAssert openFds() == before
+    when NativeSockets:
+      test "poolSelectorFailure":
+        # Selector creation runs inside the runtime initialization lock.
+        # The other shards must be able to finish starting and unwind.
+        let before = openFds()
+        selectorFault(2)
+        var rejected = false
+        try:
+          let pool = startReactorPool(ready, numReactors = 4, pinReactors = false)
+          pool.shutdown()
+        except CatchableError:
+          rejected = true
+        doAssert rejected and openFds() == before
+        let fresh = startReactorPool(ready, numReactors = 2, pinReactors = false)
+        fresh.shutdown()
+        doAssert openFds() == before
 
     test "poolSetupFailure":
       let before = openFds()
@@ -416,19 +419,20 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
         doAssert rejected == (mode != 2)
         doAssert openFds() == before
 
-    test "schedulerSelectorFailure":
-      # Exercise both the parent selector and worker selectors, then retry.
-      let before = openFds()
-      for n in [1, 3, 5, 0]:
-        selectorFault(n.cint)
-        var rejected = false
-        try:
-          let rt = newMultiThreadRuntime(numWorkers = 4, pinWorkers = false)
-          rt.shutdownMtRuntime()
-        except CatchableError:
-          rejected = true
-        doAssert rejected == (n != 0)
-        doAssert openFds() == before
+    when NativeSockets:
+      test "schedulerSelectorFailure":
+        # Exercise both the parent selector and worker selectors, then retry.
+        let before = openFds()
+        for n in [1, 3, 5, 0]:
+          selectorFault(n.cint)
+          var rejected = false
+          try:
+            let rt = newMultiThreadRuntime(numWorkers = 4, pinWorkers = false)
+            rt.shutdownMtRuntime()
+          except CatchableError:
+            rejected = true
+          doAssert rejected == (n != 0)
+          doAssert openFds() == before
 
     test "schedulerStartup":
       let before = openFds()
@@ -512,8 +516,7 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
     doAssert openFds() == before
     sock.close()
 
-  const nimIoselector {.strdefine.} = ""
-  when nimIoselector in ["", "epoll"]:
+  when NativeSockets:
     test "readRegistration":
       connected:
         fault(addCall, rx.fd, ENOSPC, 2)
@@ -580,6 +583,36 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
         var steps = 0
         proc again(done: proc(): bool {.closure.}): bool =
           doAssert not done()
+          inc steps
+          var ch: char
+          doAssert rx.readIntoProc(rx, addr ch, 1) == 1 and ch == 'a'
+          getEventLoop().unregister(rx.fd)
+          fault(addCall, rx.fd, ENOSPC, 2)
+          return true
+        when defined(cpsSharedFuturesOnly):
+          fault(addCall, rx.fd, ENOSPC, 2)
+        let task = wait(rx, again)
+        when not defined(cpsSharedFuturesOnly):
+          doAssert not task.finished
+          runCps(tx.AsyncStream.write("a"))
+        until task.finished
+        fault(addCall, rx.fd, 0, 0)
+        doAssert task.hasError and task.getError() of AsyncIoError
+        when defined(cpsSharedFuturesOnly): doAssert steps == 0
+        else: doAssert steps == 1
+        runCps(tx.AsyncStream.write("still open"))
+        rx.checkBytes("still open")
+
+    test "signalDriverRegistration":
+      # Exercise a replacement interest, including the regular future
+      # fallback used when frame handoff is disabled.
+      proc wait(s: TcpStream, step: SignalReadDriver):
+          CpsVoidFuture {.cps.} =
+        await s.driveReadableSignal(1000, step)
+      connected:
+        var steps = 0
+        proc again(signal: FrameSignal): bool =
+          doAssert not signal.stopped
           inc steps
           var ch: char
           doAssert rx.readIntoProc(rx, addr ch, 1) == 1 and ch == 'a'
@@ -698,6 +731,138 @@ when defined(linux) and not defined(android) and (defined(gcc) or defined(clang)
         runCps(tx.AsyncStream.write("abc"))
         until read.finished
         doAssert read.read() == "abc"
+
+    from std/posix import socketpair, AF_UNIX, SOCK_STREAM, write, read, close
+
+    test "nestedProbeInterrupted":
+      # The winner of the first kernel selection can be either socket.
+      # Interrupt two attempts to claim the other member of the batch.
+      let loop = getEventLoop()
+      privateAccess(typeof(loop[]))
+      var peers: array[2, array[2, cint]]
+      var served: array[2, int]
+      var entered = 0
+      proc listener(index: int): proc() {.closure.} =
+        result = proc() =
+          let fd = peers[index][0]
+          var x: char
+          doAssert posix.read(fd, addr x, 1) == 1 and x == 'q'
+          loop.unregister(fd.int)
+          inc served[index]
+          inc entered
+          if entered == 1:
+            let epoch = loop.ioBatch
+            let start = loop.nextReady
+            let rest = loop.pendingEvents
+            doAssert rest == 1
+            fault(recheckCall, SocketHandle(peers[1-index][0]), EINTR, 2)
+            for attempt in 1 .. 2:
+              doAssert not loop.poll()
+              doAssert hits(recheckCall.cint) == attempt.cint
+              doAssert loop.nextReady == start and loop.pendingEvents == rest
+              doAssert loop.ioBatch == epoch and entered == 1
+            doAssert loop.poll() and entered == 2 and loop.ioBatch == epoch
+      for i in 0 .. 1:
+        doAssert socketpair(posix.AF_UNIX, posix.SOCK_STREAM, 0, peers[i]) == 0
+        let fd = SocketHandle(peers[i][0])
+        setBlocking(fd, false)
+        loop.armReadWatch(fd, listener(i))
+        var token = 'q'
+        doAssert posix.write(peers[i][1], addr token, 1) == 1
+      doAssert loop.poll() and served == [1, 1]
+      doAssert not loop.poll()
+      for pair in peers:
+        for fd in pair: discard posix.close(fd)
+
+    when NativeSockets:
+      from cps/private/socket_selector import fd
+      test "interruptedAfterDryPeer":
+        # Match the fault to the third FD in the actual kernel batch.
+        # Each nested poll first observes a live but now dry registration.
+        let loop = newEventLoop()
+        privateAccess(typeof(loop[]))
+        var peers: array[3, array[2, cint]]
+        var served, idle, target: int
+        proc take(key: int) =
+          var x: char
+          doAssert posix.read(cint(key), addr x, 1) == 1 and x == 'q'
+        proc listener(key: int): proc() {.closure.} =
+          result = proc() =
+            inc served
+            doAssert served == 1 or (served == 2 and key == target)
+            take(key)
+            loop.unregister(key)
+            if served != 1: return
+            let epoch = loop.ioBatch
+            let start = loop.nextReady
+            doAssert loop.pendingEvents == 2
+            idle = loop.readyEvents[][start].fd
+            target = loop.readyEvents[][start + 1].fd
+            take(idle)
+            fault(recheckCall, SocketHandle(target), EINTR, 2)
+            for attempt in 1 .. 2:
+              doAssert not loop.poll()
+              doAssert hits(recheckCall.cint) == attempt.cint
+              doAssert loop.ioBatch == epoch and served == 1
+              doAssert loop.nextReady == start and loop.pendingEvents == 2
+            doAssert loop.poll() and served == 2 and loop.ioBatch == epoch
+            doAssert loop.pendingEvents == 0
+        for p in peers.mitems:
+          doAssert socketpair(posix.AF_UNIX, posix.SOCK_STREAM, 0, p) == 0
+          let handle = SocketHandle(p[0])
+          setBlocking(handle, false)
+          loop.armReadWatch(handle, listener(int(p[0])))
+          var token = 'q'
+          doAssert posix.write(p[1], addr token, 1) == 1
+        doAssert loop.poll() and served == 2
+        doAssert not loop.poll() and loop.userIoHandleCount == 1
+        loop.unregister(idle)
+        for p in peers:
+          for raw in p: discard posix.close(raw)
+
+    test "renewalProbeInterrupted":
+      # A replacement waiting in the priority FIFO must keep its place
+      # through EINTR. Falling through to epoll would deliver too early.
+      let loop = newEventLoop()
+      var pair: array[2, cint]
+      doAssert socketpair(posix.AF_UNIX, posix.SOCK_STREAM, 0, pair) == 0
+      let fd = SocketHandle(pair[0])
+      var obsolete, calls = 0
+      loop.armReadWatch(fd, proc() = inc obsolete)
+      loop.armReadWatch(fd, proc() =
+        inc calls
+        loop.unregister(fd.int))
+      var token = 'q'
+      doAssert posix.write(pair[1], addr token, 1) == 1
+      fault(recheckCall, fd, EINTR, 2)
+      for attempt in 1 .. 2:
+        doAssert not loop.poll() and calls == 0 and obsolete == 0
+        doAssert hits(recheckCall.cint) == attempt.cint
+      doAssert loop.poll() and calls == 1 and obsolete == 0
+      doAssert not loop.poll() and loop.userIoHandleCount == 0
+      for raw in pair: discard posix.close(raw)
+
+    test "waitInterruptedSweep":
+      when NativeSockets:
+        connected:
+          let loop = getEventLoop()
+          privateAccess(typeof(loop[]))
+          let read = rx.AsyncStream.read(3)
+          runCps(tx.AsyncStream.write("abc"))
+          let batch = loop.ioBatch
+          let storage = cast[pointer](loop.readyEvents)
+          fault(waitCall, osInvalidSocket, EINTR, 3)
+          for attempt in 1 .. 3:
+            discard loop.poll()
+            doAssert loop.ioBatch == batch and not read.finished
+            doAssert loop.pendingEvents == 0 and not loop.inDispatch
+          doAssert hits(waitCall.cint) == 3
+          discard loop.poll()
+          doAssert loop.ioBatch == batch + 1 and cast[pointer](loop.readyEvents) == storage
+          until read.finished
+          doAssert read.read() == "abc"
+          discard loop.poll()
+          doAssert loop.pendingEvents == 0 and not loop.inDispatch
 
     test "waitInterrupted":
       connected:

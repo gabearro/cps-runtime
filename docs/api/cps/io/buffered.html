@@ -164,8 +164,16 @@
 <li><a class="reference" href="#searchHeaderEndOffset%2CBufferedReader%2Carray%5BN%2Cint%5D" title="searchHeaderEndOffset[N: static int](br: BufferedReader; ends: var array[N, int]): int">searchHeaderEndOffset[N: static int](br: BufferedReader; ends: var array[N, int]): int</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">startGeneration
+  <li><a class="reference" href="#startGeneration%2CBufferedReader" title="startGeneration(br: BufferedReader): uint64">startGeneration(br: BufferedReader): uint64</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">takeFillError
   <li><a class="reference" href="#takeFillError%2CBufferedReader" title="takeFillError(br: BufferedReader): ref streams.AsyncIoError">takeFillError(br: BufferedReader): ref streams.AsyncIoError</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">tryPollEmpty
+  <li><a class="reference" href="#tryPollEmpty%2CBufferedReader%2CBufferFillPoll" title="tryPollEmpty(br: BufferedReader; outcome: var BufferFillPoll): bool">tryPollEmpty(br: BufferedReader; outcome: var BufferFillPoll): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">waitFillBuffer
@@ -523,6 +531,18 @@
 </div>
 
 </div>
+<div id="startGeneration-procs-all">
+  <div id="startGeneration,BufferedReader">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startGeneration%2CBufferedReader"><span class="Identifier">startGeneration</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">uint64</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    A nonzero value identifies the same start of the storage on this reader until it grows or is handed off. Never infer contents from this value. A parser must validate bytes and lengths on every fill. Unread data starting at a pipeline offset always returns zero.
+
+  </dd>
+</div>
+
+</div>
 <div id="takeFillError-procs-all">
   <div id="takeFillError,BufferedReader">
   <dt><pre><span class="Keyword">proc</span> <a href="#takeFillError%2CBufferedReader"><span class="Identifier">takeFillError</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ref</span> <span class="Identifier">streams</span><span class="Other">.</span><span class="Identifier">AsyncIoError</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -530,6 +550,18 @@
   <dd>
 
     Consume the transport's explanation for bfpError. Streams that only return a negative status keep the original generic diagnostic.
+
+  </dd>
+</div>
+
+</div>
+<div id="tryPollEmpty-procs-all">
+  <div id="tryPollEmpty,BufferedReader,BufferFillPoll">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tryPollEmpty%2CBufferedReader%2CBufferFillPoll"><span class="Identifier">tryPollEmpty</span></a><span class="Other">(</span><span class="Identifier">br</span><span class="Other">:</span> <a href="buffered.html#BufferedReader"><span class="Identifier">BufferedReader</span></a><span class="Other">;</span> <span class="Identifier">outcome</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="buffered.html#BufferFillPoll"><span class="Identifier">BufferFillPoll</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Attempt one fill of an idle reader with existing storage. False means no attempt was made and outcome is untouched. In particular, leave buffered input and any storage repair to the ordinary parser.
 
   </dd>
 </div>
@@ -583,7 +615,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:27 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 18:13:33 UTC</small>
       </div>
     </div>
   </div>

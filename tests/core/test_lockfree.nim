@@ -229,18 +229,26 @@ type Ticket = object
 var seen: array[WrapCount + 1, Atomic[bool]]
 var finishedPushing: Atomic[bool]
 
-proc takeTicket(q: ptr ChaseLevDeque[Ticket]) {.thread.} =
+proc claimTicket(ticket: Ticket, previous: var int) =
+  doAssert ticket.number in previous + 1 .. WrapCount
+  doAssert ticket.check == -ticket.number
+  doAssert not seen[ticket.number].exchange(true, moRelaxed)
+  previous = ticket.number
+
+proc takeTicket[oldest: static bool](q: ptr ChaseLevDeque[Ticket]) {.thread.} =
+  var previous: int
   while true:
-    let ticket = q[].steal()
+    let ticket = when oldest: q[].claimOldest() else: q[].steal()
     if ticket.number == 0:
       if finishedPushing.load(moAcquire) and q[].isEmpty(): return
       cpuRelax()
     else:
-      doAssert ticket.number in 1 .. WrapCount
-      doAssert ticket.check == -ticket.number
-      doAssert not seen[ticket.number].exchange(true, moRelaxed)
+      claimTicket(ticket, previous)
 
-proc testDequeWrap() =
+proc testDequeWrap(oldest: static bool) =
+  finishedPushing.store(false, moRelaxed)
+  for i in 1 .. WrapCount: seen[i].store(false, moRelaxed)
+  var previous: int
   var q: ChaseLevDeque[Ticket]
   q.initChaseLevDeque()
   for i in 1 .. ChaseLevCapacity:
@@ -249,12 +257,18 @@ proc testDequeWrap() =
   var extra = Ticket(number: 1, check: -1)
   doAssert not q.push(extra) and extra.number == 1
   var thieves: array[3, Thread[ptr ChaseLevDeque[Ticket]]]
-  for t in mitems(thieves): createThread(t, takeTicket, addr q)
+  for t in mitems(thieves): createThread(t, takeTicket[oldest], addr q)
   for i in ChaseLevCapacity + 1 .. WrapCount:
     var ticket = Ticket(number: i, check: -i)
     while not q.push(ticket):
       doAssert ticket.number == i and ticket.check == -i
       cpuRelax()
+    when oldest:
+      # Owner claims at the same end as its peers while continuing to
+      # publish. Every consumer must see a strictly increasing subsequence.
+      if (i and 1) == 0:
+        let local = q.claimOldest()
+        if local.number != 0: claimTicket(local, previous)
   finishedPushing.store(true, moRelease)
   for t in mitems(thieves): joinThread(t)
   doAssert q.isEmpty()
@@ -703,7 +717,8 @@ block testConsumerTakesPayload:
     doAssert not ring.tryDequeue(received)
   echo "PASS: bounded multi-consumer queue transfers the stored payload"
 
-testDequeWrap()
+testDequeWrap(false)
+testDequeWrap(true)
 testLockFreeFutures()
 testSignalWaitRace()
 testCallbackProducerExit()

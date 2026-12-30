@@ -15,27 +15,29 @@ type
   TimeoutError* = object of AsyncIoError
 
   AsyncStream* = ref object of RootObj
-    ## Base stream type with proc-field vtable dispatch.
-    closed*: bool
+    ## Base stream with optional borrowed I/O hooks. The caller must keep
+    ## both input spans alive until a borrowed write finishes.
+    ##
+    ## Buffered readers can use `readIntoProc` to fill existing storage.
+    ## A positive result is the number of bytes read. Zero indicates EOF,
+    ## −1 asks the reader to wait for readiness and smaller values report
+    ## an error. The provider can supply its cause in `readIntoError`.
+    ## The reader takes the error before rearming. Without these hooks it
+    ## uses the allocating `read` path.
+    # Keep the allocating and close operations together. A readiness
+    # turn uses the borrowed hooks and closed flag next to the socket
+    # state in derived streams. The hooks stay independently mutable.
     readProc*: proc(s: AsyncStream, size: int): CpsFuture[string]
     writeProc*: proc(s: AsyncStream, data: string): CpsVoidFuture
-    ## Optional borrowed write. The caller retains `data` until completion.
-    ## Transports use it to avoid refcounting/copying connection-owned buffers.
+    closeProc*: proc(s: AsyncStream)
+    readIntoError*: ref AsyncIoError
     writeBorrowedProc*: proc(s: AsyncStream, data: pointer,
                              size: int): CpsVoidFuture
     writevBorrowedProc*: proc(s: AsyncStream, first: pointer, firstLen: int,
                               second: pointer, secondLen: int): CpsVoidFuture
-    closeProc*: proc(s: AsyncStream)
-    ## Optional zero-copy read API for buffered consumers.
-    ## readIntoProc: read up to `size` bytes directly into `buf`.
-    ##   Returns >0 = bytes read, 0 = EOF, -1 = EAGAIN, < -1 = error.
-    ## On error the provider may attach the cause to readIntoError. The
-    ## reader takes it before arming another read on the same stream.
-    ## waitReadableProc: register for readability, complete when data available.
-    ## If nil, BufferedReader falls back to the allocating read() path.
     readIntoProc*: proc(s: AsyncStream, buf: pointer, size: int): int
-    readIntoError*: ref AsyncIoError
     waitReadableProc*: proc(s: AsyncStream): CpsVoidFuture
+    closed*: bool
 
 # ============================================================
 # Stream dispatch procs

@@ -236,15 +236,15 @@ proc leaveDeferred[Action](state: var DeferredState[Action]): bool {.inline.} =
   # Keep private state access here, just as on entry.
   state.active.fetchSub(1, moAcquireRelease) == 1
 
-template withDeferredFrame(env, body: untyped) =
+template withDeferredFrame(env, body, skipped, failure, reject: untyped) =
   # A step returns its frame by sink. Keep a separate owner until after
   # the finally block has released this step's claim.
   let owner = env
   if enterDeferred(owner.cpsDeferred):
     try:
       body
-    except CatchableError as err:
-      failDeferred(owner, err)
+    except CatchableError as failure:
+      reject
       owner.fn = nil
       owner.state = csFinished
     finally:
@@ -256,7 +256,7 @@ template withDeferredFrame(env, body: untyped) =
     # returning its permit so no later bounce can replay the step.
     owner.fn = nil
     owner.state = csFinished
-    abandonResumePermit(owner)
+    skipped
 
 # ---- NimNode construction helpers ----
 
@@ -1080,9 +1080,14 @@ proc extractExceptBranches(tryStmt: NimNode): seq[ExceptBranch] =
           eb.types.add expr
       result.add eb
 
+proc handlerBinding(branch: ExceptBranch): string =
+  # A helper can inspect the active exception even without an explicit
+  # "as" binding. Keep a bare except bare, including its type coverage.
+  if branch.asVar != "": branch.asVar
+  else: "_cpsCaught" & $branch.handlerContStartIdx
+
 proc preserveReraise(n: NimNode, binding: var string): NimNode =
-  ## A continuation does not inherit the original exception stack. Retain
-  ## the caught error only if this handler will need it for a bare raise.
+  ## A bare raise must explicitly propagate the original caught error.
   case n.kind
   of nnkProcDef, nnkFuncDef, nnkLambda, nnkDo, nnkIteratorDef,
      nnkTemplateDef, nnkMacroDef, nnkExceptBranch:
@@ -1179,6 +1184,7 @@ type
     awaitExpr: NimNode       # the future expression (e.g., makeValue())
     awaitTarget: string      # variable name for result ("" if none)
     handlers: seq[ExceptScope]  # Innermost first, resolved by splitTryBlock
+    caught: string              # Innermost out-of-line except body, if any
     overrideNextIdx: int     # -1 = default (i+1), >= 0 = explicit target
     breakTargetIdx: int      # -1 = not in loop, else step for break
     continueTargetIdx: int   # -1 = not in loop, else step for continue
@@ -1313,6 +1319,11 @@ proc selectCall(source: NimNode, allowVoid: bool): NimNode {.compileTime.} =
   if impl.kind != nnkProcDef or impl[4].kind != nnkPragma or
       impl[2].kind == nnkGenericParams: return
   for pragma in impl[4]:
+    if not defined(cpsSharedFuturesOnly) and allowVoid and pragma.kind == nnkExprColonExpr and
+        pragma[0] == bindSym"frameAwaitVia" and impl[3][0] == bindSym"CpsVoidFuture":
+      result = newCall(pragma[1])
+      for i in 1 ..< source.len: result.add source[i]
+      return
     if pragma.kind != nnkExprColonExpr or pragma[0] != bindSym"cpsAwaitTarget":
       continue
     # Use the declared return type. Inferred calls can name a temporary
@@ -1358,8 +1369,58 @@ proc callbackAwait(source: NimNode): NimNode {.compileTime.} =
       for arg in source: result.add arg
       return
 
-macro observeFuture(fut, ready, failed, builtinReady, builtinFailed: typed,
-                    observation, fused: untyped): untyped =
+proc returnSkippedGrant(frame: Continuation, fut: CpsVoidFuture) {.noinline.} =
+  # The owner can be cancelled after an acquisition succeeds but before
+  # its callback enters. Only the actual grant may be returned. Do not
+  # call the user's status hook on an abandoned registration.
+  if fut != nil and inspectAwait(fut) == AwaitStatus.succeeded:
+    preparePermitResume(frame, fut)
+    abandonResumePermit(frame)
+
+template inDeliveryScope(caller, body: untyped) =
+  # The accessor may have thrown. Keep that exception for its own
+  # handler while a returned permit wakes the next waiter.
+  let active = getCurrentException()
+  setCurrentException(caller)
+  try:
+    body
+  finally:
+    setCurrentException(active)
+
+template checkedProbe(frame, fut, fused, rejected, caller, query: untyped): untyped =
+  when fut is CpsVoidFuture and not fused:
+    # A custom readiness or error check can reject a successful acquisition.
+    # Return its grant even when the accessor itself raises.
+    block:
+      let before = caller
+      var state = rejected
+      try:
+        state = query
+      finally:
+        if state == rejected:
+          inDeliveryScope(before): returnSkippedGrant(frame, fut)
+      state
+  else:
+    query
+
+template assignAwait(frame, fut, caller, assignment: untyped) =
+  # A custom read can produce a value even for a void future. Transfer a
+  # permit only after reading that value and storing it in the frame.
+  when fut is CpsVoidFuture:
+    block:
+      let before = caller
+      var stored = false
+      try:
+        assignment
+        stored = true
+      finally:
+        if not stored:
+          inDeliveryScope(before): abandonResumePermit(frame)
+  else:
+    assignment
+
+macro observeFuture(frame, fut, ready, failed, builtinReady, builtinFailed: typed,
+                    observation, fused, caller: untyped): untyped =
   # Resolve the original operations once at the call site. Preserve custom
   # accessors, including templates that reserve a slot during expansion.
   if ready == builtinReady and failed == builtinFailed:
@@ -1369,7 +1430,7 @@ macro observeFuture(fut, ready, failed, builtinReady, builtinFailed: typed,
   else:
     result = quote do:
       const `fused` = false
-      let `observation` =
+      let `observation` = checkedProbe(`frame`, `fut`, false, AwaitStatus.failed, `caller`):
         if not `ready`: AwaitStatus.pending
         elif `failed`: AwaitStatus.failed
         else: AwaitStatus.succeeded
@@ -1783,6 +1844,21 @@ macro cps*(prc: untyped): untyped =
     let splitBlock = n.kind == nnkBlockStmt and hasNestedAwait(n)
     for child in n:
       isolateBlockLocals(child, inLoop, splitBlock)
+    if n.kind == nnkTryStmt and hasNestedAwait(n):
+      # Rename from the inside out before extracting defers and splitting
+      # the branch. Each suspended "as" binding gets its own typed field.
+      for branch in n:
+        if branch.kind != nnkExceptBranch or branch.len != 2: continue
+        let spec = branch[0]
+        if spec.kind != nnkInfix or not spec[0].eqIdent("as") or
+            not (hasNestedAwait(branch[^1]) or hasHandlerJump(branch[^1])): continue
+        let name = $spec[2]
+        let field = ident("_cpsExcept_" & $liftAwaitCounter & "_" & name)
+        inc liftAwaitCounter
+        spec[2] = field
+        branch[^1] = rewriteCapturedRefs(branch[^1], [name].toHashSet(), false,
+                                          {name: field}.toTable())
+      return
     if n.kind != nnkStmtList or not (blockBody or repeated): return
     var names: HashSet[string]
     var aliases: Table[string, NimNode]
@@ -2307,6 +2383,9 @@ macro cps*(prc: untyped): untyped =
     for branch in branches:
       if branch.hasAwait and branch.handlerContCount > 0:
         let lastIdx = branch.handlerContStartIdx + branch.handlerContCount - 1
+        let binding = handlerBinding(branch)
+        for i in branch.handlerContStartIdx .. lastIdx:
+          if segments[i].caught == "": segments[i].caught = binding
         if segments[lastIdx].overrideNextIdx < 0:
           segments[lastIdx].overrideNextIdx = afterIdx
 
@@ -2330,18 +2409,22 @@ macro cps*(prc: untyped): untyped =
   for seg in segments:
     for scope in seg.handlers:
       for branch in scope.branches:
-        if branch.hasAwait and branch.asVar != "" and branch.asVar notin seenNames:
-          let excType = if branch.types.len == 1:
+        if not branch.hasAwait or branch.handlerContCount == 0: continue
+        let binding = handlerBinding(branch)
+        if binding notin seenNames:
+          let excType = if branch.asVar == "":
+            nnkRefTy.newTree(bindSym"Exception")
+          elif branch.types.len == 1:
             nnkRefTy.newTree(branch.types[0].copyNimTree())
           else:
             nnkRefTy.newTree(ident"CatchableError")
           localVars.add VarInfo(
-            name: branch.asVar,
+            name: binding,
             typ: excType,
             defVal: newEmptyNode()
           )
-          seenNames.incl branch.asVar
-          knownNames.incl branch.asVar
+          seenNames.incl binding
+          knownNames.incl binding
 
   let envTypeName = ident(procBaseName & "Env")
   var envFields = nnkRecList.newTree()
@@ -2464,6 +2547,15 @@ macro cps*(prc: untyped): untyped =
       return n.copyNimTree()
     of nnkBlockStmt:
       result = nnkBlockStmt.newTree(n[0].copyNimTree(), visit(n[1]))
+    of nnkExceptBranch:
+      var innerNames = names
+      result = n.copyNimNode()
+      for i in 0 ..< n.len - 1:
+        let spec = n[i]
+        if spec.kind == nnkInfix and spec[0].eqIdent("as"):
+          innerNames.excl $spec[2]
+        result.add spec.copyNimTree()
+      result.add rewriteCapturedRefs(n[^1], innerNames, inferTypes, aliases)
     of nnkDotExpr:
       result = n.copyNimNode()
       result.add visit(n[0])
@@ -2657,7 +2749,9 @@ macro cps*(prc: untyped): untyped =
   let hasErrorSym = ident"hasError"
   let getErrorSym = ident"getError"
   let addCallbackSym = ident"addCallback"
-  let finishedSym = ident"finished"
+  # Private output state belongs to the runtime. Only the awaited source
+  # participates in user-defined readiness and value accessors.
+  let finishedSym = bindSym("finished", brClosed)
   let failSym =
     if hasDefers: bindSym"failDeferred"
     elif lazyOutput: bindSym"failPoll"
@@ -2741,6 +2835,66 @@ macro cps*(prc: untyped): untyped =
   for i in 0 ..< numSteps:
     if landing[i] == i:
       exits[i] = genSym(nskLabel, "atStep" & $i)
+
+  proc handlerStep(body: NimNode): NimNode =
+    # Each activation borrows its own caller's exception. Never store that
+    # exception in the frame, since the next caller can be on another stack.
+    let binding = segments[activeStep].caught
+    if binding == "": return body
+    let caught = newDotExpr(frameIdent(), capturedField(binding))
+    let caller = ident"_cpsHandlerCaller"
+    # A finally outside a native except can run before the compiler pops
+    # that except on a return or labelled break. Leave the native scopes
+    # first. Each distinct transfer then restores the caller and continues
+    # to its original target, without a runtime branch or an extra frame.
+    var transfers: seq[tuple[target, label: NimNode]]
+    proc stage(n: NimNode): NimNode =
+      if n.kind in RoutineNodes: return n
+      if n.kind == nnkReturnStmt or
+          (n.kind == nnkBreakStmt and n.len == 1 and
+           (n[0] == advance or n[0] in exits)):
+        for item in transfers:
+          if item.target == n: return nnkBreakStmt.newTree(item.label)
+        let label = genSym(nskLabel, "leaveHandler")
+        transfers.add (n, label)
+        return nnkBreakStmt.newTree(label)
+      result = n.copyNimNode()
+      for child in n: result.add stage(child)
+    let done = genSym(nskLabel, "handlerFallthrough")
+    let restore = newCall(bindSym"setCurrentException", caller)
+    var work = newStmtList(stage(body), restore, nnkBreakStmt.newTree(done))
+    for item in transfers:
+      work = newStmtList(nnkBlockStmt.newTree(item.label, work),
+                         restore.copyNimTree(), item.target)
+    quote do:
+      block:
+        let `caller` = getCurrentException()
+        setCurrentException(`caught`)
+        block `done`:
+          `work`
+
+  proc handoff(body: NimNode): NimNode =
+    # Registration, resumption and publication can all enter another
+    # continuation synchronously, before the current step has exited.
+    if segments[activeStep].caught == "": return body
+    let caller = ident"_cpsHandlerCaller"
+    quote do:
+      block:
+        let active = getCurrentException()
+        setCurrentException(`caller`)
+        `body`
+        setCurrentException(active)
+
+  proc rejectAwait(cause: NimNode): NimNode =
+    if segments[activeStep].caught == "":
+      return newCall(failSym, completionTarget, cause)
+    let failure = genSym(nskLet, "failure")
+    let publish = handoff(newCall(failSym, completionTarget, failure))
+    quote do:
+      block:
+        let `failure` = `cause`
+        `publish`
+
   proc jump(target: int): NimNode =
     let dest = landing[target]
     if activeStep >= 0 and dest > activeStep and
@@ -2856,8 +3010,9 @@ macro cps*(prc: untyped): untyped =
         return
       let halt = genHalt(envId)
       if n[0].kind == nnkEmpty or isVoid:
+        let publish = handoff(newCall(completeSym, completionTarget))
         return quote do:
-          `completeSym`(`completionTarget`)
+          `publish`
           `halt`
           return true
       else:
@@ -2872,9 +3027,18 @@ macro cps*(prc: untyped): untyped =
             `halt`
             return true
         let retVal = rewrite(n[0], knownNames, breakTarget, continueTarget, inTryScope)
-        let publish =
+        var publish =
           if lazyOutput: newCall(completeSym, completionTarget, firstWait, retVal)
           else: newCall(completeSym, completionTarget, retVal)
+        if segments[activeStep].caught != "":
+          # Evaluate the result in the handler, then notify its observers
+          # with the delivering caller's original exception active.
+          let answer = genSym(nskVar, "answer")
+          publish[^1] = newCall(bindSym"move", answer)
+          let notify = handoff(publish)
+          publish = quote do:
+            var `answer`: `innerResultType` = `retVal`
+            `notify`
         return quote do:
           `publish`
           `halt`
@@ -2884,6 +3048,11 @@ macro cps*(prc: untyped): untyped =
         if n[0].kind == nnkEmpty:
           return n.copyNimTree()
         let errExpr = rewrite(n[0], knownNames, breakTarget, continueTarget, inTryScope)
+        if n[0].kind == nnkIdent and $n[0] == segments[activeStep].caught:
+          # A suspended bare raise now names an already active exception.
+          return quote do:
+            when `errExpr` is ref CatchableError: leaveActiveFailure(`errExpr`)
+            raise `errExpr`
         return nnkRaiseStmt.newTree(errExpr)
       let halt = genHalt(envId)
       if n[0].kind == nnkEmpty:
@@ -2894,8 +3063,9 @@ macro cps*(prc: untyped): untyped =
           return true
       else:
         let errExpr = rewrite(n[0], knownNames, breakTarget, continueTarget, inTryScope)
+        let reject = rejectAwait(errExpr)
         return quote do:
-          `failSym`(`completionTarget`, `errExpr`)
+          `reject`
           `halt`
           return true
     of nnkBreakStmt:
@@ -2986,7 +3156,22 @@ macro cps*(prc: untyped): untyped =
         collectLocals(deferred, locals)
         for local in locals:
           localNames.excl local.name
-        let cleanup = rewriteCapturedRefs(deferred, localNames, inferTypes = false)
+        var cleanup = rewriteCapturedRefs(deferred, localNames, inferTypes = false)
+        if segments[activeStep].caught != "":
+          # Unlike a normal step, cancellation cleanup may be called outside
+          # guardFrame. Restore the caller before a failed cleanup propagates
+          # to the next outer defer.
+          let failure = genSym(nskVar, "cleanupFailure")
+          let checked = quote do:
+            try: `cleanup`
+            except CatchableError as err: `failure` = err
+          let scoped = handlerStep(checked)
+          cleanup = quote do:
+            var `failure`: ref CatchableError
+            `scoped`
+            if `failure` != nil:
+              leaveActiveFailure(`failure`)
+              raise `failure`
         return quote do:
           proc `action`(`frame`: Continuation) {.nimcall.} =
             let `envId` {.used.} = `frameType`(`frame`)
@@ -3076,10 +3261,10 @@ macro cps*(prc: untyped): untyped =
             exception = quote do: cast[ref CatchableError](getCurrentException())
 
         var handlerBody = newStmtList()
-        if branch.asVar != "":
-          let asId = capturedField(branch.asVar)
-          handlerBody.add quote do:
-            `envId`.`asId` = `exception`
+        let asId = capturedField(handlerBinding(branch))
+        if branch.asVar == "": exception = newCall(bindSym"getCurrentException")
+        handlerBody.add quote do:
+          `envId`.`asId` = `exception`
         if forCallback: handlerBody.add prepareResume(envId, branch.handlerContStartIdx)
         else: handlerBody.add jump(branch.handlerContStartIdx)
         eb.add handlerBody
@@ -3095,16 +3280,19 @@ macro cps*(prc: untyped): untyped =
 
         # Handler body: rewrite user code, exclude `as` var from known names
         var handlerBody = newStmtList()
+        # A delayed delivery is still suspended when its status or read
+        # operation raises. Publish the landing before entering user code.
+        if forCallback: handlerBody.add transitionBody.copyNimTree()
         var handlerKnown = knownNames
         if branch.asVar != "":
           handlerKnown.excl branch.asVar
         for s in branch.body:
           handlerBody.add rewriteStatement(s, handlerKnown, inTryScope = true)
 
-        # After handler: transition to afterTryStep
-        handlerBody.add transitionBody.copyNimTree()
         if forCallback:
           handlerBody = fixCallbackReturns(handlerBody)
+        else:
+          handlerBody.add transitionBody.copyNimTree()
         eb.add handlerBody
 
       tryNode.add eb
@@ -3132,18 +3320,21 @@ macro cps*(prc: untyped): untyped =
 
   # ---- Await code generation helpers ----
 
-  proc guardFrame(envId, code: NimNode): NimNode =
+  proc guardFrame(envId, code: NimNode, skipped = newStmtList()): NimNode =
     # Keep errors inside the CPS boundary even when there is no user
     # handler. An exception escaping a resume callback would otherwise
     # leave the caller's future pending. Deferred frames guard their own body.
+    let failure = ident"_cpsDeliveryFailure"
+    let reject = rejectAwait(failure)
     if hasDefers:
-      return newCall(bindSym"withDeferredFrame", envId, code)
+      let release = handoff(newStmtList(skipped, newCall(bindSym"abandonResumePermit", envId)))
+      return newCall(bindSym"withDeferredFrame", envId, code, release, failure, reject)
     let halt = genHalt(envId)
     result = quote do:
       try:
         `code`
-      except CatchableError as err:
-        `failSym`(`completionTarget`, err)
+      except CatchableError as `failure`:
+        `reject`
         `halt`
 
   proc buildAfterReadActions(envId: NimNode, nextIdx: int):
@@ -3176,7 +3367,7 @@ macro cps*(prc: untyped): untyped =
     let halt = genHalt(envId)
     let af = genSym(nskLet, "awaited")
     let observe = bindSym"observeFuture"
-    let builtinFinished = bindSym("finished", brClosed)
+    let builtinFinished = finishedSym
     let builtinError = bindSym("hasError", brClosed)
     let snapshotSafe = genSym(nskConst, "snapshotSafe")
     let pending = ident"_cpsPending"
@@ -3190,12 +3381,12 @@ macro cps*(prc: untyped): untyped =
         leaveActiveFailure(failure)
         raise failure
     else:
-      inlineError = quote do:
-        `failSym`(`completionTarget`, `getErrorSym`(`af`))
-        `halt`
+      inlineError = newStmtList(rejectAwait(newCall(getErrorSym, af)), halt)
 
+    let caller = if segments[activeStep].caught == "": newCall(bindSym"getCurrentException")
+                 else: ident"_cpsHandlerCaller"
     var inlineBody = newStmtList()
-    var callbackBody = newStmtList()
+    var readPending = newStmtList()
     if awaitTarget != "":
       let tf = capturedField(awaitTarget)
       let readValue = bindSym"awaitValue"
@@ -3204,40 +3395,87 @@ macro cps*(prc: untyped): untyped =
         when `af` is CpsFuture and `snapshotSafe`:
           `envId`.`tf` = `readValue`(`af`, `readSym`(`af`), `builtinRead`(`af`))
         else:
-          `envId`.`tf` = `readSym`(`af`)
-      callbackBody.add quote do:
-        `envId`.`tf` = `readSym`(`pending`)
+          assignAwait(`envId`, `af`, `caller`):
+            `envId`.`tf` = `readSym`(`af`)
+      readPending.add quote do:
+        assignAwait(`envId`, `pending`, `caller`):
+          `envId`.`tf` = `readSym`(`pending`)
     inlineBody.add inlineAfterRead
-    callbackBody.add callbackAfterRead
 
-    proc makeResume(failed, err: NimNode): NimNode =
-      # Both kinds of wait must honor cancellation and the same lexical
-      # handlers, including an except block that itself suspends.
-      let onFailure =
-        if seg.handlers.len > 0:
-          # A handler can immediately await the same failure again.
-          # Pop the current exception before entering the next step.
-          let handled = wrapExceptScopes(nnkRaiseStmt.newTree(err), envId, seg, forCallback = true)
-          let enterHandler = prepareResume(envId, seg.handlers[0].afterTry)
-          quote do:
-            `enterHandler`
+    proc makeResume(failed, err: NimNode, future = false): NimNode =
+      # Do not let a user accessor escape into the dispatcher. Probe the
+      # source once, under the same lexical handlers as the inline path.
+      let skipped = newStmtList()
+      let accepted = newStmtList()
+      if future:
+        skipped.add quote do:
+          when `pending` is CpsVoidFuture:
+            returnSkippedGrant(`envId`, `pending`)
+        accepted.add quote do:
+          when `pending` is CpsVoidFuture:
+            preparePermitResume(`envId`, `pending`)
+        accepted.add readPending
+      # Returning a grant can immediately enter a different waiter. It
+      # belongs to the delivering caller's scope, even on cancellation.
+      let release = handoff(newStmtList(skipped.copyNimTree(), newCall(bindSym"abandonResumePermit", envId)))
+      let resume = newStmtList()
+      resume.add quote do:
+        if `finishedSym`(`envId`.fut):
+          `release`
+          `halt`
+          return
+      if seg.handlers.len > 0:
+        # Keep the transition out of the protected region. The next step
+        # can run immediately and has its own set of lexical handlers.
+        let success = genSym(nskLabel, "awaitSucceeded")
+        let resolve = quote do:
+          if `failed`:
+            let failure = `err`
+            leaveActiveFailure(failure)
+            raise failure
+          `accepted`
+          break `success`
+        let handled = wrapExceptScopes(resolve, envId, seg, forCallback = true)
+        let resumeHandler = handoff(nnkDiscardStmt.newTree(newCall(runSym, envId)))
+        resume.add quote do:
+          block `success`:
             `handled`
             if `envId`.fn != nil:
-              discard `runSym`(`envId`)
-        else:
-          newStmtList(newCall(failSym, completionTarget, err), genHalt(envId))
-      let resume = quote do:
-        if `finishedSym`(`envId`.fut):
-          abandonResumePermit(`envId`)
-          `halt`
-        elif `failed`:
-          `onFailure`
-        else:
-          `callbackBody`
-      guardFrame(envId, resume)
+              `resumeHandler`
+            return
+      else:
+        let reject = rejectAwait(err)
+        resume.add quote do:
+          if `failed`:
+            `reject`
+            `halt`
+            return
+          `accepted`
+      resume.add handoff(callbackAfterRead)
+      handlerStep(guardFrame(envId, resume, skipped.copyNimTree()))
+
+    proc preserveHandler(body: var NimNode, argument, typ: NimNode): NimNode =
+      # A queued completion can run inside an unrelated native exception
+      # handler. Restore its exception after all generated handlers leave,
+      # including ones that return directly from the task. This static
+      # helper captures nothing and is needed only for protected awaits.
+      result = newStmtList()
+      if seg.handlers.len == 0: return
+      let deliver = genSym(nskProc, "deliverAwait")
+      let invoke = body
+      result.add quote do:
+        proc `deliver`(`envId`: `envTypeInst`, `argument`: `typ`) {.nimcall.} =
+          `invoke`
+      body = quote do:
+        let enclosing = getCurrentException()
+        `deliver`(`envId`, `argument`)
+        setCurrentException(enclosing)
 
     let suspendOutput = publishWait(envId)
-    let guardedResume = makeResume(newCall(hasErrorSym, pending), newCall(getErrorSym, pending))
+    let query = quote do:
+      checkedProbe(`envId`, `pending`, `snapshotSafe`, true, `caller`, `hasErrorSym`(`pending`))
+    var guardedResume = makeResume(query, newCall(getErrorSym, pending), true)
+    let delivery = preserveHandler(guardedResume, pending, newCall(ident"typeof", af))
     let watch = if hasDefers: newCall(bindSym"watchDeferredCancellation", envId)
                 else: newStmtList()
     # The source is a fresh mutable temporary. Consuming it does not
@@ -3262,9 +3500,12 @@ macro cps*(prc: untyped): untyped =
       # Resume through the same cancellation, catch and defer guards as an
       # ordinary future. A declined registration returns a normal future.
       let resumeWait = genSym(nskProc, "resumeWait")
-      let error = genSym(nskParam, "frameError")
+      let error = ident"_cpsFrameError"
       let hasError = quote do: `error` != nil
       var resumeFrame = makeResume(hasError, error)
+      let frameDelivery = preserveHandler(resumeFrame, error, nnkRefTy.newTree(bindSym"CatchableError"))
+      let fallback = genSym(nskVar, "fallback")
+      let arm = handoff(newCall(bindSym"armFrame", source, envId, resumeWait, fallback))
       if not hasDefers and nextIdx < numSteps:
         # A successful local frame handoff has no result to copy and no
         # permit to transfer. Its target already checks cancellation on
@@ -3281,19 +3522,26 @@ macro cps*(prc: untyped): untyped =
               return
         resumeFrame = newStmtList(direct, resumeFrame)
       result.add quote do:
-        when `source` is FrameWait or `source` is OwnedFrameWait:
-          `suspendOutput`
-          proc `resumeWait`(frame: Continuation, `error`: ref CatchableError) {.nimcall.} =
-            # The delivering callback keeps its frame until resume returns.
-            let `envId` {.cursor.} = `envTypeInst`(frame)
-            `resumeFrame`
-          # Publish suspension before arm can deliver. A successful handoff
-          # owns the frame, even when it has already queued the next step.
-          `watch`
-          var fallback: CpsVoidFuture
-          armFrame(`source`, `envId`, `resumeWait`, fallback)
-          if fallback == nil: return false
-          let `af` {.cursor.} = fallback
+        when `source` is FrameWait or `source` is OwnedFrameWait or `source` is FrameChoice:
+          var `fallback`: CpsVoidFuture
+          when `source` is FrameChoice:
+            # A custom dispatcher may have completed before this await.
+            # Let the ordinary finished check handle that result without
+            # publishing a future or cancellation observer for the caller.
+            `fallback` = move(`source`.future)
+          if `fallback` == nil:
+            `suspendOutput`
+            `frameDelivery`
+            proc `resumeWait`(frame: Continuation, `error`: ref CatchableError) {.nimcall.} =
+              # The delivering callback keeps its frame until resume returns.
+              let `envId` {.cursor.} = `envTypeInst`(frame)
+              `resumeFrame`
+            # Publish suspension before arm can deliver. A successful handoff
+            # owns the frame, even when it has already queued the next step.
+            `watch`
+            `arm`
+            if `fallback` == nil: return false
+          let `af` {.cursor.} = `fallback`
         else:
           let `af` {.cursor.} = `unwrapped`
     else:
@@ -3301,11 +3549,12 @@ macro cps*(prc: untyped): untyped =
         let `af` {.cursor.} = `unwrapped`
     let observation = genSym(nskLet, "awaitObservation")
     let status = bindSym"AwaitStatus"
+    let subscribe = handoff(newCall(attach, envId, af))
     result.add quote do:
       when `af` is CpsFuture or `af` is CpsVoidFuture:
-        `observe`(`af`, `af`.finished, `hasErrorSym`(`af`),
+        `observe`(`envId`, `af`, `af`.finished, `hasErrorSym`(`af`),
                   `builtinFinished`(`af`), `builtinError`(`af`),
-                  `observation`, `snapshotSafe`)
+                  `observation`, `snapshotSafe`, `caller`)
       else:
         const `snapshotSafe` = false
         let `observation` =
@@ -3320,6 +3569,7 @@ macro cps*(prc: untyped): untyped =
           preparePermitResume(`envId`, `af`)
         `inlineBody`
       else:
+        `delivery`
         proc `attach`(`incoming`: `envTypeInst`, `pending`: typeof(`af`)) {.nimcall.} =
           # A custom dispatcher can retain the callback while the frame
           # parks again. Take this registration before entering user code
@@ -3328,9 +3578,6 @@ macro cps*(prc: untyped): untyped =
           `addCallbackSym`(`pending`, proc() =
             if `registration` == nil: return
             let `envId` = move(`registration`)
-            when `pending` is CpsVoidFuture:
-              if not `hasErrorSym`(`pending`):
-                preparePermitResume(`envId`, `pending`)
             `guardedResume`
           )
         `suspendOutput`
@@ -3340,7 +3587,7 @@ macro cps*(prc: untyped): untyped =
         # and a dispatcher has already enqueued the same frame.
         `envId`.fn = nil
         `envId`.state = csSuspended
-        `attach`(`envId`, `af`)
+        `subscribe`
         return false
 
   proc genStepTransition(envId: NimNode, target: int): NimNode =
@@ -3407,9 +3654,10 @@ macro cps*(prc: untyped): untyped =
     let done =
       if lazyOutput: quote do: `envId`.fut != nil and `terminal`(`envId`.fut)
       else: quote do: `terminal`(`envId`.fut)
+    let release = handoff(newCall(bindSym"abandonResumePermit", envId))
     stepBody.add quote do:
       if `done`:
-        abandonResumePermit(`envId`)
+        `release`
         `preambleHalt`
         return true
     if mayResume[i]:
@@ -3484,7 +3732,7 @@ macro cps*(prc: untyped): untyped =
         nnkElse.newTree(falseBody)
       )
 
-    bodies[i] = guardFrame(envId, wrapExceptScopes(stepBody, envId, seg))
+    bodies[i] = handlerStep(guardFrame(envId, wrapExceptScopes(stepBody, envId, seg)))
 
   let startIndex = genSym(nskParam, "start")
   let env = frameIdent()

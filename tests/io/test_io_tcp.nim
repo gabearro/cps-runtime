@@ -5,6 +5,7 @@ import cps/transform
 import cps/eventloop
 import cps/io/streams
 import cps/io/tcp
+from cps/private/socket_stream import nil
 import cps/io/buffered
 when defined(posix):
   from std/posix import TLinger, SO_LINGER, setsockopt, ECONNRESET
@@ -429,19 +430,64 @@ block testFrameReadiness:
   echo "PASS: frame waits rearm, expire and handle cancellation or close"
 
 when not defined(cpsSharedFuturesOnly):
+  block testPredicateDriver:
+    # Old callbacks may keep a check and reuse the operation in a
+    # second task. Cancellation and completion must remain independent.
+    type Check = proc(): bool {.closure.}
+    let listener = tcpListen("127.0.0.1", 0)
+    let accepting = listener.accept()
+    let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+    let peer = runCps(accepting)
+    var checks: seq[Check]
+    var first = newCpsVoidFuture()
+    proc consume(done: Check): bool =
+      doAssert not done()
+      var c: char
+      doAssert peer.readIntoProc(peer, addr c, 1) == 1 and c == 'p'
+      checks.add(done)
+      if not first.finished:
+        first.complete()
+        return true
+      false
+    let op = peer.driveReadableFrame(1000, consume)
+    proc receive(wait: typeof(op)): CpsVoidFuture {.cps.} =
+      await wait
+    let cancelled = receive(op)
+    runCps(client.AsyncStream.write("p"))
+    runCps(first)
+    doAssert checks.len == 1 and not checks[0]()
+    cancelled.cancel()
+    doAssert cancelled.isCancelled and checks[0]()
+    let complete = receive(op)
+    runCps(client.AsyncStream.write("p"))
+    runCps(complete)
+    doAssert checks.len == 2 and checks[0]() and checks[1]()
+    peer.closeImmediately()
+    client.closeImmediately()
+    listener.close()
+    discard getEventLoop().poll()
+    doAssert getEventLoop().userIoHandleCount == 0
+    doAssert getEventLoop().pendingTimerCount() == 0
+
   block testReadDriver:
     type
       LoopAction = enum readThree, stopDriver, cancelInside, failInside, closeInside,
-        nestedRead, expireAfterRead, stopOutside, pollInside, pollSuccessor,
-        cancelWithSuccessor, errorWithSuccessor, promoteRead, promoteCancel
+        clearHook, switchHook,
+        nestedRead, nestedBytes, nestedWait, expireAfterRead, stopOutside, pollInside, pollSuccessor,
+        cancelWithSuccessor, errorWithSuccessor, promoteRead, promoteCancel,
+        expireDuringRead, expireWithSuccessor, expireDuringDrain, drainWithSuccessor
       Trial = ref object
         input: string
         op: CpsVoidFuture
         after: CpsFuture[char]
+        bytes: CpsFuture[string]
+        ready: CpsVoidFuture
         steps: int
         first, cancelled: CpsVoidFuture
         resumes: int
         reason: string
+        restarted: MonoTime
+        captured: FrameSignal
 
     proc readLast(peer: TcpStream): CpsFuture[char] {.cps.} =
       await peer.waitReadableFrame(1000)
@@ -449,10 +495,11 @@ when not defined(cpsSharedFuturesOnly):
       doAssert peer.readIntoProc(peer, addr ch, 1) == 1
       return ch
 
-    proc install(peer: TcpStream, what: LoopAction, trial: Trial):
-        proc(stopped: proc(): bool {.closure.}): bool {.closure.} =
-      result = proc(stopped: proc(): bool {.closure.}): bool =
-        doAssert not stopped()
+    proc install(peer: TcpStream, what: LoopAction, trial: Trial): SignalReadDriver =
+      result = proc(signal: FrameSignal): bool =
+        doAssert not signal.stopped
+        if trial.steps == 0: trial.captured = signal
+        doAssert not trial.captured.stopped
         inc trial.steps
         var ch: char
         doAssert peer.readIntoProc(peer, addr ch, 1) == 1
@@ -463,18 +510,23 @@ when not defined(cpsSharedFuturesOnly):
         of promoteRead, promoteCancel:
           if trial.steps == 1:
             trial.op.ensureShared()
-            doAssert trial.op.isSharedSafe and not stopped()
+            doAssert trial.op.isSharedSafe and not signal.stopped
           if trial.steps == 2 and what == promoteCancel:
             trial.op.cancel()
-            doAssert stopped()
+            doAssert signal.stopped
             trial.cancelled.complete()
           return trial.steps < 3
         of stopDriver: return false
         of cancelInside:
           trial.op.cancel()
-          doAssert stopped()
+          doAssert signal.stopped
         of failInside: raise newException(AsyncIoError, "drive failed")
         of closeInside: peer.closeImmediately()
+        of clearHook: peer.waitReadableProc = nil
+        of switchHook:
+          peer.waitReadableProc = proc(s: AsyncStream): CpsVoidFuture =
+            doAssert false, "a switched stream must leave the parked driver"
+            completedVoidFuture()
         of pollInside:
           # Re-enter the reactor while there are still unread bytes.
           # This drive must not be visible until it explicitly rearms.
@@ -482,23 +534,72 @@ when not defined(cpsSharedFuturesOnly):
           discard getEventLoop().poll()
           doAssert trial.steps == step
           return trial.steps < 3
+        of nestedBytes: trial.bytes = peer.AsyncStream.read(1)
+        of nestedWait: trial.ready = peer.waitReadable(1000)
         of nestedRead, pollSuccessor, cancelWithSuccessor, errorWithSuccessor:
           trial.after = readLast(peer)
           if what == pollSuccessor:
             doAssert runCps(trial.after) == 'b'
-            doAssert not stopped()
+            doAssert not signal.stopped
           elif what == cancelWithSuccessor:
             trial.op.cancel()
-            doAssert stopped()
+            doAssert signal.stopped
           elif what == errorWithSuccessor:
             raise newException(AsyncIoError, "drive failed")
+        of expireDuringRead, expireWithSuccessor:
+          # Deliver the old alarm while the frame is serving this read.
+          # The successor, if present, now owns its own independent wait.
+          if what == expireWithSuccessor: trial.after = readLast(peer)
+          runCps(cpsSleep(60))
+          doAssert not signal.stopped and not trial.op.finished
+          if trial.after != nil: doAssert not trial.after.finished
+          trial.restarted = getMonoTime()
+        of expireDuringDrain, drainWithSuccessor:
+          # Drain timers without entering another socket poll. The old
+          # alarm cannot disarm a replacement, and an uninterrupted read
+          # must still get its next deadline when the driver returns.
+          let loop = getEventLoop()
+          if what == drainWithSuccessor:
+            loop.registerTimer(0, proc() = trial.after = readLast(peer))
+          sleep(60)
+          loop.shutdownGracefully(200)
+          doAssert not signal.stopped and not trial.op.finished
+          if what == drainWithSuccessor:
+            doAssert trial.after != nil and not trial.after.finished
+          else:
+            doAssert loop.pendingTimerCount() == 0
+          trial.restarted = getMonoTime()
         of expireAfterRead, stopOutside: discard
         true
 
-    proc readMany(peer: TcpStream, what: LoopAction, trial: Trial): CpsVoidFuture {.cps.} =
+    proc checked(drive: SignalReadDriver): socket_stream.ScopedReadDriver =
+      template step(input, interrupted: untyped): bool =
+        block:
+          doAssert not interrupted()
+          let wantsMore = drive(input)
+          doAssert interrupted() == input.stopped
+          wantsMore
+      socket_stream.scopedReadDriver(step)
+
+    proc noDriver(peer: TcpStream, scoped: bool): CpsFuture[char] {.cps.} =
+      if scoped:
+        await socket_stream.socketReadableScoped(peer, 1000, default(socket_stream.ScopedReadDriver))
+      else:
+        await peer.driveReadableSignal(1000, nil)
+      var ch: char
+      doAssert peer.readIntoProc(peer, addr ch, 1) == 1
+      return ch
+
+    proc readMany(peer: TcpStream, what: LoopAction, trial: Trial,
+                  scoped: bool): CpsVoidFuture {.cps.} =
       let drive = install(peer, what, trial)
       try:
-        await peer.driveReadableFrame(if what == expireAfterRead: 30 else: 1000, drive)
+        let short = what in {expireAfterRead, expireDuringRead, expireWithSuccessor,
+                             expireDuringDrain, drainWithSuccessor}
+        if scoped:
+          await socket_stream.socketReadableScoped(peer, if short: 30 else: 1000, checked(drive))
+        else:
+          await peer.driveReadableSignal(if short: 30 else: 1000, drive)
         trial.reason = "ready"
       except streams.TimeoutError:
         trial.reason = "timeout"
@@ -506,47 +607,118 @@ when not defined(cpsSharedFuturesOnly):
         trial.reason = err.msg
       inc trial.resumes
 
+    proc readValue(peer: TcpStream, consume: SignalReadDriver,
+                   scoped: bool): CpsFuture[int] {.cps.} =
+      if scoped:
+        await socket_stream.socketReadableScoped(peer, 1000, checked(consume))
+      else:
+        await peer.driveReadableSignal(1000, consume)
+      return 42
+
     let previous = localFutureDefaultEnabled()
     let listener = tcpListen("127.0.0.1", 0)
     for local in [false, true]:
       setLocalFutureDefault(local)
-      for what in LoopAction:
-        let accepting = listener.accept()
-        let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
-        let peer = runCps(accepting)
-        let trial = Trial(first: newCpsVoidFuture(), cancelled: newCpsVoidFuture())
-        trial.op = readMany(peer, what, trial)
-        let input =
-          if what in {readThree, pollInside, promoteRead}: "abc"
-          elif what == promoteCancel: "ab"
-          else: "a"
-        runCps(client.AsyncStream.write(if what == pollSuccessor: "ab" else: input))
-        runCps(trial.first)
-        if what == stopOutside:
-          doAssert not trial.op.finished
-          trial.op.cancel()
-        if what == promoteCancel: runCps(trial.cancelled)
-        if what in {cancelInside, stopOutside, cancelWithSuccessor, promoteCancel}:
-          doAssert trial.op.isCancelled and trial.resumes == 0
-        else:
-          runCps(trial.op)
-          doAssert trial.resumes == 1
-          if what == expireAfterRead: doAssert trial.reason == "timeout"
-          elif what in {failInside, errorWithSuccessor}: doAssert trial.reason == "drive failed"
-          else: doAssert trial.reason == "ready"
-        doAssert trial.input == input and trial.steps == input.len, $what & " got " & trial.input
-        if what != closeInside:
-          if what in {nestedRead, cancelWithSuccessor, errorWithSuccessor}:
-            doAssert trial.after != nil and not trial.after.finished
+      for scoped in [false, true]:
+        for cancel in [false, true]:
+          let accepting = listener.accept()
+          let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+          let peer = runCps(accepting)
+          var captured: FrameSignal
+          var seen = 0
+          let first = newCpsVoidFuture()
+          proc consume(signal: FrameSignal): bool =
+            doAssert not signal.stopped
+            var ch: char
+            doAssert peer.readIntoProc(peer, addr ch, 1) == 1 and ch == 'v'
+            captured = signal
+            inc seen
+            if seen == 1: first.complete()
+            seen < 2
+          # Reuse a watch between nil, public and checked drivers.
+          for emptyScoped in [scoped, not scoped]:
+            let empty = noDriver(peer, emptyScoped)
+            runCps(client.AsyncStream.write("e"))
+            doAssert runCps(empty) == 'e'
+          let value = readValue(peer, consume, scoped)
+          runCps(client.AsyncStream.write("v"))
+          runCps(first)
+          doAssert not captured.stopped and not value.finished and seen == 1
+          value.ensureShared()
+          doAssert not captured.stopped
+          if cancel:
+            value.cancel()
+            doAssert value.isCancelled and seen == 1
           else:
-            trial.after = readLast(peer)
-          runCps(client.AsyncStream.write("d"))
-          doAssert runCps(trial.after) == 'd'
-        peer.closeImmediately()
-        client.closeImmediately()
-        trial.op = nil
-        discard getEventLoop().poll()
-        doAssert getEventLoop().pendingTimerCount() == 0
+            runCps(client.AsyncStream.write("v"))
+            doAssert runCps(value) == 42 and seen == 2
+          doAssert captured.stopped
+          reset(captured)
+          peer.closeImmediately()
+          client.closeImmediately()
+        for what in LoopAction:
+          let accepting = listener.accept()
+          let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+          let peer = runCps(accepting)
+          let trial = Trial(first: newCpsVoidFuture(), cancelled: newCpsVoidFuture())
+          let originalHook = peer.waitReadableProc
+          trial.op = readMany(peer, what, trial, scoped)
+          let input =
+            if what in {readThree, pollInside, promoteRead}: "abc"
+            elif what == promoteCancel: "ab"
+            else: "a"
+          runCps(client.AsyncStream.write(if what == pollSuccessor: "ab" else: input))
+          runCps(trial.first)
+          if what == expireDuringDrain and not trial.op.finished:
+            doAssert getEventLoop().pendingTimerCount() > 0, "missing renewed deadline"
+          if what == stopOutside:
+            doAssert not trial.op.finished
+            trial.op.cancel()
+          if what == promoteCancel: runCps(trial.cancelled)
+          if what in {cancelInside, stopOutside, cancelWithSuccessor, promoteCancel}:
+            doAssert trial.op.isCancelled and trial.resumes == 0
+          else:
+            runCps(trial.op)
+            doAssert trial.resumes == 1
+            if what in {expireAfterRead, expireDuringRead, expireDuringDrain}:
+              doAssert trial.reason == "timeout"
+              if what in {expireDuringRead, expireDuringDrain}:
+                doAssert (getMonoTime() - trial.restarted).inMilliseconds >= 30
+            elif what in {failInside, errorWithSuccessor}: doAssert trial.reason == "drive failed"
+            else: doAssert trial.reason == "ready"
+          doAssert trial.captured.stopped
+          doAssert trial.input == input and trial.steps == input.len, $what & " got " & trial.input
+          if what in {nestedBytes, nestedWait}:
+            # Releasing the driver's link must not lose a plain future.
+            let refused = peer.waitReadable(1000)
+            doAssert refused.finished and refused.getError() of AsyncIoError
+            runCps(client.AsyncStream.write("p"))
+            if what == nestedBytes:
+              doAssert runCps(trial.bytes) == "p"
+            else:
+              runCps(trial.ready)
+              var one: char
+              doAssert peer.readIntoProc(peer, addr one, 1) == 1 and one == 'p'
+          if what in {clearHook, switchHook}:
+            doAssert peer.waitReadableProc != originalHook
+            peer.waitReadableProc = originalHook
+          if what != closeInside:
+            if what in {nestedRead, cancelWithSuccessor, errorWithSuccessor,
+                        expireWithSuccessor, drainWithSuccessor}:
+              doAssert trial.after != nil and not trial.after.finished
+            else:
+              trial.after = readLast(peer)
+            runCps(client.AsyncStream.write("d"))
+            doAssert runCps(trial.after) == 'd'
+          peer.closeImmediately()
+          client.closeImmediately()
+          trial.op = nil
+          # The saved observer must still report the original task after
+          # cancellation, close, failed rearm or a later reader on this fd.
+          doAssert trial.captured.stopped
+          reset(trial.captured)
+          discard getEventLoop().poll()
+          doAssert getEventLoop().pendingTimerCount() == 0
     setLocalFutureDefault(previous)
     listener.close()
     discard getEventLoop().poll()
@@ -809,6 +981,60 @@ block testFrameWithdrawal:
   doAssert getEventLoop().pendingTimerCount == 0
   echo "PASS: cancelled reads release their own interest and permit immediate reuse"
 
+when not defined(cpsSharedFuturesOnly):
+  block testLateDriverDispatch:
+    # A legacy dispatcher can appear after registration but before
+    # delivery. Neither the driver nor the next step may run early.
+    var scheduled: Continuation
+    proc enqueue(c: sink Continuation) {.nimcall, gcsafe.} =
+      {.cast(gcsafe).}:
+        doAssert scheduled == nil
+        scheduled = move(c)
+    proc receive(s: TcpStream, input: SignalReadDriver): CpsFuture[char] {.cps.} =
+      await s.driveReadableSignal(1000, input)
+      var b: char
+      doAssert s.readIntoProc(s, addr b, 1) == 1
+      return b
+    proc never(signal: FrameSignal): bool =
+      doAssert false, "driver bypassed the newly installed dispatcher"
+    let previous = mtDispatcher
+    let localBefore = localFutureDefaultEnabled()
+    let loop = getEventLoop()
+    let listener = tcpListen("127.0.0.1", 0)
+    try:
+      for local in [false, true]:
+        setLocalFutureDefault(local)
+        for cancel in [false, true]:
+          let accepting = listener.accept()
+          let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+          let peer = runCps(accepting)
+          runCps(client.AsyncStream.write("x"))
+          let waiting = receive(peer, never)
+          mtDispatcher = enqueue
+          let deadline = getMonoTime() + initDuration(milliseconds = 500)
+          while scheduled == nil and getMonoTime() < deadline:
+            if not loop.poll(): sleep(1)
+          mtDispatcher = previous
+          doAssert scheduled != nil and not waiting.finished
+          if cancel: waiting.cancel()
+          discard runUntilSuspend(move(scheduled))
+          if cancel:
+            doAssert waiting.isCancelled
+            var b: char
+            doAssert peer.readIntoProc(peer, addr b, 1) == 1 and b == 'x'
+          else:
+            doAssert waiting.finished and waiting.read() == 'x'
+          peer.closeImmediately()
+          client.closeImmediately()
+          discard loop.poll()
+          doAssert loop.pendingTimerCount() == 0
+    finally:
+      scheduled = nil
+      mtDispatcher = previous
+      setLocalFutureDefault(localBefore)
+      listener.close()
+    doAssert loop.userIoHandleCount() == 0
+
 block testFrameDispatch:
   proc check(early, failWait, cancelFirst: bool) =
     let listener = tcpListen("127.0.0.1", 0)
@@ -931,6 +1157,24 @@ block testReadinessHookAndClose:
   let accepting = listener.accept()
   let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
   let server = runCps(accepting)
+  # A buffered socket may change read hooks between any two fills.
+  let br = newBufferedReader(server, 4)
+  let originalRead = server.readIntoProc
+  doAssert br.pollFillBuffer() == bfpWouldBlock
+  var calls = 0
+  server.readIntoProc = proc(s: AsyncStream, dst: pointer, size: int): int =
+    doAssert s == server and size == 4
+    inc calls
+    cast[ptr char](dst)[] = 'v'
+    1
+  doAssert br.pollFillBuffer() == bfpData and calls == 1
+  doAssert br.available == 1 and br.bufferData()[0] == 'v'
+  br.consumeBuffered(1)
+  server.readIntoProc = nil
+  doAssert br.pollFillBuffer() == bfpUnsupported
+  server.readIntoProc = originalRead
+  doAssert br.pollFillBuffer() == bfpWouldBlock and calls == 1
+
   let builtin = server.waitReadableProc
   server.waitReadableProc = proc(s: AsyncStream): CpsVoidFuture =
     completedVoidFuture()
@@ -978,6 +1222,56 @@ block testBorrowedWriteSlot:
 when defined(nimAllocStats) and defined(posix):
   when not defined(cpsSharedFuturesOnly) and
       (defined(linux) or defined(macosx)):
+    block testReadDriverCost:
+      # Count complete parked turns, excluding the initial arm and resume.
+      # Exercise both task kinds so the typed observer cannot allocate on
+      # each check while the void observer remains allocation free.
+      proc waitVoid(peer: TcpStream, ms: int, step: SignalReadDriver): CpsVoidFuture {.cps.} =
+        await peer.driveReadableSignal(ms, step)
+      proc waitValue(peer: TcpStream, ms: int, step: SignalReadDriver): CpsFuture[int] {.cps.} =
+        await peer.driveReadableSignal(ms, step)
+        return 73
+
+      proc measure(peer, client: TcpStream, ms: int, value: bool) =
+        var count = 0
+        var before: AllocStats
+        proc step(signal: FrameSignal): bool =
+          if count == 16: before = getAllocStats()
+          elif count == 80:
+            let cost = getAllocStats() - before
+            doAssert cost == default(AllocStats), "64 parked reads allocated " & $cost
+          doAssert not signal.stopped
+          var ch: char
+          doAssert peer.readIntoProc(peer, addr ch, 1) == 1
+          doAssert ch == chr(count)
+          inc count
+          count < 81
+        var bytes = newString(81)
+        for i in 0 ..< bytes.len: bytes[i] = chr(i)
+        runCps(client.AsyncStream.write(bytes))
+        if value: doAssert runCps(waitValue(peer, ms, step)) == 73
+        else: runCps(waitVoid(peer, ms, step))
+        doAssert count == 81
+        discard getEventLoop().poll()
+        doAssert getEventLoop().pendingTimerCount() == 0
+
+      let listener = tcpListen("127.0.0.1", 0)
+      let accepted = listener.accept()
+      let client = runCps(tcpConnect("127.0.0.1", listener.localPort))
+      let peer = runCps(accepted)
+      let previous = localFutureDefaultEnabled()
+      try:
+        for local in [false, true]:
+          setLocalFutureDefault(local)
+          for ms in [0, 1000]:
+            for value in [false, true]: measure(peer, client, ms, value)
+      finally:
+        setLocalFutureDefault(previous)
+        peer.closeImmediately()
+        client.closeImmediately()
+        listener.close()
+      doAssert getEventLoop().userIoHandleCount() == 0
+
     block testReadRearmCost:
       # Count only the interval between a warmed registration and the
       # last delivery. Each read consumes exactly one readiness callback.

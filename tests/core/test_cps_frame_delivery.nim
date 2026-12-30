@@ -204,6 +204,21 @@ proc checkInstrumented() =
       source.complete(Instrumented(code: 41))
     doAssert answer.read() == 41
 
+proc awaitClaimed(f: CpsFuture[int]): CpsFuture[int] {.cps.} =
+  let value = await f
+  return value + 1
+
+proc checkClaimed() =
+  # A claimed handoff excludes cancellation but still owes publication.
+  # Use only the built-in accessors so this passes through inspectAwait.
+  let f = newCpsFuture[int]()
+  doAssert f.tryClaimHandoff()
+  let consumer = awaitClaimed(f)
+  f.cancel()
+  doAssert not f.finished and not f.isCancelled and not consumer.finished
+  f.completeHandoff(41)
+  doAssert consumer.read() == 42
+
 proc runCases() =
   let original = tryCurrentRuntime().runtime
   let previous = localFutureDefaultEnabled()
@@ -214,6 +229,7 @@ proc runCases() =
       setLocalFutureDefault(local)
       checkInstrumented()
       checkReady()
+      checkClaimed()
       checkForwarded()
     for delayed in [false, true]:
       if delayed: rt.callbackDispatcher = dispatch

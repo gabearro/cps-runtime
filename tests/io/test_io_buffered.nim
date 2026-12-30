@@ -25,6 +25,94 @@ proc pollReadInto(s: AsyncStream, buf: pointer, size: int): int =
 proc pollWaitReadable(s: AsyncStream): CpsVoidFuture =
   cachedCompletedVoidFuture()
 
+block testPollExactlyOnce:
+  let stream = PollStream(data: "next", readIntoProc: pollReadInto)
+  let br = newBufferedReader(stream, 8)
+  var state = bfpError
+  doAssert br.tryPollEmpty(state) and state == bfpWouldBlock
+  doAssert stream.calls == 1 and br.available == 0
+  doAssert br.tryPollEmpty(state) and state == bfpData
+  doAssert stream.calls == 2 and br.available == 4
+  state = bfpUnsupported
+  doAssert not br.tryPollEmpty(state) and state == bfpUnsupported
+  br.consumeBuffered(1)
+  doAssert not br.tryPollEmpty(state) and state == bfpUnsupported
+  doAssert stream.calls == 2 and br.available == 3 and br.bufferedChar(0) == 'e'
+  br.consumeBuffered(3)
+  stream.readIntoProc = nil
+  doAssert br.tryPollEmpty(state) and state == bfpUnsupported
+  doAssert stream.calls == 2 and br.available == 0
+  stream.readIntoProc = pollReadInto
+  doAssert br.tryPollEmpty(state) and state == bfpEof
+  doAssert br.tryPollEmpty(state) and state == bfpEof
+  doAssert stream.calls == 3
+
+block testPollTransferredBuffer:
+  let stream = PollStream(data: "one\r\n\r\n", calls: 1, readIntoProc: pollReadInto)
+  let br = newBufferedReader(stream, 7)
+  var state = bfpWouldBlock
+  doAssert br.tryPollEmpty(state) and state == bfpData
+  let before = br.startGeneration()
+  let header = br.extractHeaderBlock(3)
+  stream.data = "two"
+  doAssert not br.tryPollEmpty(state)
+  doAssert state == bfpData and stream.calls == 2 and br.available == 0
+  doAssert br.pollFillBuffer() == bfpData
+  doAssert header == "one" and br.available == 3 and br.bufferedChar(0) == 't'
+  doAssert br.startGeneration() != before and stream.calls == 3
+
+block testPollErrorAndReplacement:
+  proc report(s: AsyncStream, dst: pointer, size: int): int =
+    inc PollStream(s).calls
+    s.readIntoError = newException(AsyncIoError, "custom")
+    -2
+  let initial = PollStream(calls: 1, readIntoProc: pollReadInto)
+  let actual = PollStream(readIntoProc: report)
+  let br = newBufferedReader(initial, 16)
+  br.stream = actual
+  var state = bfpWouldBlock
+  doAssert br.tryPollEmpty(state) and state == bfpError
+  doAssert initial.calls == 1 and actual.calls == 1
+  doAssert br.takeFillError().msg == "custom"
+  doAssert br.available == 0 and actual.readIntoError == nil
+  actual.data = "after"
+  actual.readIntoProc = pollReadInto
+  doAssert br.tryPollEmpty(state) and state == bfpData
+  doAssert actual.calls == 2 and br.available == 5
+
+block testRefillTransferredHeader:
+  let stream = PollStream(calls: 1, data: "one\r\n\r\n", readIntoProc: pollReadInto)
+  let br = newBufferedReader(stream, 7)
+  doAssert br.pollFillBuffer() == bfpData
+  let first = br.startGeneration()
+  doAssert first != 0
+  let owned = br.extractHeaderBlock(3)
+  doAssert br.available == 0
+  stream.data = "second!"
+  doAssert br.pollFillBuffer() == bfpData
+  let second = br.startGeneration()
+  doAssert first != second and second != 0
+  br.consumeBuffered(1)
+  doAssert br.startGeneration() == 0
+  stream.data = "THIRD"
+  doAssert br.pollFillBuffer() == bfpData
+  doAssert br.startGeneration() != second
+  doAssert br.drainBuffer() == "econd!THIRD"
+  doAssert owned == "one"
+  var calls = 0
+  stream.readIntoProc = proc(s: AsyncStream, dst: pointer, size: int): int =
+    inc calls
+    doAssert size == 7
+    cast[ptr char](dst)[] = 'x'
+    1
+  doAssert br.pollFillBuffer() == bfpData
+  let before = br.startGeneration()
+  br.consumeBuffered(1)
+  doAssert br.pollFillBuffer() == bfpData
+  doAssert br.startGeneration() == before and calls == 2
+  doAssert br.drainBuffer() == "x"
+  doAssert owned == "one"
+
 block testCompletedReads:
   # Synchronous reads can finish on a thread that subsequently runs
   # another reactor. Retaining an earlier result must not transfer its

@@ -2,7 +2,7 @@ nimTitle	mtruntime	cps/mt/mtruntime.html	module cps/mt/mtruntime		0
 nim	MtIoSetup	cps/mt/mtruntime.html#MtIoSetup	type MtIoSetup		44
 nim	BlockingProc	cps/mt/mtruntime.html#BlockingProc	type BlockingProc		61
 nim	BlockingVoidProc	cps/mt/mtruntime.html#BlockingVoidProc	type BlockingVoidProc		63
-nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = true): EventLoop		521
+nim	initMtRuntime	cps/mt/mtruntime.html#initMtRuntime,int,int,int,int,bool	proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;\n              maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;\n              pinWorkers: bool = false): EventLoop		521
 nim	ioShardCount	cps/mt/mtruntime.html#ioShardCount,CpsRuntime	proc ioShardCount(rt: CpsRuntime): int		539
 nim	ioShardLoop	cps/mt/mtruntime.html#ioShardLoop,CpsRuntime,int	proc ioShardLoop(rt: CpsRuntime; shardId: int): EventLoop		543
 nim	startMtIoShards	cps/mt/mtruntime.html#startMtIoShards,CpsRuntime,MtIoSetup,int	proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)		555

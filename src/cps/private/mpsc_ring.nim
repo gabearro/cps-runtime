@@ -5,8 +5,7 @@
 ## sequence numbers distinguish empty, published, and recycled generations.
 
 import std/[atomics, math]
-
-const CacheLineBytes = 64
+import ./cache_layout
 
 type
   RingSlot[T] = object
@@ -18,9 +17,7 @@ type
     capacity: int
     mask: int
     enqueuePos: Atomic[int]
-    enqueuePad {.align(CacheLineBytes).}:
-      array[CacheLineBytes - sizeof(Atomic[int]), byte]
-    dequeuePos: int
+    dequeuePos {.align(CpsCacheLineBytes).}: int
 
 proc initMpscRingQueue*[T](q: var MpscRingQueue[T],
                            requestedCapacity: int) =

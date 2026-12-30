@@ -7,14 +7,14 @@ type
   Queue = MpscQueue[int]
   Node = ptr MpscNode[int]
 
-proc reserve(q: var Queue, item: Node): Node =
+proc reserve(q: var Queue, item: Node): ptr Atomic[pointer] =
   # Split the two operations in enqueue without runtime test hooks.
   privateAccess(MpscQueue)
-  cast[Node](q.tail.exchange(cast[pointer](item), moAcquireRelease))
-
-proc publish(previous, item: Node) =
   privateAccess(MpscNode)
-  previous.next.store(cast[pointer](item), moRelease)
+  cast[ptr Atomic[pointer]](q.tail.exchange(cast[pointer](addr item.next), moAcquireRelease))
+
+proc publish(previous: ptr Atomic[pointer], item: Node) =
+  previous[].store(cast[pointer](item), moRelease)
 
 proc gap(prefix, reverse: bool) =
   var q: Queue
@@ -51,6 +51,49 @@ for prefix in [false, true]:
   for reverse in [false, true]:
     gap(prefix, reverse)
 echo "PASS: simultaneous MPSC reservations preserve FIFO across publication gaps"
+
+proc publishedPrefix(count: int, intrusive: bool) =
+  var q: MpscQueue[int]
+  q.initMpscQueue()
+  for i in 1 .. count:
+    var j = i
+    q.enqueue(allocNode(j))
+
+  var x = count + 1
+  var y = count + 2
+  let next = allocNode(x)
+  let final = allocNode(y)
+  let waiting = q.reserve(next)
+  # Delay a second publication too. Exercise consecutive publishing gaps.
+  let last = q.reserve(final)
+  var ticket = 0
+  for i in 1 .. count:
+    doAssert not q.isEmpty() and q.hasPending() and not q.canPark()
+    doAssert q.tryTake(ticket) and ticket == i
+  doAssert not q.tryTake(ticket) and q.isEmpty()
+  doAssert q.hasPending() and not q.canPark()
+  publish(waiting, next)
+  doAssert not q.isEmpty() and q.tryTake(ticket) and ticket == count + 1
+  doAssert q.isEmpty() and not q.tryTake(ticket) and not q.canPark()
+  publish(last, final)
+  doAssert q.canDequeue()
+  if intrusive:
+    let n = q.dequeue()
+    doAssert n == final and takePayload(n) == count + 2
+    freeNode(n)
+  else:
+    doAssert q.tryTake(ticket) and ticket == count + 2
+  doAssert q.isEmpty() and not q.hasPending() and q.canPark()
+  doAssert not q.tryTake(ticket) and q.dequeue() == nil
+  # The same queue must be reusable after returning to rest.
+  for i in 1 .. 4:
+    var j = i
+    q.enqueue(allocNode(j))
+    doAssert q.tryTake(ticket) and ticket == i and q.canPark()
+
+for n in [1, 2, 31, 32, 63, 64, 65, 1024]:
+  for intrusive in [true, false]: publishedPrefix(n, intrusive)
+echo "PASS: published prefixes survive two younger reservation gaps"
 
 block reservedRingSlot:
   privateAccess(MpscRingQueue)

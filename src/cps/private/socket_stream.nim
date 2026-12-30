@@ -3,43 +3,77 @@
 
 import std/[nativesockets, os, monotimes, times]
 import ./frame_wait
-from ../runtime {.all.} as socketDelivery import deliverWorkerCompletion, singleDelivery
+from ../runtime {.all.} as socketDelivery import
+  deliverWorkerCompletion, singleDelivery, beginDispatcherBorrow,
+  endDispatcherBorrow, dispatcherBorrowAccepted, localDispatcherBorrow,
+  retainRejectedCallback
+export FrameSignal, stopped
 when defined(posix):
   from std/posix import IOVec, writev
 import ../eventloop
+from ../eventloop {.all.} as frameInputLoop import hasTimerState
 import ../io/[streams, timeouts]
 import ./platform
 
 type
+  # A fallback may temporarily own the socket while a watch is
+  # running or waiting for deferred delivery. Only the watch is
+  # permitted to consume its own selector registration or deadline.
+  # Ordinary reads can have a completed future still linked until
+  # its callback runs. Check those links only after starting a future.
+  FrameReadState = enum noFrameWait, checkFutures, futureWait, watchWait
+
   SocketStream* = ref object of AsyncStream
+    # A running read can also send a reply. Keep the two exclusion
+    # checks, observer and rearm identity by the stream hooks. Only
+    # asynchronous reads and blocked writes need the final three fields.
     fd*: SocketHandle
-    writeFd: SocketHandle
-    reader: CpsFuture[string]
-    readable, writer: CpsVoidFuture
-    readWatch: ReadWatch
+    frameRead: FrameReadState
     frameStop: FrameStop
-    waitingFrame: bool
+    writer: CpsVoidFuture
+    readWatch: ReadWatch
+    reader: CpsFuture[string]
+    readable: CpsVoidFuture
+    writeFd: SocketHandle
 
   ReadDriver* = proc(done: proc(): bool {.closure.}): bool {.closure.}
+  SignalReadDriver* = proc(signal: FrameSignal): bool {.closure.}
+  ScopedReadDriver* = object
+    # Private to socket_stream. Only scopedReadDriver can construct a
+    # nonempty callback. Keep it separate from ordinary user drivers.
+    invoke: SignalReadDriver
 
   ReadWatch = object
+    withdraw: proc() {.closure.}
     arm: proc(s: SocketStream, loop: EventLoop, timeoutMs: int,
               frame: Continuation, resume: FrameResume,
-              stop: FrameStop, drive: ReadDriver): CpsVoidFuture {.closure.}
-    close, withdraw: proc() {.closure.}
+              stop: FrameStop, drive: SignalReadDriver, scoped: bool): CpsVoidFuture {.closure.}
+    close: proc() {.closure.}
+
+template waitingFrame(s: SocketStream): bool = s.frameRead in {futureWait, watchWait}
 
 proc releaseFrame(s: SocketStream) {.inline.} =
   # After an inline delivery the task may already be waiting on another
   # socket. Only the active wait or our own cached link can be released.
   let stop = move(s.frameStop)
-  if stop != nil and (s.waitingFrame or stop.withdraw == s.readWatch.withdraw):
+  let active = s.waitingFrame
+  # A driver can start an ordinary read before its own return.
+  s.frameRead = if s.reader != nil or s.readable != nil: checkFutures else: noFrameWait
+  if stop != nil and (active or stop.withdraw == s.readWatch.withdraw):
     stop.withdraw = nil
-  s.waitingFrame = false
+
+proc checkReader(s: SocketStream): bool {.noinline.} =
+  if s.waitingFrame: s.frameStop.retireIfFinished()
+  result = s.waitingFrame or (s.reader != nil and not s.reader.finished) or
+    (s.readable != nil and not s.readable.finished)
+  if not result:
+    s.frameRead = noFrameWait
 
 proc isReading(s: SocketStream): bool {.inline.} =
-  if s.waitingFrame: s.frameStop.retireIfFinished()
-  s.waitingFrame or (s.reader != nil and not s.reader.finished) or
-    (s.readable != nil and not s.readable.finished)
+  # A completed read can remain linked until its callback runs. Recheck
+  # those slots and retire a completed frame before refusing a new read.
+  if unlikely(s.frameRead >= checkFutures):
+    return s.checkReader()
 
 proc isWriting*(s: SocketStream): bool {.inline.} =
   ## A pending write must finish before another write can send any bytes.
@@ -69,6 +103,7 @@ proc continueRead(s: SocketStream, buffer: sink string): CpsFuture[string] =
   let fut = newCpsFuture[string]()
   fut.pinFutureRuntime()
   s.reader = fut
+  s.frameRead = checkFutures
 
   proc failed(msg: string) =
     if s.reader == fut: s.reader = nil
@@ -126,20 +161,41 @@ proc socketRead(stream: AsyncStream, size: int): CpsFuture[string] =
     return failedFuture[string](newException(AsyncIoError, "Read failed: " & osErrorMsg(err)))
   s.continueRead(move(buf))
 
-proc socketReadInto(stream: AsyncStream, buf: pointer, size: int): int =
-  let s = SocketStream(stream)
-  if s.closed:
-    s.readIntoError = newException(ConnectionClosedError, "Socket closed")
-    return -2
-  if s.isReading():
-    s.readIntoError = newException(AsyncIoError, "Read already pending")
-    return -2
-  let n = s.receive(buf, size)
-  if n >= 0: return n
-  let err = osLastError()
-  if err.waitForIo(): return -1
+proc unavailable(s: SocketStream): int {.noinline.} =
+  if s.closed: s.readIntoError = newException(ConnectionClosedError, "Socket closed")
+  else: s.readIntoError = newException(AsyncIoError, "Read already pending")
+  -2
+
+proc readFailure(s: SocketStream, err: OSErrorCode): int {.noinline.} =
   s.readIntoError = newException(AsyncIoError, "Read failed: " & osErrorMsg(err))
   -2
+
+proc readFromSocket(stream: AsyncStream, buf: pointer, size: int): int {.inline.} =
+  # This is a synchronous hook. A pending operation keeps its own
+  # reference through the separate asynchronous read path.
+  let s {.cursor.} = SocketStream(stream)
+  if unlikely(s.closed or s.isReading()): return s.unavailable()
+  let n = s.receive(buf, size)
+  if n >= 0:
+    return n
+  let err = osLastError()
+  if err.waitForIo(): return -1
+  s.readFailure(err)
+
+proc socketReadInto(stream: AsyncStream, buf: pointer, size: int): int =
+  readFromSocket(stream, buf, size)
+
+# Compare the current hook with one constant closure value. A replacement
+# can install a different procedure or environment between any two calls.
+let builtInReadIntoProc: typeof(default(AsyncStream).readIntoProc) = socketReadInto
+
+proc readIntoStream*(stream: AsyncStream, buf: pointer, size: int): int {.inline.} =
+  ## Fill the provided buffer using the current stream read hook. The
+  ## caller checks for a hook before each fill, since it can be replaced.
+  if stream.readIntoProc == builtInReadIntoProc:
+    readFromSocket(stream, buf, size)
+  else:
+    stream.readIntoProc(stream, buf, size)
 
 proc waitReadableImpl(s: SocketStream, timeoutMs: int,
                       stop: FrameStop = nil): CpsVoidFuture =
@@ -152,6 +208,7 @@ proc waitReadableImpl(s: SocketStream, timeoutMs: int,
   let loop = getEventLoop()
   let local = not loop.shouldProxyToReactor()
   s.readable = fut
+  s.frameRead = checkFutures
   var deadline: TimerHandle
   # The stop token owns withdraw. Capture only the kind of read in its
   # cleanup path, so the closure does not retain its own token under ARC.
@@ -165,7 +222,7 @@ proc waitReadableImpl(s: SocketStream, timeoutMs: int,
   if stop != nil:
     s.releaseFrame()
     s.frameStop = stop
-    s.waitingFrame = true
+    s.frameRead = futureWait
     stop.withdraw = proc() =
       if s.readable == fut:
         detach()
@@ -205,9 +262,7 @@ proc waitReadableImpl(s: SocketStream, timeoutMs: int,
 proc waitReadable(stream: AsyncStream): CpsVoidFuture =
   waitReadableImpl(SocketStream(stream), 0)
 
-# Convert built-in procedures to their closure types once. Compare both
-# the procedure and its environment every time since a hook can change.
-let builtInWaitReadable: typeof(default(AsyncStream).waitReadableProc) = waitReadable
+let builtInWaitReadableProc: typeof(default(AsyncStream).waitReadableProc) = waitReadable
 
 proc waitSocketReadable*(s: SocketStream, timeoutMs: int): CpsVoidFuture =
   ## Preserve custom stream hooks and registrations proxied to another loop.
@@ -215,217 +270,288 @@ proc waitSocketReadable*(s: SocketStream, timeoutMs: int): CpsVoidFuture =
     return failedVoidFuture(newException(ConnectionClosedError, "Socket closed"))
   if timeoutMs <= 0:
     return s.waitReadableProc(s)
-  if s.waitReadableProc != builtInWaitReadable or getEventLoop().shouldProxyToReactor():
+  if s.waitReadableProc != builtInWaitReadableProc or getEventLoop().shouldProxyToReactor():
     return withTimeout(s.waitReadableProc(s), timeoutMs)
   waitReadableImpl(s, timeoutMs)
 
 type
-  ReadInterest = tuple[stream: SocketStream, timeoutMs: int, drive: ReadDriver]
-  ReadPhase = enum
-    idleRead       # A callback may rearm before its caller returns.
-    armedRead      # The selector and deadline own this one pending wait.
-    drivingRead    # A local step temporarily owns the parked frame.
-    queuedRead     # Only delivery owns the previous frame and result.
+  ReadInterest[D] = tuple[stream: SocketStream, timeoutMs: int, drive: D]
 
 proc newReadWatch(): ReadWatch =
   # All callbacks share one environment for the lifetime of the socket.
   # Only an outstanding registration owns the stream or the reactor.
-  var stream: SocketStream
-  var reactor: EventLoop
-  var waiter: Continuation
+  type Delivery = object
+    stream: SocketStream
+    reactor: EventLoop
+    observer: FrameStop
+    waiter: Continuation
+    driver: SignalReadDriver
+    timed, scoped: bool
+    lastWait: MonoTime
+    alarm: TimerHandle
+  var watch: Delivery
   var continuation: FrameResume
   var outcome: ref CatchableError
-  var alarm, retired: TimerHandle
-  var scheduled, due: MonoTime
+  var retired: TimerHandle
+  var scheduled: MonoTime
   var alarmLoop: pointer
-  var phase: ReadPhase
-  var driver: ReadDriver
-  var periodMs: int
+  var interval: Duration
+
+  # The waiter owns this delivery until resumeNow moves it out.
+  # Keep a single source of truth for the socket. During service its
+  # read slot is available, even though no other task can take this watch.
+  template armed(): bool = watch.stream != nil and watch.stream.frameRead == watchWait
 
   proc resumeNow(status: ref CatchableError) =
     # Release the slot before resuming. The same connection can rearm
     # inside resume, including when a current-thread loop runs it inline.
-    assert phase in {drivingRead, queuedRead}
-    assert waiter != nil and continuation != nil
-    driver = nil
-    let frame = move(waiter)
+    assert not armed()
+    assert watch.waiter != nil and continuation != nil
+    watch.observer = nil
+    watch.driver = nil
+    let frame = move(watch.waiter)
     let resume = continuation
     continuation = nil
-    phase = idleRead
     try:
       resume(frame, status)
     finally:
       # Only a synchronous rearm can reuse this deadline. A completed
       # frame, a pending write or a suspended handler must not leave the
       # reactor with an idle timer after the readiness was consumed.
-      if phase != armedRead:
-        if stream != nil and not stream.waitingFrame: stream.releaseFrame()
-        stream = nil
-        reactor = nil
-        alarm.cancel()
+      if not armed():
+        if watch.stream != nil and not watch.stream.waitingFrame: watch.stream.releaseFrame()
+        watch.stream = nil
+        watch.reactor = nil
+        watch.alarm.cancel()
 
   proc deliver() =
     resumeNow(move(outcome))
 
-  proc detach(next: ReadPhase, keepLink = false) =
-    assert phase == armedRead and stream.waitingFrame and stream.frameStop != nil
-    phase = next
-    if keepLink: stream.waitingFrame = false
-    else: stream.releaseFrame()
-
   proc withdraw() =
-    if phase != armedRead: return
-    detach(idleRead)
-    driver = nil
-    alarm.cancel()
-    reactor.unregister(stream.fd)
+    if not armed(): return
+    watch.observer = nil
+    watch.stream.releaseFrame()
+    watch.driver = nil
+    watch.alarm.cancel()
+    watch.reactor.unregister(watch.stream.fd)
     continuation = nil
-    stream = nil
-    reactor = nil
-    waiter = nil
+    watch.stream = nil
+    watch.reactor = nil
+    watch.waiter = nil
 
-  template hasDispatcher(rt: CpsRuntime): bool =
-    not reactor.mtActive and rt != nil and rt.callbackDispatcher != nil
+  proc hasDispatcher(rt: CpsRuntime, workerReactor: bool): bool {.inline.} =
+    # Active worker reactors never use the runtime callback dispatcher. Keep
+    # their read-ready path to this predicted branch. An inactive reactor can
+    # overlap final teardown, so protect the managed field before reading it.
+    if workerReactor or rt == nil:
+      return false
+    let dispatchBorrow = rt.beginDispatcherBorrow()
+    if not dispatchBorrow.dispatcherBorrowAccepted():
+      return false
+    try:
+      result = rt.callbackDispatcher != nil
+    finally:
+      rt.endDispatcherBorrow(dispatchBorrow)
 
   proc finish(status: ref CatchableError) =
-    let rt {.cursor.} = reactor.ownerRuntime
-    let dispatched = hasDispatcher(rt)
-    detach(queuedRead)
-    stream = nil
-    reactor = nil
-    outcome = status
-    # The read slot and interest have already been released. By default
-    # handle readiness before the next poll sees the level-triggered fd.
-    # Workers still defer timer and close callbacks until cleanup finishes.
-    if dispatched:
-      # A current-thread runtime can install a dispatcher after arming.
-      # Keep the waiter alive and retire the deadline before handing off.
-      alarm.cancel()
-      rt.callbackDispatcher(singleDelivery(deliver))
-    else:
-      deliverWorkerCompletion(deliver)
+    let rt {.cursor.} = watch.reactor.ownerRuntime
+    # A worker reactor owns this callback and cannot outlive its scheduler
+    # join. Only an inactive reactor needs external dispatcher admission.
+    # Keep that distinction after watch.reactor is cleared below.
+    let workerReactor = watch.reactor.mtActive
+    let dispatchBorrow =
+      if workerReactor: localDispatcherBorrow()
+      else: rt.beginDispatcherBorrow()
+    try:
+      let dispatched = not workerReactor and
+        dispatchBorrow.dispatcherBorrowAccepted() and
+        rt.callbackDispatcher != nil
+      watch.observer = nil
+      watch.stream.releaseFrame()
+      watch.stream = nil
+      watch.reactor = nil
+      outcome = status
+      # The read slot and interest have already been released. By default
+      # handle readiness before the next poll sees the level-triggered fd.
+      # Workers still defer timer and close callbacks until cleanup finishes.
+      if dispatched:
+        # A current-thread runtime can install a dispatcher after arming.
+        # Keep the waiter alive and retire the deadline before handing off.
+        watch.alarm.cancel()
+        rt.callbackDispatcher(singleDelivery(deliver))
+      elif not workerReactor and rt != nil and rt.flavor == rfMultiThread and
+          not dispatchBorrow.dispatcherBorrowAccepted():
+        # The recorded owner has completed its final drain. Keep the closure
+        # inert instead of routing or destroying it through this thread's
+        # unrelated current runtime.
+        var rejected: proc() {.closure.} = deliver
+        retainRejectedCallback(rejected)
+      else:
+        deliverWorkerCompletion(deliver)
+    finally:
+      rt.endDispatcherBorrow(dispatchBorrow)
 
   proc expired() =
-    alarm = default(TimerHandle)
-    if phase != armedRead: return
+    watch.alarm = default(TimerHandle)
+    if not armed(): return
+    let due = watch.lastWait + interval
     if due > getMonoTime():
       # The next wait started later. Move the deadline only when the
       # previous alarm actually fires instead of churning the timer heap.
       scheduled = due
-      alarm = reactor.registerTimerAt(scheduled, expired)
+      watch.alarm = watch.reactor.registerTimerAt(scheduled, expired)
       return
-    reactor.unregister(stream.fd)
+    watch.reactor.unregister(watch.stream.fd)
     finish(newException(TimeoutError, "Operation timed out"))
 
-  template setDeadline(loop: EventLoop, timeoutMs: int, start: untyped) =
-    if timeoutMs > 0:
-      due = start + initDuration(milliseconds = timeoutMs)
-      if alarm.isCancelled or due < scheduled or alarmLoop != cast[pointer](loop):
-        scheduled = due
-        alarmLoop = cast[pointer](loop)
-        # A handler that yields and resumes in the same loop turn can
-        # rearm before the heap has dropped the previous cancelled timer.
-        alarm.cancel()
-        swap(alarm, retired)
-        loop.replaceTimerAt(alarm, scheduled, expired)
-    else:
-      alarm.cancel()
+  proc setDeadline(loop: EventLoop, start: MonoTime) =
+    # Only an initial arm or a nested expiration needs to inspect the heap.
+    watch.lastWait = start
+    let due = watch.lastWait + interval
+    if watch.alarm.isCancelled or due < scheduled or alarmLoop != cast[pointer](loop):
+      scheduled = due
+      alarmLoop = cast[pointer](loop)
+      # A handler that yields and resumes in the same loop turn can
+      # rearm before the heap has dropped the previous cancelled timer.
+      watch.alarm.cancel()
+      swap(watch.alarm, retired)
+      loop.replaceTimerAt(watch.alarm, scheduled, expired)
+
+  template restoreDeadline(loop: EventLoop) =
+    # Replacing a different callback can run a nested timer drain while
+    # the new frame is still inactive. Keep the original absolute deadline.
+    if unlikely(watch.timed and not watch.alarm.hasTimerState()):
+      let originalStart = watch.lastWait
+      setDeadline(loop, originalStart)
 
   proc ready()
 
   proc armFailure(err: ref CatchableError): ref AsyncIoError {.noinline.} =
     newException(AsyncIoError, "Cannot wait for socket input: " & err.msg)
 
-  proc tryReadAgain(): bool =
-    # Keep the frame parked for exactly one synchronous service turn.
-    # During that turn this wait owns no selector interest or read slot.
-    # A nested read (including a reentrant poll) uses the fallback path.
-    assert phase == drivingRead and stream != nil and not stream.waitingFrame
-    let stop {.cursor.} = stream.frameStop
-    if stop == nil or stop.done == nil or stop.done(): return
-    var failure: ref CatchableError
-    runInlineIfLocal(waiter):
-      try:
-        # Delivery owns waiter throughout the drive. The suspended
-        # frame in turn owns its stop, even if the socket closes.
-        if not driver(stop.done) or stop.done(): return
-        if stream.closed or stream.waitReadableProc != builtInWaitReadable or
-            stream.isReading() or stream.frameStop != stop or
-            stop.withdraw != stream.readWatch.withdraw or
-            not reactor.isCurrentEventLoop() or
-            not reactor.isCurrentThreadOwner() or
-            hasDispatcher(reactor.ownerRuntime) or
-            (reactor.mtActive and not localFutureDefaultEnabled()):
-          return
-        let start = if periodMs > 0: getMonoTime() else: default(MonoTime)
-        setDeadline(reactor, periodMs, start)
-        try:
-          reactor.rearmReadWatch(stream.fd, ready, start)
-          stream.waitingFrame = true
-          phase = armedRead
-          return true
-        except CatchableError as err:
-          failure = armFailure(err)
-      except CatchableError as err:
-        failure = err
-    if failure != nil:
-      alarm.cancel()
-      resumeNow(failure)
-      return true
-
   proc ready() =
-    if phase != armedRead: return
-    reactor.disarmReadWatch(stream.fd)
-    if hasDispatcher(reactor.ownerRuntime):
+    if not armed(): return
+    watch.reactor.enterFrameRead(watch.stream.fd)
+    if hasDispatcher(watch.reactor.ownerRuntime, watch.reactor.mtActive):
       finish(nil)
-    else:
-      # An immediate handoff can reuse both owners on rearm. Publish the
-      # empty read slot before resuming the waiter on this stack.
-      if driver == nil:
-        detach(queuedRead, true)
-      else:
-        detach(drivingRead, true)
-        if tryReadAgain(): return
-      resumeNow(nil)
+      return
+
+    # Release the slot before calling a driver. It may read or poll
+    # recursively. Only a complete synchronous turn can keep this frame
+    # parked. Otherwise deliver to the ordinary continuation below.
+    watch.stream.frameRead = noFrameWait
+    block service:
+      assert watch.waiter != nil and watch.stream != nil and not watch.stream.waitingFrame
+      # The observer belongs to this delivery, even if a nested
+      # operation takes the socket. Recheck the link before rearm.
+      let stop {.cursor.} = watch.observer
+      if unlikely(watch.driver == nil or stop == nil): break service
+      # A queued completion cannot share the slot with a running driver.
+      assert outcome == nil
+      runInlineIfLocal(watch.waiter):
+        try:
+          # Check on the selected owner. If dispatch changed, the
+          # continuation performs its ordinary entry check instead.
+          # Delivery owns the frame and stop for the entire call.
+          # The private wrapper performs both boundary checks itself.
+          if watch.scoped:
+            if unlikely(not watch.driver(stop.signal)): break service
+          else:
+            defineStopCheck(done, stop.signal)
+            if done(): break service
+            if unlikely(not watch.driver(stop.signal)) or done(): break service
+          if watch.stream.closed or watch.stream.waitReadableProc != builtInWaitReadableProc or
+              watch.stream.isReading() or watch.stream.frameStop != stop or
+              stop.withdraw != watch.stream.readWatch.withdraw or
+              not watch.reactor.isCurrentEventLoop() or
+              not watch.reactor.isCurrentThreadOwner() or
+              hasDispatcher(watch.reactor.ownerRuntime, watch.reactor.mtActive) or
+              (watch.reactor.mtActive and not localFutureDefaultEnabled()):
+            break service
+          # No deadline produces a zero stamp for the reactor.
+          var start {.noinit.}: MonoTime
+          if watch.timed:
+            start = getMonoTime()
+            # This watch alone owns the handle. Closing or withdrawing
+            # ends the read. A nested timer drain can run expired() without
+            # polling the selector, in which case the handle is now empty.
+            if likely(watch.alarm.hasTimerState()): watch.lastWait = start
+            else: setDeadline(watch.reactor, start)
+          else:
+            start = default(MonoTime)
+          try:
+            if not watch.reactor.continueFrameRead(watch.stream.fd, start):
+              watch.reactor.rearmFrameRead(watch.stream.fd, ready, start)
+              restoreDeadline(watch.reactor)
+            watch.stream.frameRead = watchWait
+            return
+          except CatchableError as err:
+            outcome = armFailure(err)
+        except CatchableError as err:
+          outcome = err
+      if outcome != nil:
+        watch.alarm.cancel()
+        resumeNow(move(outcome))
+        return
+    resumeNow(nil)
 
   proc endWatch() =
-    alarm.cancel()
-    if phase == armedRead:
+    watch.alarm.cancel()
+    if armed():
       finish(newException(ConnectionClosedError, "Socket closed"))
 
   proc arm(s: SocketStream, loop: EventLoop, timeoutMs: int,
            frame: Continuation, resume: FrameResume,
-           stop: FrameStop, drive: ReadDriver): CpsVoidFuture =
+           stop: FrameStop, drive: SignalReadDriver, scoped: bool): CpsVoidFuture =
     # A pinned callback or active driver owns this delivery. A nested
     # reader gets its own future and cannot overwrite the parked frame.
-    if phase in {drivingRead, queuedRead}: return waitReadableImpl(s, timeoutMs, stop)
-    assert phase == idleRead and waiter == nil and not s.waitingFrame
-    setDeadline(loop, timeoutMs, getMonoTime())
+    if watch.waiter != nil: return waitReadableImpl(s, timeoutMs, stop)
+    assert not s.waitingFrame
+    watch.timed = timeoutMs > 0
+    if watch.timed:
+      interval = initDuration(milliseconds = timeoutMs)
+      setDeadline(loop, getMonoTime())
+    else:
+      watch.alarm.cancel()
     try:
-      loop.armReadWatch(s.fd, ready)
+      loop.armFrameRead(s.fd, ready)
+      restoreDeadline(loop)
     except CatchableError as err:
-      alarm.cancel()
+      # Nested cleanup may already have armed a different frame here.
+      if watch.waiter == nil: watch.alarm.cancel()
       return failedVoidFuture(armFailure(err))
-    waiter = frame
+    watch.waiter = frame
+    watch.observer = stop
     continuation = resume
-    driver = drive
-    periodMs = timeoutMs
-    if stream != s: stream = s
-    if reactor != loop: reactor = loop
-    phase = armedRead
+    watch.driver = drive
+    watch.scoped = scoped
+    if watch.stream != s: watch.stream = s
+    if watch.reactor != loop: watch.reactor = loop
     if s.frameStop != stop or stop.withdraw != s.readWatch.withdraw:
       s.releaseFrame()
       s.frameStop = stop
       stop.withdraw = s.readWatch.withdraw
-    s.waitingFrame = true
+    s.frameRead = watchWait
 
   ReadWatch(arm: arm, close: endWatch, withdraw: withdraw)
 
-proc armRead(ctx: ReadInterest, frame: Continuation,
+proc completionCheck(signal: FrameSignal): proc(): bool {.closure.} =
+  result = proc(): bool = signal.stopped
+
+proc adaptDriver(drive: ReadDriver): SignalReadDriver =
+  # Older drivers accept a callable completion check. Make it once per
+  # armed wait, so a saved check keeps observing that particular task
+  # even if another task awaits a copy of the same operation.
+  var done: proc(): bool {.closure.}
+  result = proc(signal: FrameSignal): bool =
+    if done == nil: done = completionCheck(signal)
+    drive(done)
+
+proc armRead[D](ctx: ReadInterest[D], frame: Continuation,
              resume: FrameResume, slot: var FrameStop): CpsVoidFuture {.nimcall.} =
   let s {.cursor.} = ctx.stream
   # A custom stream may return a future shared by other readers.
-  if s == nil or s.closed or s.waitReadableProc != builtInWaitReadable:
+  if s == nil or s.closed or s.waitReadableProc != builtInWaitReadableProc:
     return waitSocketReadable(s, ctx.timeoutMs)
   let loop = getEventLoop()
   if not loop.isCurrentThreadOwner():
@@ -438,13 +564,51 @@ proc armRead(ctx: ReadInterest, frame: Continuation,
     if direct and not s.isReading() and
         (frame.runtimeOwner == nil or frame.runtimeOwner == loop.ownerRuntime):
       if s.readWatch.arm == nil: s.readWatch = newReadWatch()
-      return s.readWatch.arm(s, loop, ctx.timeoutMs, frame, resume, slot, ctx.drive)
+      when D is ReadDriver:
+        let driver = if ctx.drive == nil: nil else: adaptDriver(ctx.drive)
+      elif D is ScopedReadDriver:
+        let driver {.cursor.} = ctx.drive.invoke
+      else:
+        let driver {.cursor.} = ctx.drive
+      return s.readWatch.arm(s, loop, ctx.timeoutMs, frame, resume, slot, driver,
+                             D is ScopedReadDriver)
   waitReadableImpl(s, ctx.timeoutMs, slot)
 
 proc socketReadableFrame*(s: SocketStream, timeoutMs: int,
-                          drive: ReadDriver = nil): OwnedFrameWait[ReadInterest] =
+                          drive: ReadDriver = nil): OwnedFrameWait[ReadInterest[ReadDriver]] =
   ## Arm on await. Nothing is registered until the frame is available.
-  OwnedFrameWait[ReadInterest](context: (s, timeoutMs, drive), arm: armRead)
+  result.context = (s, timeoutMs, drive)
+  result.arm = armRead[ReadDriver]
+
+proc socketReadableSignal*(s: SocketStream, timeoutMs: int,
+                           drive: SignalReadDriver): OwnedFrameWait[ReadInterest[SignalReadDriver]] =
+  ## Wait for input and pass the completion signal of the suspended frame to
+  ## the driver on each delivery. A false result resumes the frame.
+  result.context = (s, timeoutMs, drive)
+  result.arm = armRead[SignalReadDriver]
+
+proc wrapScoped(step: sink SignalReadDriver): ScopedReadDriver {.inline.} =
+  ScopedReadDriver(invoke: move(step))
+
+template scopedReadDriver*(step: untyped): ScopedReadDriver =
+  ## The synchronous step receives the ordinary signal and a local
+  ## completion check. The latter must stay inside this invocation.
+  ## The task remains owned by the suspended frame. A promoted task
+  ## uses the same full completion check as an ordinary driver.
+  block:
+    let guarded: SignalReadDriver = proc(signal: FrameSignal): bool =
+      defineStopCheck(interrupted, signal)
+      if interrupted(): return false
+      let again = step(signal, interrupted)
+      again and not interrupted()
+    wrapScoped(guarded)
+
+proc socketReadableScoped*(s: SocketStream, timeoutMs: int, drive: ScopedReadDriver):
+    OwnedFrameWait[ReadInterest[ScopedReadDriver]] =
+  ## Arm a read with the driver produced by scopedReadDriver. Each
+  ## successful synchronous turn requests a new wait with its own deadline.
+  result.context = (s, timeoutMs, drive)
+  result.arm = armRead[ScopedReadDriver]
 
 proc finishConnect*(fd: SocketHandle, interrupted: bool): OSErrorCode =
   ## A writable socket can signal success or failure. SO_ERROR is consumed
@@ -522,6 +686,11 @@ template installWriter(s, fut, loop, fd: untyped) =
 
 proc waitWritable*(s: SocketStream, fut: CpsVoidFuture, resume: proc() {.closure.}) =
   ## Wait for one writable notification on the stream's event loop.
+  ## Only the current writer may renew its own interest.
+  if fut.finished: return
+  if s.writer != nil and s.writer != fut and not s.writer.finished:
+    fut.fail(newException(AsyncIoError, "Write already pending"))
+    return
   let loop = getEventLoop()
   var fd = osInvalidSocket
   installWriter(s, fut, loop, fd)
@@ -632,16 +801,25 @@ proc continueWrite[T](s: SocketStream, data: T, offset: int): CpsVoidFuture =
   if fd != osInvalidSocket: loop.registerWrite(fd, resumeWrite, failed)
   fut
 
+proc incompleteWrite[T](s: SocketStream, data: T, offset: int, attempt: SendOutcome,
+                        pending: var CpsVoidFuture) {.noinline.} =
+  # A blocked write retains the original owner or borrowed ranges.
+  # A permanent failure never starts a second attempt.
+  if attempt.state == sendOk:
+    pending = s.continueWrite(data, offset)
+  else:
+    pending = failedVoidFuture(writeError(attempt))
+
 proc startWrite[T](s: SocketStream, data: T, pending: var CpsVoidFuture) {.inline.} =
-  if s.isWriting():
+  if unlikely(s.writer != nil) and not s.writer.finished:
     pending = failedVoidFuture(newException(AsyncIoError, "Write already pending"))
     return
   var sent = 0
   let attempt = s.sendAvailable(data, sent)
-  if attempt.state != sendOk:
-    pending = failedVoidFuture(writeError(attempt))
-  elif sent != data.len:
-    pending = s.continueWrite(data, sent)
+  # An error or EOF leaves an unsent suffix. Only this path needs a
+  # future. An empty write and a fully sent write both leave the slot nil.
+  if unlikely(sent != data.len):
+    s.incompleteWrite(data, sent, attempt, pending)
 
 proc writeAvailable[T](s: SocketStream, data: T): CpsVoidFuture {.inline.} =
   s.startWrite(data, result)
@@ -660,11 +838,17 @@ when defined(posix):
       first: BorrowedSpan(data: first, len: firstLen),
       second: BorrowedSpan(data: second, len: secondLen)))
 
-let builtInWriteBorrowed: typeof(default(AsyncStream).writeBorrowedProc) =
-  socketWriteBorrowed
+let builtInWriteBorrowedProc: typeof(default(AsyncStream).writeBorrowedProc) = socketWriteBorrowed
+
 when defined(posix):
-  let builtInWritevBorrowed: typeof(default(AsyncStream).writevBorrowedProc) =
-    socketWritevBorrowed
+  let builtInWritevBorrowedProc: typeof(default(AsyncStream).writevBorrowedProc) = socketWritevBorrowed
+
+proc startStreamWrite(s: SocketStream, first: string, second: pointer,
+                      size: int, pending: var CpsVoidFuture) {.noinline.} =
+  # Keep the fallback future and its cleanup here. Overrides can return
+  # an existing future or change the next operation's hooks.
+  let data = if first.len > 0: unsafeAddr first[0] else: nil
+  pending = s.AsyncStream.writevBorrowed(data, first.len, second, size)
 
 proc startSocketWritev*(s: SocketStream, first: string, second: pointer,
                         size: int, pending: var CpsVoidFuture) =
@@ -673,18 +857,42 @@ proc startSocketWritev*(s: SocketStream, first: string, second: pointer,
   if pending != nil:
     raise newException(ValueError, "Expected an empty write slot")
   if s != nil and not s.closed and first.len > 0:
-    if size <= 0 and s.writeBorrowedProc == builtInWriteBorrowed:
+    if size <= 0 and s.writeBorrowedProc == builtInWriteBorrowedProc:
       s.startWrite(BorrowedSpan(data: unsafeAddr first[0], len: first.len), pending)
       return
     when defined(posix):
       if size > 0 and second != nil and size <= high(int) - first.len and
-          s.writevBorrowedProc == builtInWritevBorrowed:
+          s.writevBorrowedProc == builtInWritevBorrowedProc:
         s.startWrite(BorrowedPair(
           first: BorrowedSpan(data: unsafeAddr first[0], len: first.len),
           second: BorrowedSpan(data: second, len: size)), pending)
         return
-  let data = if first.len > 0: unsafeAddr first[0] else: nil
-  pending = s.AsyncStream.writevBorrowed(data, first.len, second, size)
+  s.startStreamWrite(first, second, size, pending)
+
+proc startPackedOverride(s: SocketStream, data: pointer, size, split: int,
+                         pending: var CpsVoidFuture) {.noinline.} =
+  # Keep a custom writer's original two ranges, even for adjacent bytes.
+  let tail = if split < size: cast[pointer](cast[uint](data) + uint(split)) else: nil
+  pending = s.AsyncStream.writevBorrowed(data, split, tail, size - split)
+
+proc startPackedWrite*(s: SocketStream, data: pointer, size, split: int,
+                       pending: var CpsVoidFuture) =
+  ## A single borrowed range with a known logical boundary for write hooks.
+  ## The caller owns the bytes until the pending operation terminates.
+  if pending != nil:
+    raise newException(ValueError, "Expected an empty write slot")
+  if data == nil or split <= 0 or split > size:
+    raise newException(ValueError, "Invalid packed write")
+  if s != nil and not s.closed and s.writeBorrowedProc == builtInWriteBorrowedProc:
+    when defined(posix):
+      if split == size or s.writevBorrowedProc == builtInWritevBorrowedProc:
+        s.startWrite(BorrowedSpan(data: data, len: size), pending)
+        return
+    else:
+      if split == size:
+        s.startWrite(BorrowedSpan(data: data, len: size), pending)
+        return
+  s.startPackedOverride(data, size, split, pending)
 
 proc initSocketIo*(s: SocketStream, fd: SocketHandle) =
   ## Install shared socket operations on a connected, nonblocking socket.

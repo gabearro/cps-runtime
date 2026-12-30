@@ -124,6 +124,10 @@
 <li><a class="reference external"
           data-doc-search-tag="frame_wait: template armFrame(op, frame, resume, fallback: untyped)" href="cps/private/frame_wait.html#armFrame.t%2Cuntyped%2Cuntyped%2Cuntyped%2Cuntyped">frame_wait: template armFrame(op, frame, resume, fallback: untyped)</a></li>
           </ul></dd>
+<dt><a name="armFrameRead" href="#armFrameRead"><span>armFrameRead:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="eventloop: proc armFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})" href="cps/eventloop.html#armFrameRead%2CEventLoop%2CSocketHandle%2Cproc%29">eventloop: proc armFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})</a></li>
+          </ul></dd>
 <dt><a name="armOwned" href="#armOwned"><span>armOwned:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="frame_wait: proc armOwned[T, F](op: OwnedFrameWait[T]; frame: Continuation; resume: FrameResume;
@@ -538,6 +542,10 @@
 <li><a class="reference external"
           data-doc-search-tag="runtime: enum ContinuationState" href="cps/runtime.html#ContinuationState">runtime: enum ContinuationState</a></li>
           </ul></dd>
+<dt><a name="continueFrameRead" href="#continueFrameRead"><span>continueFrameRead:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="eventloop: proc continueFrameRead(loop: EventLoop; fd: SocketHandle; started: MonoTime): bool" href="cps/eventloop.html#continueFrameRead%2CEventLoop%2CSocketHandle%2CMonoTime">eventloop: proc continueFrameRead(loop: EventLoop; fd: SocketHandle; started: MonoTime): bool</a></li>
+          </ul></dd>
 <dt><a name="cps" href="#cps"><span>cps:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="transform: macro cps(prc: untyped): untyped" href="cps/transform.html#cps.m%2Cuntyped">transform: macro cps(prc: untyped): untyped</a></li>
@@ -670,6 +678,10 @@
 <li><a class="reference external"
           data-doc-search-tag="runtime: template defineRunCheck(name: untyped; output: typed)" href="cps/runtime.html#defineRunCheck.t%2Cuntyped%2Ctyped">runtime: template defineRunCheck(name: untyped; output: typed)</a></li>
           </ul></dd>
+<dt><a name="defineStopCheck" href="#defineStopCheck"><span>defineStopCheck:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: template defineStopCheck(name: untyped; input: FrameSignal)" href="cps/private/frame_wait.html#defineStopCheck.t%2Cuntyped%2CFrameSignal">frame_wait: template defineStopCheck(name: untyped; input: FrameSignal)</a></li>
+          </ul></dd>
 <dt><a name="deinitDnsResolver" href="#deinitDnsResolver"><span>deinitDnsResolver:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="dns: proc deinitDnsResolver()" href="cps/io/dns.html#deinitDnsResolver">dns: proc deinitDnsResolver()</a></li>
@@ -778,6 +790,10 @@
 <li><a class="reference external"
           data-doc-search-tag="tcp: proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto" href="cps/io/tcp.html#driveReadableFrame%2CTcpStream%2Cint%2CReadDriver">tcp: proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto</a></li>
           </ul></dd>
+<dt><a name="driveReadableSignal" href="#driveReadableSignal"><span>driveReadableSignal:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tcp: proc driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto" href="cps/io/tcp.html#driveReadableSignal%2CTcpStream%2Cint%2CSignalReadDriver">tcp: proc driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto</a></li>
+          </ul></dd>
 <dt><a name="duplicateSocket" href="#duplicateSocket"><span>duplicateSocket:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="platform: proc duplicateSocket(fd: SocketHandle; lowerBound: cint): cint" href="cps/private/platform.html#duplicateSocket%2CSocketHandle%2Ccint">platform: proc duplicateSocket(fd: SocketHandle; lowerBound: cint): cint</a></li>
@@ -815,6 +831,10 @@
 <dt><a name="enter" href="#enter"><span>enter:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="runtime: proc enter(handle: RuntimeHandle): RuntimeGuard" href="cps/runtime.html#enter%2CRuntimeHandle">runtime: proc enter(handle: RuntimeHandle): RuntimeGuard</a></li>
+          </ul></dd>
+<dt><a name="enterFrameRead" href="#enterFrameRead"><span>enterFrameRead:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="eventloop: template enterFrameRead(loop: EventLoop; fd: SocketHandle)" href="cps/eventloop.html#enterFrameRead.t%2CEventLoop%2CSocketHandle">eventloop: template enterFrameRead(loop: EventLoop; fd: SocketHandle)</a></li>
           </ul></dd>
 <dt><a name="epCollectAll" href="#epCollectAll"><span>epCollectAll:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -956,9 +976,21 @@
 <li><a class="reference external"
           data-doc-search-tag="runtime: FuturePerfMode.fpSharedSafe" href="cps/runtime.html#fpSharedSafe">runtime: FuturePerfMode.fpSharedSafe</a></li>
           </ul></dd>
+<dt><a name="frameAwaitVia" href="#frameAwaitVia"><span>frameAwaitVia:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: template frameAwaitVia(adapter: typed)" href="cps/private/frame_wait.html#frameAwaitVia.t%2Ctyped">frame_wait: template frameAwaitVia(adapter: typed)</a></li>
+          </ul></dd>
+<dt><a name="FrameChoice" href="#FrameChoice"><span>FrameChoice:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: object FrameChoice" href="cps/private/frame_wait.html#FrameChoice">frame_wait: object FrameChoice</a></li>
+          </ul></dd>
 <dt><a name="FrameResume" href="#FrameResume"><span>FrameResume:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="frame_wait: type FrameResume" href="cps/private/frame_wait.html#FrameResume">frame_wait: type FrameResume</a></li>
+          </ul></dd>
+<dt><a name="FrameSignal" href="#FrameSignal"><span>FrameSignal:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: object FrameSignal" href="cps/private/frame_wait.html#FrameSignal">frame_wait: object FrameSignal</a></li>
           </ul></dd>
 <dt><a name="FrameStop" href="#FrameStop"><span>FrameStop:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1174,9 +1206,9 @@
 <li><a class="reference external"
           data-doc-search-tag="mtruntime: proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
               maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;
-              pinWorkers: bool = true): EventLoop" href="cps/mt/mtruntime.html#initMtRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool">mtruntime: proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
+              pinWorkers: bool = false): EventLoop" href="cps/mt/mtruntime.html#initMtRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool">mtruntime: proc initMtRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
               maxSchedulerQueue: int = 65536; maxBlockingQueue: int = 65536;
-              pinWorkers: bool = true): EventLoop</a></li>
+              pinWorkers: bool = false): EventLoop</a></li>
           </ul></dd>
 <dt><a name="initSignalHandling" href="#initSignalHandling"><span>initSignalHandling:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1627,10 +1659,10 @@
           data-doc-search-tag="runtime: proc newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
                       maxSchedulerQueue: int = DefaultSchedulerQueueCap;
                       maxBlockingQueue: int = DefaultBlockingQueueCap;
-                      pinWorkers: bool = true): CpsRuntime" href="cps/runtime.html#newMultiThreadRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool">runtime: proc newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
+                      pinWorkers: bool = false): CpsRuntime" href="cps/runtime.html#newMultiThreadRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool">runtime: proc newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
                       maxSchedulerQueue: int = DefaultSchedulerQueueCap;
                       maxBlockingQueue: int = DefaultBlockingQueueCap;
-                      pinWorkers: bool = true): CpsRuntime</a></li>
+                      pinWorkers: bool = false): CpsRuntime</a></li>
           </ul></dd>
 <dt><a name="newNatManager" href="#newNatManager"><span>newNatManager:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1661,7 +1693,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler" href="cps/mt/scheduler.html#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool%2Cbool">scheduler: proc newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
+             pinWorkers: bool = false; waitForSetup: bool = false): Scheduler" href="cps/mt/scheduler.html#newScheduler%2CCpsRuntime%2Cint%2Cint%2Cpointer%2CSchedulerReactorHook%2CSchedulerReactorHook%2CSchedulerReactorPollHook%2CSchedulerReactorPredicateHook%2CSchedulerReactorHook%2CSchedulerReactorHook%2Cbool%2Cbool">scheduler: proc newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
              maxGlobalQueue: int = DefaultGlobalQueueCapacity;
              reactorCtx: pointer = nil;
              reactorSetup: SchedulerReactorHook = nil;
@@ -1670,7 +1702,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler</a></li>
+             pinWorkers: bool = false; waitForSetup: bool = false): Scheduler</a></li>
           </ul></dd>
 <dt><a name="newSocketSelector" href="#newSocketSelector"><span>newSocketSelector:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1735,6 +1767,10 @@
 <dt><a name="npUpnpIgd" href="#npUpnpIgd"><span>npUpnpIgd:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="nat: NatProtocol.npUpnpIgd" href="cps/io/nat.html#npUpnpIgd">nat: NatProtocol.npUpnpIgd</a></li>
+          </ul></dd>
+<dt><a name="observing" href="#observing"><span>observing:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: proc observing(signal: FrameSignal): bool" href="cps/private/frame_wait.html#observing%2CFrameSignal">frame_wait: proc observing(signal: FrameSignal): bool</a></li>
           </ul></dd>
 <dt><a name="onRecv" href="#onRecv"><span>onRecv:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2082,6 +2118,10 @@
 <li><a class="reference external"
           data-doc-search-tag="socket_selector: proc readInterest[T](s: SocketSelector[T]; fd: SocketHandle): bool" href="cps/private/socket_selector.html#readInterest%2CSocketSelector%5BT%5D%2CSocketHandle">socket_selector: proc readInterest[T](s: SocketSelector[T]; fd: SocketHandle): bool</a></li>
           </ul></dd>
+<dt><a name="readIntoStream" href="#readIntoStream"><span>readIntoStream:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: proc readIntoStream(stream: AsyncStream; buf: pointer; size: int): int" href="cps/private/socket_stream.html#readIntoStream%2CAsyncStream%2Cpointer%2Cint">socket_stream: proc readIntoStream(stream: AsyncStream; buf: pointer; size: int): int</a></li>
+          </ul></dd>
 <dt><a name="readLine" href="#readLine"><span>readLine:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="buffered: proc readLine(br: BufferedReader; delimiter: string = &quot;\r
@@ -2093,6 +2133,12 @@
 <dt><a name="readUntilHeaderEnd" href="#readUntilHeaderEnd"><span>readUntilHeaderEnd:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="buffered: proc readUntilHeaderEnd(br: BufferedReader; maxLen: int = 65536): CpsFuture[string]" href="cps/io/buffered.html#readUntilHeaderEnd%2CBufferedReader%2Cint">buffered: proc readUntilHeaderEnd(br: BufferedReader; maxLen: int = 65536): CpsFuture[string]</a></li>
+          </ul></dd>
+<dt><a name="rearmFrameRead" href="#rearmFrameRead"><span>rearmFrameRead:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="eventloop: proc rearmFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};
+               started: MonoTime)" href="cps/eventloop.html#rearmFrameRead%2CEventLoop%2CSocketHandle%2Cproc%29%2CMonoTime">eventloop: proc rearmFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};
+               started: MonoTime)</a></li>
           </ul></dd>
 <dt><a name="rearmReadWatch" href="#rearmReadWatch"><span>rearmReadWatch:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2191,6 +2237,16 @@
 <dt><a name="removeSignalHandlers" href="#removeSignalHandlers"><span>removeSignalHandlers:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="signals: proc removeSignalHandlers(sig: cint)" href="cps/concurrency/signals.html#removeSignalHandlers%2Ccint">signals: proc removeSignalHandlers(sig: cint)</a></li>
+          </ul></dd>
+<dt><a name="replaceLocalCallback" href="#replaceLocalCallback"><span>replaceLocalCallback:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="runtime: proc replaceLocalCallback[T](fut: CpsFuture[T];
+                        previous, replacement: proc () {.closure.}): bool" href="cps/runtime.html#replaceLocalCallback%2CCpsFuture%5BT%5D%2Cproc%29%2Cproc%29">runtime: proc replaceLocalCallback[T](fut: CpsFuture[T];
+                        previous, replacement: proc () {.closure.}): bool</a></li>
+          <li><a class="reference external"
+          data-doc-search-tag="runtime: proc replaceLocalCallback(fut: CpsVoidFuture;
+                     previous, replacement: proc () {.closure.}): bool" href="cps/runtime.html#replaceLocalCallback%2CCpsVoidFuture%2Cproc%29%2Cproc%29">runtime: proc replaceLocalCallback(fut: CpsVoidFuture;
+                     previous, replacement: proc () {.closure.}): bool</a></li>
           </ul></dd>
 <dt><a name="replaceTimerAt" href="#replaceTimerAt"><span>replaceTimerAt:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2410,6 +2466,14 @@
 <li><a class="reference external"
           data-doc-search-tag="scheduler: type SchedulerTask" href="cps/mt/scheduler.html#SchedulerTask">scheduler: type SchedulerTask</a></li>
           </ul></dd>
+<dt><a name="ScopedReadDriver" href="#ScopedReadDriver"><span>ScopedReadDriver:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: object ScopedReadDriver" href="cps/private/socket_stream.html#ScopedReadDriver">socket_stream: object ScopedReadDriver</a></li>
+          </ul></dd>
+<dt><a name="scopedReadDriver" href="#scopedReadDriver"><span>scopedReadDriver:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: template scopedReadDriver(step: untyped): ScopedReadDriver" href="cps/private/socket_stream.html#scopedReadDriver.t%2Cuntyped">socket_stream: template scopedReadDriver(step: untyped): ScopedReadDriver</a></li>
+          </ul></dd>
 <dt><a name="searchHeaderEnd" href="#searchHeaderEnd"><span>searchHeaderEnd:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="buffered: proc searchHeaderEnd(br: BufferedReader): int" href="cps/io/buffered.html#searchHeaderEnd%2CBufferedReader">buffered: proc searchHeaderEnd(br: BufferedReader): int</a></li>
@@ -2538,6 +2602,10 @@
 <li><a class="reference external"
           data-doc-search-tag="signals: type SignalHandler" href="cps/concurrency/signals.html#SignalHandler">signals: type SignalHandler</a></li>
           </ul></dd>
+<dt><a name="SignalReadDriver" href="#SignalReadDriver"><span>SignalReadDriver:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: type SignalReadDriver" href="cps/private/socket_stream.html#SignalReadDriver">socket_stream: type SignalReadDriver</a></li>
+          </ul></dd>
 <dt><a name="sleepOrSignal" href="#sleepOrSignal"><span>sleepOrSignal:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="eventloop: proc sleepOrSignal(ms: int; signal: CpsVoidFuture): CpsVoidFuture" href="cps/eventloop.html#sleepOrSignal%2Cint%2CCpsVoidFuture">eventloop: proc sleepOrSignal(ms: int; signal: CpsVoidFuture): CpsVoidFuture</a></li>
@@ -2583,8 +2651,20 @@
 <dt><a name="socketReadableFrame" href="#socketReadableFrame"><span>socketReadableFrame:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="socket_stream: proc socketReadableFrame(s: SocketStream; timeoutMs: int; drive: ReadDriver = nil): OwnedFrameWait[
-    ReadInterest]" href="cps/private/socket_stream.html#socketReadableFrame%2CSocketStream%2Cint%2CReadDriver">socket_stream: proc socketReadableFrame(s: SocketStream; timeoutMs: int; drive: ReadDriver = nil): OwnedFrameWait[
-    ReadInterest]</a></li>
+    ReadInterest[ReadDriver]]" href="cps/private/socket_stream.html#socketReadableFrame%2CSocketStream%2Cint%2CReadDriver">socket_stream: proc socketReadableFrame(s: SocketStream; timeoutMs: int; drive: ReadDriver = nil): OwnedFrameWait[
+    ReadInterest[ReadDriver]]</a></li>
+          </ul></dd>
+<dt><a name="socketReadableScoped" href="#socketReadableScoped"><span>socketReadableScoped:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: proc socketReadableScoped(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[
+    ReadInterest[ScopedReadDriver]]" href="cps/private/socket_stream.html#socketReadableScoped%2CSocketStream%2Cint%2CScopedReadDriver">socket_stream: proc socketReadableScoped(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[
+    ReadInterest[ScopedReadDriver]]</a></li>
+          </ul></dd>
+<dt><a name="socketReadableSignal" href="#socketReadableSignal"><span>socketReadableSignal:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: proc socketReadableSignal(s: SocketStream; timeoutMs: int; drive: SignalReadDriver): OwnedFrameWait[
+    ReadInterest[SignalReadDriver]]" href="cps/private/socket_stream.html#socketReadableSignal%2CSocketStream%2Cint%2CSignalReadDriver">socket_stream: proc socketReadableSignal(s: SocketStream; timeoutMs: int; drive: SignalReadDriver): OwnedFrameWait[
+    ReadInterest[SignalReadDriver]]</a></li>
           </ul></dd>
 <dt><a name="socketReleaseLoad" href="#socketReleaseLoad"><span>socketReleaseLoad:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2650,6 +2730,10 @@
 <li><a class="reference external"
           data-doc-search-tag="spinlock: object SpinLock" href="cps/private/spinlock.html#SpinLock">spinlock: object SpinLock</a></li>
           </ul></dd>
+<dt><a name="startGeneration" href="#startGeneration"><span>startGeneration:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="buffered: proc startGeneration(br: BufferedReader): uint64" href="cps/io/buffered.html#startGeneration%2CBufferedReader">buffered: proc startGeneration(br: BufferedReader): uint64</a></li>
+          </ul></dd>
 <dt><a name="startMtIoShards" href="#startMtIoShards"><span>startMtIoShards:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="mtruntime: proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)" href="cps/mt/mtruntime.html#startMtIoShards%2CCpsRuntime%2CMtIoSetup%2Cint">mtruntime: proc startMtIoShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)</a></li>
@@ -2661,6 +2745,12 @@
           data-doc-search-tag="mtruntime: proc startMtNetworkShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)" href="cps/mt/mtruntime.html#startMtNetworkShards%2CCpsRuntime%2CMtIoSetup%2Cint">mtruntime: proc startMtNetworkShards(rt: CpsRuntime; setup: MtIoSetup; numShards: int = 0)</a></li>
           <li><a class="reference external"
           data-doc-search-tag="mtruntime: proc startMtNetworkShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)" href="cps/mt/mtruntime.html#startMtNetworkShards%2CRuntimeHandle%2CMtIoSetup%2Cint">mtruntime: proc startMtNetworkShards(handle: RuntimeHandle; setup: MtIoSetup; numShards: int = 0)</a></li>
+          </ul></dd>
+<dt><a name="startPackedWrite" href="#startPackedWrite"><span>startPackedWrite:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="socket_stream: proc startPackedWrite(s: SocketStream; data: pointer; size, split: int;
+                 pending: var CpsVoidFuture)" href="cps/private/socket_stream.html#startPackedWrite%2CSocketStream%2Cpointer%2Cint%2Cint%2CCpsVoidFuture">socket_stream: proc startPackedWrite(s: SocketStream; data: pointer; size, split: int;
+                 pending: var CpsVoidFuture)</a></li>
           </ul></dd>
 <dt><a name="startProcess" href="#startProcess"><span>startProcess:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2703,6 +2793,10 @@
           data-doc-search-tag="eventloop: proc stop(loop: EventLoop)" href="cps/eventloop.html#stop%2CEventLoop">eventloop: proc stop(loop: EventLoop)</a></li>
           <li><a class="reference external"
           data-doc-search-tag="reactorpool: proc stop(pool: ReactorPool)" href="cps/mt/reactorpool.html#stop%2CReactorPool">reactorpool: proc stop(pool: ReactorPool)</a></li>
+          </ul></dd>
+<dt><a name="stopped" href="#stopped"><span>stopped:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="frame_wait: proc stopped(signal: FrameSignal): bool" href="cps/private/frame_wait.html#stopped%2CFrameSignal">frame_wait: proc stopped(signal: FrameSignal): bool</a></li>
           </ul></dd>
 <dt><a name="submitRawJob" href="#submitRawJob"><span>submitRawJob:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2899,6 +2993,10 @@
 <dt><a name="tryPollCpsCall" href="#tryPollCpsCall"><span>tryPollCpsCall:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="transform: proc tryPollCpsCall(call: NimNode): NimNode" href="cps/transform.html#tryPollCpsCall%2CNimNode">transform: proc tryPollCpsCall(call: NimNode): NimNode</a></li>
+          </ul></dd>
+<dt><a name="tryPollEmpty" href="#tryPollEmpty"><span>tryPollEmpty:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="buffered: proc tryPollEmpty(br: BufferedReader; outcome: var BufferFillPoll): bool" href="cps/io/buffered.html#tryPollEmpty%2CBufferedReader%2CBufferFillPoll">buffered: proc tryPollEmpty(br: BufferedReader; outcome: var BufferFillPoll): bool</a></li>
           </ul></dd>
 <dt><a name="tryRecv" href="#tryRecv"><span>tryRecv:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3170,7 +3268,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 08:36:00 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 18:13:42 UTC</small>
       </div>
     </div>
   </div>

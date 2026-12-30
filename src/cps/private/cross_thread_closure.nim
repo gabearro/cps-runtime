@@ -90,6 +90,16 @@ template withRemoteBorrow*(scope: var RemoteBorrow, body: untyped) =
   finally:
     remoteBorrow = previous
 
+template withoutRemoteBorrow*(body: untyped) =
+  ## A reentrant wait runs independent jobs. Only the original job may
+  ## rely on its source worker retaining those particular captures.
+  let savedBorrow = remoteBorrow
+  remoteBorrow = nil
+  try:
+    body
+  finally:
+    remoteBorrow = savedBorrow
+
 proc borrowUntilPinnedReturn*(owner: int): bool {.inline.} =
   ## The caller is returning work to the worker that owns its captures.
   ## Retire the captured graph in the same FIFO, after all such work.

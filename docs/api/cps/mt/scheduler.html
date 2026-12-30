@@ -84,7 +84,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler">newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
+             pinWorkers: bool = false; waitForSetup: bool = false): Scheduler">newScheduler(runtime: CpsRuntime; numWorkers: int = 0;
              maxGlobalQueue: int = DefaultGlobalQueueCapacity;
              reactorCtx: pointer = nil;
              reactorSetup: SchedulerReactorHook = nil;
@@ -93,7 +93,7 @@
              reactorShouldDrain: SchedulerReactorPredicateHook = nil;
              reactorWake: SchedulerReactorHook = nil;
              reactorTeardown: SchedulerReactorHook = nil;
-             pinWorkers: bool = true; waitForSetup: bool = false): Scheduler</a></li>
+             pinWorkers: bool = false; waitForSetup: bool = false): Scheduler</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">schedule
@@ -218,11 +218,11 @@
                   <span class="Identifier">reactorShouldDrain</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorPredicateHook"><span class="Identifier">SchedulerReactorPredicateHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                   <span class="Identifier">reactorWake</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorHook"><span class="Identifier">SchedulerReactorHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                   <span class="Identifier">reactorTeardown</span><span class="Other">:</span> <a href="scheduler.html#SchedulerReactorHook"><span class="Identifier">SchedulerReactorHook</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
-                  <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">waitForSetup</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="scheduler.html#Scheduler"><span class="Identifier">Scheduler</span></a> {.
+                  <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span> <span class="Identifier">waitForSetup</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="scheduler.html#Scheduler"><span class="Identifier">Scheduler</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Create a new scheduler. Set <tt class="docutils literal"><span class="pre"><span class="Identifier">waitForSetup</span></span></tt> for independent reactor setup hooks that must all succeed before accepting work. Non-positive queue capacities use the bounded default.
+    Create a new scheduler. Set <tt class="docutils literal"><span class="pre"><span class="Identifier">waitForSetup</span></span></tt> for independent reactor setup hooks that must all succeed before accepting work. Non-positive queue capacities use the bounded default. Worker-owned tasks retain the same owner regardless of CPU placement.
     
   </dd>
 </div>

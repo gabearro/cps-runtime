@@ -1242,6 +1242,55 @@ block testPollComposition:
   setLocalFutureDefault(previous)
   echo "PASS: nested inline and suspended results preserve lexical cleanup"
 
+block testDispatchOrder:
+  # run and the inline entry must agree for a bound worker, a caller
+  # outside the scheduler and a worker temporarily bound elsewhere.
+  var scheduled: Continuation
+  proc enqueue(c: sink Continuation) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      doAssert scheduled == nil
+      scheduled = move(c)
+  let original = tryCurrentRuntime().runtime
+  let dispatcher = mtDispatcher
+  let wasWorker = isSchedulerWorker
+  let workerId = currentWorkerId
+  let target = newCurrentThreadRuntime()
+  let other = newCurrentThreadRuntime()
+  try:
+    mtDispatcher = nil
+    for worker in [false, true]:
+      isSchedulerWorker = worker
+      for matching in [false, true]:
+        let bound = if matching: target else: other
+        setCurrentRuntime(bound)
+        for enabled in [false, true]:
+          if enabled: target.continuationDispatcher = enqueue
+          else: target.continuationDispatcher = nil
+          let queued = enabled and not (matching and worker)
+          let frame = Continuation(runtimeOwner: target)
+          var entered = false
+          try:
+            runInlineIfLocal(frame):
+              doAssert tryCurrentRuntime().runtime == target
+              entered = true
+              raise newException(ValueError, "owner exit")
+          except ValueError:
+            doAssert entered
+          doAssert entered == (not queued) and scheduled == nil
+          doAssert tryCurrentRuntime().runtime == bound
+          discard run(frame)
+          if queued: doAssert scheduled == frame
+          else: doAssert scheduled == nil
+          doAssert tryCurrentRuntime().runtime == bound
+          scheduled = nil
+  finally:
+    target.continuationDispatcher = nil
+    isSchedulerWorker = wasWorker
+    setCurrentRuntime(original)
+    currentWorkerId = workerId
+    mtDispatcher = dispatcher
+    scheduled = nil
+
 block testPollRuntimeBinding:
   # No thread-local runtime is bound. The main runtime must still control
   # entry into an awaiting procedure, just as it does for a normal future.

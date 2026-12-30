@@ -3,6 +3,15 @@
 import std/[atomics, monotimes, os, times]
 import cps/mt
 
+# Both exported functions also serve as callbacks with the original arity.
+static:
+  doAssert compiles(block:
+    let enqueue: proc(s: Scheduler, c: sink Continuation) {.nimcall.} =
+      scheduleContinuation
+    let shutdown: proc(s: Scheduler) {.nimcall.} = shutdownScheduler
+    discard (enqueue == nil)
+    discard (shutdown == nil))
+
 type
   Phase = enum draining, teardown
   Kind = enum callback, frame

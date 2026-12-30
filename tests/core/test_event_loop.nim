@@ -184,7 +184,7 @@ when defined(posix):
   import std/nativesockets
   from std/posix import pipe, read, write, close
 
-  proc testReadReplacement(nested, raised: bool) =
+  proc testReadReplacement(nested, raised, frame: bool) =
     # Both reads are ready on entry. The first callback consumes both bytes
     # and installs a new wait. It must not inherit the previous notification.
     let loop = getEventLoop()
@@ -193,9 +193,13 @@ when defined(posix):
     var later = 0
     var marker = 'r'
     proc socket(i: int): SocketHandle = SocketHandle(ends[i][0])
+    proc arm(fd: SocketHandle, cb: proc() {.closure.}) =
+      if frame: loop.armFrameRead(fd, cb)
+      else: loop.registerRead(fd, cb)
     proc install(i: int) =
       let fd = socket(i)
-      loop.registerRead(fd, proc() =
+      arm(fd, proc() =
+        if frame: loop.enterFrameRead(fd)
         doAssert first == -1
         first = i
         for j in 0 .. 1:
@@ -204,7 +208,8 @@ when defined(posix):
           doAssert posix.read(ends[j][0], addr value, 1) == 1 and value == 'r'
         if nested: discard loop.poll()
         let next = if raised: i else: 1 - i
-        loop.registerRead(socket(next), proc() =
+        arm(socket(next), proc() =
+          if frame: loop.enterFrameRead(socket(next))
           inc later
           loop.unregister(socket(next)))
         if raised: raise newException(ValueError, "earlier callback"))
@@ -227,7 +232,8 @@ when defined(posix):
 
   for nested in [false, true]:
     for raised in [false, true]:
-      testReadReplacement(nested, raised)
+      for frame in [false, true]:
+        testReadReplacement(nested, raised, frame)
   echo "PASS: replacement waits receive only later readiness"
 
   proc testReadWatch() =
@@ -247,12 +253,20 @@ when defined(posix):
         calls.add tag
         calls.add c
 
+    # A caller may store the public operation by its original proc type.
+    type
+      Ready = proc() {.closure.}
+      ArmWatch = proc(loop: EventLoop, fd: SocketHandle, cb: Ready) {.nimcall.}
+      StoredWatch = proc(loop: EventLoop, fd: SocketHandle, cb: Ready) {.closure.}
+    let named: ArmWatch = armReadWatch
+    let stored: StoredWatch = named
     let first = reader('A')
     let second = reader('B')
     let data = "12345"
     doAssert posix.write(ends[1], unsafeAddr data[0], data.len) == data.len
     for i in 0 .. 3:
-      if i < 2: loop.armReadWatch(fd, first)
+      if i == 0: named(loop, fd, first)
+      elif i == 1: stored(loop, fd, first)
       elif i == 2: loop.armReadWatch(fd, second)
       else: loop.registerOwnedRead(fd, first)
       doAssert loop.userIoHandleCount() == 1
@@ -272,6 +286,70 @@ when defined(posix):
 
   testReadWatch()
   echo "PASS: one-shot watches distinguish replacement from synchronous rearm"
+
+  proc testFrameAndOrdinaryRead() =
+    # A frame consumes its own notification before entry. A normal
+    # replacement still controls its disarm and can install a new frame.
+    let loop = newEventLoop()
+    var ends: array[2, cint]
+    doAssert posix.pipe(ends) == 0
+    let fd = SocketHandle(ends[0])
+    setBlocking(fd, false)
+    var calls: string
+    proc receive() =
+      var c: char
+      doAssert posix.read(ends[0], addr c, 1) == 1
+      calls.add(c)
+    proc finalRead() =
+      loop.enterFrameRead(fd)
+      doAssert loop.userIoHandleCount() == 0
+      receive()
+    proc ordinary() =
+      doAssert loop.userIoHandleCount() == 1
+      loop.disarmReadWatch(fd)
+      receive()
+      loop.armFrameRead(fd, finalRead)
+    proc repeated() =
+      loop.enterFrameRead(fd)
+      doAssert loop.userIoHandleCount() == 0
+      receive()
+      let seen = calls.len
+      if seen == 1:
+        let now = getMonoTime()
+        when defined(linux) or defined(macosx):
+          doAssert loop.continueFrameRead(fd, now)
+        else:
+          loop.rearmFrameRead(fd, repeated, now)
+        doAssert loop.userIoHandleCount() == 1
+        return
+      discard loop.poll()
+      doAssert calls.len == seen
+      doAssert not loop.continueFrameRead(fd, getMonoTime())
+      if seen == 2:
+        # Force the selector to acquire a distant slot between dispatch
+        # and rearm. F_DUPFD selects a free descriptor.
+        when declared(posix.F_DUPFD):
+          let other = posix.fcntl(ends[0], posix.F_DUPFD, ends[0] + 128)
+          if other >= 0:
+            loop.registerRead(SocketHandle(other), proc() = doAssert false)
+            loop.unregister(SocketHandle(other))
+            doAssert posix.close(other) == 0
+        loop.rearmFrameRead(fd, repeated, getMonoTime())
+      else:
+        loop.armReadWatch(fd, ordinary)
+        doAssert not loop.continueFrameRead(fd, getMonoTime())
+        raise newException(ValueError, "earlier frame")
+    loop.armFrameRead(fd, repeated)
+    let data = "123456"
+    doAssert posix.write(ends[1], unsafeAddr data[0], data.len) == data.len
+    for attempt in 0 ..< 14: discard loop.poll()
+    doAssert calls == "12345" and loop.userIoHandleCount() == 0
+    doAssert not loop.continueFrameRead(fd, getMonoTime())
+    loop.unregister(fd)
+    doAssert posix.close(ends[0]) == 0 and posix.close(ends[1]) == 0
+
+  testFrameAndOrdinaryRead()
+  echo "PASS: nested read preserves the replacement watch and its disarm mode"
 
   proc testPausedReaders() =
     # Leave the second byte unread while other descriptors are

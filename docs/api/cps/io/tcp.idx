@@ -1,27 +1,28 @@
 nimTitle	tcp	cps/io/tcp.html	module cps/io/tcp		0
-nim	TcpStream	cps/io/tcp.html#TcpStream	type TcpStream		57
-nim	defersSocketRelease	cps/io/tcp.html#defersSocketRelease,TcpStream	proc defersSocketRelease(s: TcpStream): bool		62
-nim	writeWaitHandle	cps/io/tcp.html#writeWaitHandle,TcpStream	proc writeWaitHandle(s: TcpStream): SocketHandle		68
-nim	waitReadable	cps/io/tcp.html#waitReadable,TcpStream,int	proc waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture		75
-nim	startWritevBorrowed	cps/io/tcp.html#startWritevBorrowed,TcpStream,string,pointer,int,CpsVoidFuture	proc startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;\n                    pending: var CpsVoidFuture)		81
-nim	pollWritevBorrowed	cps/io/tcp.html#pollWritevBorrowed,TcpStream,string,pointer,int	proc pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture		87
-nim	waitReadableFrame	cps/io/tcp.html#waitReadableFrame,TcpStream,int	proc waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto		93
-nim	driveReadableFrame	cps/io/tcp.html#driveReadableFrame,TcpStream,int,ReadDriver	proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto		99
-nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		141
-nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		154
-nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,bool,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             deferRelease: bool;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		166
-nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		282
-nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive,bool	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;\n           deferRelease: bool): CpsFuture[TcpStream]		292
-nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[\n    TcpStream]		363
-nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		374
-nim	TcpAcceptPressureError	cps/io/tcp.html#TcpAcceptPressureError	object TcpAcceptPressureError		383
-nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		387
-nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		388
-nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 4096;\n          domain: Domain = AF_INET; dualStack: bool = false;\n          reusePort: bool = false; deferAcceptSeconds: int = 0;\n          noDelay: bool = false): TcpListener		408
-nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		492
-nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		502
-nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		533
-nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 16)		583
-nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		686
-nimgrp	tcpconnect	cps/io/tcp.html#tcpConnect-procs-all	proc		292
-nimgrp	tcpconnectip	cps/io/tcp.html#tcpConnectIp-procs-all	proc		166
+nim	TcpStream	cps/io/tcp.html#TcpStream	type TcpStream		58
+nim	defersSocketRelease	cps/io/tcp.html#defersSocketRelease,TcpStream	proc defersSocketRelease(s: TcpStream): bool		63
+nim	writeWaitHandle	cps/io/tcp.html#writeWaitHandle,TcpStream	proc writeWaitHandle(s: TcpStream): SocketHandle		69
+nim	waitReadable	cps/io/tcp.html#waitReadable,TcpStream,int	proc waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture		76
+nim	startWritevBorrowed	cps/io/tcp.html#startWritevBorrowed,TcpStream,string,pointer,int,CpsVoidFuture	proc startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;\n                    pending: var CpsVoidFuture)		82
+nim	pollWritevBorrowed	cps/io/tcp.html#pollWritevBorrowed,TcpStream,string,pointer,int	proc pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture		88
+nim	waitReadableFrame	cps/io/tcp.html#waitReadableFrame,TcpStream,int	proc waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto		94
+nim	driveReadableFrame	cps/io/tcp.html#driveReadableFrame,TcpStream,int,ReadDriver	proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto		100
+nim	driveReadableSignal	cps/io/tcp.html#driveReadableSignal,TcpStream,int,SignalReadDriver	proc driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto		108
+nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		150
+nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		163
+nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,bool,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             deferRelease: bool;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		175
+nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		291
+nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive,bool	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;\n           deferRelease: bool): CpsFuture[TcpStream]		301
+nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[\n    TcpStream]		372
+nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		383
+nim	TcpAcceptPressureError	cps/io/tcp.html#TcpAcceptPressureError	object TcpAcceptPressureError		392
+nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		396
+nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		397
+nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 4096;\n          domain: Domain = AF_INET; dualStack: bool = false;\n          reusePort: bool = false; deferAcceptSeconds: int = 0;\n          noDelay: bool = false): TcpListener		417
+nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		501
+nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		511
+nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		542
+nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 16)		592
+nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		695
+nimgrp	tcpconnect	cps/io/tcp.html#tcpConnect-procs-all	proc		301
+nimgrp	tcpconnectip	cps/io/tcp.html#tcpConnectIp-procs-all	proc		175

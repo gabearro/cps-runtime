@@ -198,7 +198,50 @@ proc testReactorShutdown() =
   joinThread(owner)
   echo "PASS: an always-ready reactor cannot delay scheduler shutdown forever"
 
+# A local job submits one successor each time it returns. A worker
+# with no available thieves must still service the older job first.
+var
+  repostOwner {.threadvar.}: pointer
+  younger {.threadvar.}: int
+  serviced {.threadvar.}: int
+  beforeOlder: Channel[int]
+
+proc repost() {.gcsafe.} =
+  inc younger
+  if younger < 4096:
+    {.cast(gcsafe).}:
+      let s {.cursor.} = cast[Scheduler](repostOwner)
+      s.schedule(repost)
+  elif serviced >= 0:
+    beforeOlder.send(serviced)
+
+proc olderJob() {.gcsafe.} =
+  doAssert serviced == -1
+  serviced = younger
+  if younger == 4096: beforeOlder.send(serviced)
+
+proc startChain(ctx: pointer, worker: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let s {.cursor.} = cast[Scheduler](ctx)
+    repostOwner = ctx
+    younger = 0
+    serviced = -1
+    s.schedule(olderJob)
+    s.schedule(repost)
+
+proc testLocalService() =
+  beforeOlder.open()
+  let rt = newCurrentThreadRuntime()
+  let s = newScheduler(rt, 1)
+  doAssert s.schedulePinnedCall(0, startChain, cast[pointer](s))
+  let count = beforeOlder.recv()
+  s.shutdownScheduler()
+  beforeOlder.close()
+  doAssert count == 0, "younger CPU submissions bypassed the older job"
+  echo "PASS: local work cannot be starved by self-resubmission"
+
 when isMainModule:
+  testLocalService()
   testSteal()
   testStealProgress()
   testRemoteRelease()

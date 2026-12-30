@@ -441,6 +441,91 @@ block testFailureCallbackTargets:
     for fail in [true, false]: run(a, b, share, fail)
   echo "PASS: a failure callback keeps its original target across promotion"
 
+block testCurrentThreadCallbackDelivery:
+  type Job = proc() {.closure.}
+  proc exercise(promote, raisesError: bool) =
+    let owner = newCurrentThreadRuntime()
+    var jobs: seq[Job]
+    var invoked: int
+    proc enqueue(job: sink Job) {.gcsafe.} =
+      {.cast(gcsafe).}: jobs.add move(job)
+    proc listener() =
+      inc invoked
+      if invoked == 1: jobs[0]()  # Reenter before this delivery returns.
+      if raisesError: raise newException(ValueError, "listener")
+
+    withRuntime(owner.toHandle):
+      let response = newLocalCpsFuture[int]()
+      let write = newLocalCpsVoidFuture()
+      response.addCallback(listener)
+      write.addCallback(listener)
+      if promote:
+        response.ensureShared()
+        write.ensureShared()
+      # Install the queue after registration, remove it before delivery.
+      owner.callbackDispatcher = enqueue
+      response.complete(1)
+      write.cancel()
+      owner.callbackDispatcher = nil
+      doAssert jobs.len == 2 and invoked == 0
+      for i in 0 .. 1:
+        var raised = false
+        try: jobs[i]()
+        except ValueError: raised = true
+        doAssert raised == raisesError and invoked == i + 1
+        jobs[i]()
+        doAssert invoked == i + 1
+      jobs.setLen(0)
+
+  for promote in [false, true]:
+    for raisesError in [false, true]: exercise(promote, raisesError)
+  echo "PASS: retained current-thread jobs consume exactly one subscription"
+
+block testSubscriptionTransfer:
+  proc exercise(share: int, state: int, other: bool, isVoid: static bool) =
+    let owner = newCurrentThreadRuntime()
+    let foreign = newCurrentThreadRuntime()
+    withRuntime(owner.toHandle):
+      var order: string
+      proc listener(c: char): proc() {.closure.} =
+        result = proc() = order.add c
+      let original = listener('o')
+      let moved = listener('r')
+      when isVoid:
+        let f = newLocalCpsVoidFuture()
+      else:
+        let f = newLocalCpsFuture[int]()
+      f.addFailureCallback(listener('f'))
+      f.addCallback(original)
+      if share == 1: f.ensureShared()
+      # Matching a function without its closure environment is insufficient.
+      doAssert not f.replaceLocalCallback(listener('x'), moved)
+      doAssert not f.replaceLocalCallback(nil, moved)
+      doAssert not f.replaceLocalCallback(original, nil)
+      withRuntime(foreign.toHandle):
+        doAssert not f.replaceLocalCallback(original, moved)
+      if other: f.addCallback(listener('a'))
+      let expected = f.isLocalFast and not other
+      doAssert f.replaceLocalCallback(original, moved) == expected
+      if share == 2: f.ensureShared()
+      f.addCallback(listener('n'))
+      case state
+      of 0:
+        when isVoid: f.complete()
+        else: f.complete(7)
+      of 1: f.fail(newException(IOError, "response"))
+      else: f.cancel()
+      doAssert not f.replaceLocalCallback(original, moved)
+      doAssert not f.replaceLocalCallback(moved, original)
+      let head = if other: "nao" elif expected: "nr" else: "no"
+      doAssert order == head & (if state == 0: "" else: "f"), order
+  for share in 0..2:
+    for state in 0..2:
+      for other in [true, false]:
+        exercise(share, state, other, false)
+        exercise(share, state, other, true)
+  echo "PASS: local callback transfers preserve the stack and registration target"
+
 block testCompletionWakeTarget:
   # The waiter is already registered when its completion callback moves
   # the result to another runtime. The original owner must still wake up.

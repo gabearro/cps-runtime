@@ -110,7 +110,7 @@
 <li><a class="reference" href="#RuntimeConfig" title="RuntimeConfig = object
   flavor*: RuntimeFlavor
   numWorkers*: int
-  pinWorkers*: bool
+  pinWorkers*: bool          ## Request one allowed CPU per worker on Linux.
   numBlockingThreads*: int
   maxSchedulerQueue*: int
   maxBlockingQueue*: int">RuntimeConfig</a></li>
@@ -473,10 +473,10 @@
   <li><a class="reference" href="#newMultiThreadRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool" title="newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
                       maxSchedulerQueue: int = DefaultSchedulerQueueCap;
                       maxBlockingQueue: int = DefaultBlockingQueueCap;
-                      pinWorkers: bool = true): CpsRuntime">newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
+                      pinWorkers: bool = false): CpsRuntime">newMultiThreadRuntime(numWorkers: int = 0; numBlockingThreads: int = 0;
                       maxSchedulerQueue: int = DefaultSchedulerQueueCap;
                       maxBlockingQueue: int = DefaultBlockingQueueCap;
-                      pinWorkers: bool = true): CpsRuntime</a></li>
+                      pinWorkers: bool = false): CpsRuntime</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">newRuntime
@@ -523,6 +523,15 @@
 </ul>
 <ul class="simple nested-toc-section">registerMtRuntimeFactory
   <li><a class="reference" href="#registerMtRuntimeFactory%2CMtRuntimeFactoryProc" title="registerMtRuntimeFactory(factory: MtRuntimeFactoryProc)">registerMtRuntimeFactory(factory: MtRuntimeFactoryProc)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">replaceLocalCallback
+  <li><a class="reference" href="#replaceLocalCallback%2CCpsVoidFuture%2Cproc%29%2Cproc%29" title="replaceLocalCallback(fut: CpsVoidFuture;
+                     previous, replacement: proc () {.closure.}): bool">replaceLocalCallback(fut: CpsVoidFuture;
+                     previous, replacement: proc () {.closure.}): bool</a></li>
+<li><a class="reference" href="#replaceLocalCallback%2CCpsFuture%5BT%5D%2Cproc%29%2Cproc%29" title="replaceLocalCallback[T](fut: CpsFuture[T];
+                        previous, replacement: proc () {.closure.}): bool">replaceLocalCallback[T](fut: CpsFuture[T];
+                        previous, replacement: proc () {.closure.}): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">resetRuntimeStats
@@ -806,7 +815,7 @@ Opt a callback type into direct awaits. The supplied adapter takes the callback 
   <dt><pre><a href="runtime.html#RuntimeConfig"><span class="Identifier">RuntimeConfig</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
   <span class="Identifier">flavor</span><span class="Operator">*</span><span class="Other">:</span> <a href="runtime.html#RuntimeFlavor"><span class="Identifier">RuntimeFlavor</span></a>
   <span class="Identifier">numWorkers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
-  <span class="Identifier">pinWorkers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">pinWorkers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>          <span class="Comment">## Request one allowed CPU per worker on Linux.</span>
   <span class="Identifier">numBlockingThreads</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Identifier">maxSchedulerQueue</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Identifier">maxBlockingQueue</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
@@ -1948,11 +1957,11 @@ Opt a callback type into direct awaits. The supplied adapter takes the callback 
   <dt><pre><span class="Keyword">proc</span> <a href="#newMultiThreadRuntime%2Cint%2Cint%2Cint%2Cint%2Cbool"><span class="Identifier">newMultiThreadRuntime</span></a><span class="Other">(</span><span class="Identifier">numWorkers</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span> <span class="Identifier">numBlockingThreads</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                            <span class="Identifier">maxSchedulerQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="Identifier">DefaultSchedulerQueueCap</span><span class="Other">;</span>
                            <span class="Identifier">maxBlockingQueue</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="Identifier">DefaultBlockingQueueCap</span><span class="Other">;</span>
-                           <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a> {.
+                           <span class="Identifier">pinWorkers</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="runtime.html#CpsRuntime"><span class="Identifier">CpsRuntime</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Create a new multi thread runtime.
+    Create a multi-threaded runtime. Workers inherit the caller's CPU affinity by default. On Linux, set <tt class="docutils literal"><span class="pre"><span class="Identifier">pinWorkers</span></span></tt> for per-worker binding.
     
   </dd>
 </div>
@@ -2120,6 +2129,28 @@ Opt a callback type into direct awaits. The supplied adapter takes the callback 
     
     Register the factory used to construct multithreaded runtimes.
     
+  </dd>
+</div>
+
+</div>
+<div id="replaceLocalCallback-procs-all">
+  <div id="replaceLocalCallback,CpsVoidFuture,proc),proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#replaceLocalCallback%2CCpsVoidFuture%2Cproc%29%2Cproc%29"><span class="Identifier">replaceLocalCallback</span></a><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span>
+                          <span class="Identifier">previous</span><span class="Other">,</span> <span class="Identifier">replacement</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    As with a value future, transfer only the exact latest subscription.
+
+  </dd>
+</div>
+<div id="replaceLocalCallback,CpsFuture[T],proc),proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#replaceLocalCallback%2CCpsFuture%5BT%5D%2Cproc%29%2Cproc%29"><span class="Identifier">replaceLocalCallback</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">fut</span><span class="Other">:</span> <a href="runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span>
+                             <span class="Identifier">previous</span><span class="Other">,</span> <span class="Identifier">replacement</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dd>
+
+    Hand a pending local subscription to another callback on the same runtime, in place. Only the newest, exact inline registration can be transferred. A declined transfer leaves every callback untouched.
+
   </dd>
 </div>
 
@@ -2479,7 +2510,7 @@ Opt a callback type into direct awaits. The supplied adapter takes the callback 
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:17 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 18:13:42 UTC</small>
       </div>
     </div>
   </div>
