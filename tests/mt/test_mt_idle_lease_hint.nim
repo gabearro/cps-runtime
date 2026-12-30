@@ -15,7 +15,8 @@ when declared(newLeaseTcpGroup) and (defined(gcc) or defined(clang)) and not def
   proc attempts(): cint {.importc: "lease_hint_attempts".}
 
   var pair: array[2, cint]
-  var group = newLeaseTcpGroup(2, slotsPerWorker = 1)
+  import ./lease_policy
+  var group = testLeaseGroup(2, slotsPerWorker = 1)
   var worker {.threadvar.}: IdleTcpWorker
   var offered, held, consumed, failed, renewed, returned: Atomic[bool]
   var stopped: Atomic[int]
@@ -50,7 +51,7 @@ when declared(newLeaseTcpGroup) and (defined(gcc) or defined(clang)) and not def
   proc setup(id: int) {.gcsafe.} =
     {.cast(gcsafe).}:
       worker = group.openIdleTcpWorker(id)
-      worker.watchReadyTcp(1, proc(): bool = false,
+      worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
         proc(s: TcpStream) = doAssert false)
 
   proc finish() =

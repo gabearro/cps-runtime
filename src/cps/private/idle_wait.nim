@@ -4,6 +4,8 @@
 import std/[nativesockets, os, posix]
 import posix/epoll
 from ./platform import retryInterrupted
+import ./lease_progress
+import ./lease_retry
 
 let closeOnExec {.importc: "EPOLL_CLOEXEC", header: "<sys/epoll.h>".}: cint
 let once {.importc: "EPOLLONESHOT", header: "<sys/epoll.h>".}: uint32
@@ -40,8 +42,17 @@ type PeerWait* = ref object
   ## the lifetime of the group, including worker detach and reattachment.
   handles*: seq[TPollfd]
   own*, cursor*: int
+  progress*: ptr ReactorProgress
+  retries*: seq[ptr RetrySlot]
   available*: proc(): bool {.closure, raises: [].}
-  service*: proc(source: int) {.closure.}
+  service*: proc(source: int, ownerReady: proc(): bool {.nimcall, gcsafe.}) {.closure.}
+
+proc publishSelected*(p: PeerWait, batch: uint64, outstanding: int,
+                      executing: bool) {.inline.} =
+  ## The installed service closure keeps the native lane alive. No pointer
+  ## to this worker's selector or a managed callback is published.
+  if p.progress != nil:
+    p.progress.publish(batch, outstanding, executing)
 
 proc pollForInput(fds: ptr TPollfd, n: Tnfds, timeout: ptr Timespec,
                   mask: pointer): cint {.importc: "ppoll", header: "<poll.h>".}
@@ -51,6 +62,9 @@ proc waitForPeer*(p: PeerWait, local: cint, timeoutNs: int64): int =
   ## wait only. A timeout, interruption or local wake goes to the ordinary
   ## nonblocking poll. The scheduler recomputes any remaining deadline.
   let n = p.handles.len
+  if p.retries.len > 0:
+    for i in 0 ..< n:
+      p.handles[i].fd = p.retries[i].input()
   p.handles[p.own].fd = local
   var ts: Timespec
   var duration: ptr Timespec

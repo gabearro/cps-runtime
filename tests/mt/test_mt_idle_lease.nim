@@ -18,7 +18,8 @@ when declared(newLeaseTcpGroup):
     Count = Held + 1
     Rounds = 8
   var pairs: array[Count, array[2, cint]]
-  var group = newLeaseTcpGroup(Workers, slotsPerWorker = Count)
+  import ./lease_policy
+  var group = testLeaseGroup(Workers, slotsPerWorker = Count)
   var worker {.threadvar.}: IdleTcpWorker
   var clients {.threadvar.}: seq[TcpStream]
   var tasks {.threadvar.}: seq[CpsVoidFuture]
@@ -72,7 +73,7 @@ when declared(newLeaseTcpGroup):
   proc setup(id: int) {.gcsafe.} =
     {.cast(gcsafe).}:
       worker = group.openIdleTcpWorker(id)
-      worker.watchReadyTcp(1, available, take)
+      worker.watchReadyTcp(testLeaseBudget(1), available, take)
       if id == 0:
         for i in 0 ..< Count:
           let client = newTcpStream(SocketHandle(pairs[i][0]))

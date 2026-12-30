@@ -145,6 +145,8 @@ and available capacity drive sharing without a timer. A service can
 transfer a connection at an explicit message boundary or lend execution
 to a peer through an [exclusive lease](docs/idle-tcp.md#execution-leases).
 A lease keeps the primary registration and descriptor on the owner.
+The experimental [progress policy](docs/idle-tcp.md#preferring-the-owner)
+gives the owner first choice on new input while it drains its batch.
 The worker that starts a request keeps it through suspension and pending
 writes. The periodic API remains available for compatibility. Sharing is
 off by default and requires interchangeable handlers.

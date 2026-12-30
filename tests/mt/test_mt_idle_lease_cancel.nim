@@ -15,7 +15,8 @@ when declared(newLeaseTcpGroup):
     Active = 8
     RaceStart = Before + Active
     Count = RaceStart + 32
-  var group = newLeaseTcpGroup(Workers, slotsPerWorker = Count)
+  import ./lease_policy
+  var group = testLeaseGroup(Workers, slotsPerWorker = Count)
   var pairs: array[Count, array[2, cint]]
   var outputs: array[Count, pointer]
   var claims: array[Count, Atomic[int]]
@@ -39,7 +40,7 @@ when declared(newLeaseTcpGroup):
   proc setup(id: int) {.gcsafe.} =
     {.cast(gcsafe).}:
       worker = group.openIdleTcpWorker(id)
-      worker.watchReadyTcp(1, proc(): bool = false,
+      worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
         proc(s: TcpStream) = doAssert(false, "unexpected automatic claim"))
       if id == 0:
         for i in 0 ..< Count:

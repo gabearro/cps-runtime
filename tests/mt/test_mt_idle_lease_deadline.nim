@@ -11,7 +11,8 @@ when declared(newLeaseTcpGroup):
   const IdleMs = 600
   type Timing = enum returnEarly, holdThroughExpiry, detachBeforeAlarm
   var pairs: array[Timing, array[2, cint]]
-  var group = newLeaseTcpGroup(2, slotsPerWorker = 1)
+  import ./lease_policy
+  var group = testLeaseGroup(2, slotsPerWorker = 1)
   var worker {.threadvar.}: IdleTcpWorker
   var offered, held, releaseGate, returned, stopped: Atomic[int]
   var secondOffered, secondReturned: Atomic[bool]
@@ -37,7 +38,7 @@ when declared(newLeaseTcpGroup):
   proc setup(id: int) {.gcsafe.} =
     {.cast(gcsafe).}:
       worker = group.openIdleTcpWorker(id)
-      worker.watchReadyTcp(1, proc(): bool = false,
+      worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
         proc(client: TcpStream) = doAssert(false, "unexpected automatic claim"))
 
   proc finish() =

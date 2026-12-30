@@ -131,6 +131,47 @@ can all require another owner turn. Backpressure can still require a
 separate write descriptor. See the [slot model and tests](../verification/placement/IdleLease.md)
 for the progress assumptions.
 
+### Preferring the owner
+
+Use `newProgressTcpGroup(workers, slotsPerWorker)` in place of
+`newLeaseTcpGroup` to try owner preference. Both return a
+`LeaseTcpGroup` and use the same stream lifetime and cancellation rules.
+The eager policy tries to serve eligible input on first observation.
+The progress policy normally leaves it to the owner for one spare turn.
+
+Each reactor publishes its selected batch number, remaining entry count
+and whether it is dispatching an entry. A spare reactor can proceed if
+two separate turns saw the same sample with more entries than the owner
+and the helpers have already accounted for. The count includes the
+current entry. It can include unrelated work, stale notifications and
+local I/O. It cannot tell whether the worker is running on a CPU.
+
+Even a worker with no published batch may be delayed. On the first
+deferral, the helper records that this exact clean wait had input,
+rearms the auxiliary one-shot and ends its turn. Another spare turn
+can claim the same still-readable wait even if other sockets have made
+progress. The kernel can deliver the rearmed hint to any helper without
+another packet. A failed renewal leaves the primary registration in
+place. The owner must then service the socket and offer it again.
+
+If a ready queue's lock is busy, the helper subscribes to an unlock
+and retries once. On another miss the helper omits that queue from
+its next wait. Local events and other peers remain visible. Unlocking
+restores the queue and signals a helper that could already be waiting.
+An interrupted holder must still complete the unlock and wake. This
+policy uses one extra native record per worker pair and an atomic
+exchange on each lane unlock. It reuses the existing wake pipes.
+
+Choose `maxBatch = 1` for one claim per turn. With a larger limit,
+extra claims require a persistent selected backlog. Helpers share the
+allowance and reserve one selected entry for its owner. After each
+callback they check capacity, local work, due timers, selector input,
+the existing reactor time slice and the latest observation. The batch
+limit is a ceiling. No delay or heartbeat decides when to intervene.
+Manual polling still requires the caller to check capacity and break
+the iterator for other work. See the [progress model](../verification/placement/LeaseProgress.md)
+for assumptions and regression tests.
+
 ## Periodic compatibility API
 
 1. Import `cps/io/tcp` and construct `newIdleTcpGroup(workers)` once

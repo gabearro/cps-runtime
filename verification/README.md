@@ -102,6 +102,12 @@ The native regressions cover [two competing helpers and stale input](../tests/mt
 [descriptor and slot reuse](../tests/mt/test_mt_idle_lease_lifetime.nim)
 and [pending writes](../tests/mt/test_mt_idle_lease_write.nim).
 
+[LeaseProgress](placement/LeaseProgress.lean) adds optional owner
+preference and a shared allowance for a selected batch. The
+[mapping](placement/LeaseProgress.md) describes the two-visit bound,
+a lost-hint counterexample, and the tests for competing helpers and
+an owner that resumes while two leases are active.
+
 ## From a class to a job
 
 [ServiceBound](fair/ServiceBound.lean) connects two kinds of progress. Suppose a class gets a productive grant at least once every b grants when continuously eligible. Count r eligible jobs through a particular job in that class. A later arrival cannot add to this count. Each grant to the class reduces it while the target is owed, and older jobs may withdraw. Then service is complete within b × r grants. No FIFO representation is required. A policy which repeatedly serves newer jobs can give the class every grant and still fail the job bound.

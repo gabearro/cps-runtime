@@ -27,7 +27,7 @@ check batch ReadyBatch Renewals
 check deep FiniteService Service
 check fair Fair ServiceBound BatchBound ClassWindows
 check park WakeIdeal WakeControl
-check placement PausedOwner IdleHandoff IdleBatch IdleLease
+check placement PausedOwner IdleHandoff IdleBatch IdleLease LeaseProgress LeaseReplay
 check publication Published
 check resume Resume Counterexample Observers Shutdown
 check round ClientService Repeated Compare
@@ -51,6 +51,7 @@ import PausedOwner
 import IdleHandoff
 import IdleBatch
 import IdleLease
+import LeaseProgress
 import Published
 import Counterexample
 import Chronology
@@ -131,6 +132,19 @@ import Progress
 #print axioms IdleLease.reoffer_bound
 #print axioms IdleLease.coalesced
 #print axioms IdleLease.repair_during_lease
+#print axioms LeaseProgress.preference
+#print axioms LeaseProgress.replacement
+#print axioms LeaseProgress.second
+#print axioms LeaseProgress.two_visits
+#print axioms LeaseProgress.eligible_only
+#print axioms LeaseProgress.owner_first
+#print axioms LeaseProgress.peer_first
+#print axioms LeaseProgress.rotation_bound
+#print axioms LeaseProgress.lost_hint
+#print axioms LeaseProgress.reserve
+#print axioms LeaseProgress.reconsider
+#print axioms LeaseProgress.retry_wake
+#print axioms LeaseProgress.retry_order
 #print axioms Published.attains
 #print axioms Published.published_progress
 #print axioms Resume.simulation
@@ -173,6 +187,11 @@ observe() {
     exit 1
   fi
 }
+observe placement/lease_replay
+lean --run LeaseReplay.lean > expected.trace
+test "$(wc -l < expected.trace)" -eq 800
+diff -u expected.trace lease_replay.trace
+echo 'lease decisions=800 mismatches=0'
 observe round/test_client_service
 if ! lean --run Compare.lean test_client_service.trace > coverage.csv; then
   awk -F, 'NR==1 || $5!=$1 || $9!=0' coverage.csv >&2

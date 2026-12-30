@@ -21,7 +21,8 @@ when declared(newLeaseTcpGroup):
     NoLease = {cancelBefore, expireBefore}
     Revoked = {cancelDuring, closeDuring, abortDuring, stopDuring}
   var original, fresh: array[Scenario, Pair]
-  var group = newLeaseTcpGroup(2, slotsPerWorker = 1)
+  import ./lease_policy
+  var group = testLeaseGroup(2, slotsPerWorker = 1)
   var worker {.threadvar.}: IdleTcpWorker
   var offered, checked, proceed, returned, replaced, complete, stopped: Atomic[int]
 
@@ -55,7 +56,7 @@ when declared(newLeaseTcpGroup):
   proc attach() =
     worker = group.openIdleTcpWorker(currentWorkerId)
     # Control exactly when a peer checks the single offered socket.
-    worker.watchReadyTcp(1, proc(): bool = false,
+    worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
       proc(client: TcpStream) = doAssert(false, "unexpected automatic claim"))
 
   proc setup(id: int) {.gcsafe.} =

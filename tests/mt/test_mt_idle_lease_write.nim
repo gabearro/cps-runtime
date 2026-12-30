@@ -15,7 +15,8 @@ when declared(newLeaseTcpGroup):
     Split = 9277
     PeerCases = {flushPeer, revokeRead, revokeWrite}
   var pairs: array[CaseId, array[2, cint]]
-  var group = newLeaseTcpGroup(2, slotsPerWorker = CaseId.high.ord + 1)
+  import ./lease_policy
+  var group = testLeaseGroup(2, slotsPerWorker = CaseId.high.ord + 1)
   var worker {.threadvar.}: IdleTcpWorker
   var clients {.threadvar.}: array[CaseId, TcpStream]
   # Put the pragma on each variable. Only the owner may release its tasks.
@@ -60,7 +61,7 @@ when declared(newLeaseTcpGroup):
   proc setup(id: int) {.gcsafe.} =
     {.cast(gcsafe).}:
       worker = group.openIdleTcpWorker(id)
-      worker.watchReadyTcp(1, proc(): bool = false,
+      worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
         proc(client: TcpStream) = doAssert(false, "unexpected automatic claim"))
       payload = newString(Size)
       for i in 0 ..< Size: payload[i] = byteAt(i)

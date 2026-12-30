@@ -18,7 +18,8 @@ when declared(newLeaseTcpGroup):
     DetachLast = {detachLastGraceful, detachLastImmediate}
     OwnerFirst = {ownerGraceful, ownerImmediate} + DetachLast
     Graceful = {peerGraceful, ownerGraceful, detachLastGraceful}
-  var group = newLeaseTcpGroup(2, slotsPerWorker = 1)
+  import ./lease_policy
+  var group = testLeaseGroup(2, slotsPerWorker = 1)
   var worker {.threadvar.}: IdleTcpWorker
   var pairs: array[Scenario, array[2, cint]]
   var witness: array[Scenario, cint]
@@ -32,7 +33,7 @@ when declared(newLeaseTcpGroup):
         sleep(1)
 
   proc watch() =
-    worker.watchReadyTcp(1, proc(): bool = false,
+    worker.watchReadyTcp(testLeaseBudget(1), proc(): bool = false,
       proc(client: TcpStream) = doAssert(false, "unexpected automatic claim"))
 
   proc setup(id: int) {.gcsafe.} =

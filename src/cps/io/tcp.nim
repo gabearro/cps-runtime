@@ -18,14 +18,16 @@ import ../private/platform except AF_INET, AF_INET6, IPPROTO_TCP, IPPROTO_IPV6, 
 import ../private/socket_stream
 when defined(posix):
   import ../private/idle_slots
+  import ../private/lease_progress
   export IdleTcpGroup, newIdleTcpGroup
   when defined(linux):
     from ../eventloop {.all.} as reactorDetails import NativeSockets
     when NativeSockets:
-      from ../eventloop {.all.} as sharingDetails import setPeerWait, recordCallbackError
+      from ../eventloop {.all.} as sharingDetails import
+        setPeerWait, recordCallbackError, mayContinuePeerTurn
       import ../private/idle_wait
       export ReadyTcpGroup, newReadyTcpGroup
-      export LeaseTcpGroup, newLeaseTcpGroup
+      export LeaseTcpGroup, newLeaseTcpGroup, newProgressTcpGroup
 import ../private/socket_release
 export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
@@ -418,7 +420,8 @@ when defined(posix):
       result = false
       if ep.stopped: return
 
-  iterator takeFrom(w: IdleTcpWorker, maxBatch, selected: int): TcpStream =
+  iterator takeFrom(w: IdleTcpWorker, maxBatch, selected: int,
+                    localWork: proc(): bool {.nimcall, gcsafe.} = nil): TcpStream =
     if maxBatch < 0 or maxBatch > MaxIdleTcpBatch:
       raise newException(ValueError, "Invalid idle TCP batch size")
     let active = w.beginIdleProbe()
@@ -429,14 +432,18 @@ when defined(posix):
         if (selected >= 0 or ep.serviceLocal()) and maxBatch > 0:
           let source = if selected >= 0: selected else: ep.nextPeer()
           let start = if maxBatch > 1: getMonoTime().ticks else: 0'i64
+          var turn: SpareTurn
           for i in 0 ..< maxBatch:
-            if i > 0 and (ep.stopped or not active.loop.isCurrentEventLoop() or
+            if i > 0 and (turn.stop or ep.stopped or not active.loop.isCurrentEventLoop() or
                 not active.loop.isCurrentThreadOwner() or
                 getMonoTime().ticks - start >= ReactorSliceNs):
               break
+            when declared(mayContinuePeerTurn):
+              if i > 0 and turn.adaptive() and not active.loop.mayContinuePeerTurn(localWork):
+                break
             var domain: Domain
             var lease: LeaseToken
-            let fd = ep.tryTake(source, domain, lease)
+            let fd = ep.tryTake(source, domain, lease, turn)
             if fd == osInvalidSocket: break
             when declared(setPeerWait):
               if lease.borrowed():
@@ -480,9 +487,9 @@ when defined(posix):
       let ep = w.endpoint
       let peers = ep.peerWait()
       peers.available = available
-      peers.service = proc(source: int) =
+      peers.service = proc(source: int, localWork: proc(): bool {.nimcall, gcsafe.}) =
         if ep.stopped or not available(): return
-        for client in w.takeFrom(maxBatch, source):
+        for client in w.takeFrom(maxBatch, source, localWork):
           try:
             accept(client)
           except CatchableError:

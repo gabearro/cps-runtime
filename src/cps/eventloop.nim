@@ -35,6 +35,7 @@ export runtime
 const KeepOwnedInterest = defined(linux) or defined(macosx)
 const WorkerIoBatch = 32
 const MaxIoBatch = 64
+static: doAssert MaxIoBatch <= 127 and WorkerIoBatch <= MaxIoBatch
 # Use the platform's socket readiness API. Honor alternative selectors.
 const nimIoselector {.strdefine.} = ""
 const NativeSockets =
@@ -503,6 +504,20 @@ when NativeSockets and defined(linux):
         loop.workerStep == nil or not loop.mtActive):
       raise newException(ValueError, "Ready TCP sharing needs a free MT worker reactor")
     loop.peerWait = wait
+
+  proc mayContinuePeerTurn(loop: EventLoop,
+                           ownerReady: proc(): bool {.nimcall, gcsafe.}): bool =
+    # A callback can have pumped a nested loop, submitted local work,
+    # become writable or scheduled a timer since the previous claim.
+    if loop.peerWait == nil or loop.ownerWaiting or loop.inDispatch or
+        loop.pendingEvents != 0 or loop.readyQueue.len != 0 or
+        loop.wakePending.load(moAcquire) or not loop.crossThreadQueue.isEmpty() or
+        (ownerReady != nil and ownerReady()) or
+        (loop.timers.len > 0 and loop.timers[0].deadline <= getMonoTime()):
+      return false
+    # A local kernel notification has priority too. Do not consume it.
+    var local = TPollfd(fd: loop.selector.borrowSelector(), events: POLLIN)
+    posix.poll(addr local, Tnfds(1), 0) == 0
 
 proc markWakeDrained*(loop: EventLoop) {.inline.} =
   ## Mark the wake signal as drained so producers can signal again.
@@ -1307,7 +1322,11 @@ proc dispatchIo(loop: EventLoop, turn: IoTurn, single = false): IoService {.warn
   let first = loop.nextReady
   let enclosing = loop.inDispatch
   loop.inDispatch = true
-  defer: loop.inDispatch = enclosing
+  defer:
+    loop.inDispatch = enclosing
+    when NativeSockets and defined(linux):
+      if unlikely(loop.peerWait != nil):
+        loop.peerWait.publishSelected(loop.ioBatch, loop.pendingEvents, false)
   let budgeted = turn.limited and not single and loop.pendingEvents > 1
   let started = if budgeted: getMonoTime().ticks else: 0'i64
   loop.rearmStamp = 0
@@ -1318,6 +1337,9 @@ proc dispatchIo(loop: EventLoop, turn: IoTurn, single = false): IoService {.warn
     if i != first and (single or (budgeted and
         loop.expiredTurn(turn, started, i - first, result.callbacks != 0))): break
     let token = loop.readyEvents[i]
+    when NativeSockets and defined(linux):
+      if unlikely(loop.peerWait != nil):
+        loop.peerWait.publishSelected(batch, loop.pendingEvents, true)
     inc loop.nextReady
     dec loop.pendingEvents
     let fd = token.fd
@@ -1608,7 +1630,7 @@ proc tickImpl(loop: EventLoop, nonBlocking: static bool,
           not ownerReady() and peers == loop.peerWait and
           (loop.timers.len == 0 or loop.timers[0].deadline > getMonoTime()):
         try:
-          peers.service(source)
+          peers.service(source, ownerReady)
         except CatchableError:
           loop.recordCallbackError()
         inc ioEventsThisTick

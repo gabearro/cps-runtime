@@ -4,10 +4,12 @@
 import std/[atomics, locks, monotimes, nativesockets]
 from std/posix import TPollfd, Tnfds, poll, POLLIN, POLLERR, POLLHUP, POLLNVAL
 from ./platform import duplicateSocket, prepareTcpClose
+import ./lease_progress
 when defined(linux) and not defined(android):
   from std/posix import errno, EINTR
   from ./platform import createWakePipe, closePipeFd, wakePipeSignal, wakePipeDrain
   import ./idle_wait
+  import ./lease_retry
 import ../runtime
 from ../runtime {.all.} as taskState import FutureStatePending, shareTaskState
 import ../io/streams
@@ -27,7 +29,7 @@ type
     version: uint64
     duration: int64
     worker: int
-    queued, read, alarm, recheck, graceful: bool
+    queued, read, alarm, recheck, graceful, witnessed: bool
   Slot = object
     # 0 = claimed by a peer. An even nonzero generation belongs to the
     # original worker. An odd generation is offered for exactly one wait.
@@ -42,6 +44,11 @@ type
   Lane = object
     lock: Lock             # protects fd lifetime, membership and scan cursor
     heartbeat: Atomic[int64]
+    when CanWaitForPeers:
+      # Keep the per-dispatch publication near this lane's lock. Putting
+      # it at the end can share a cache line with the next worker's lock.
+      progress: ReactorProgress
+      retries: LaneRetries
     moved: Atomic[bool]
     slots: ptr UncheckedArray[Slot]
     highWater, free, cursor, firstMoved, lastMoved: int
@@ -59,6 +66,7 @@ type
     delayNs: int64
     readySharing: bool
     leaseMode: bool
+    progressAware: bool
   IdleTcpGroup* = object
     ## Copyable handle to a single service's shared descriptor table.
     impl: ptr Shared
@@ -83,12 +91,26 @@ type
     key, version: uint64
     fd: SocketHandle
 
+proc unlockLane(lane: ptr Lane) {.inline.} =
+  release(lane.lock)
+  when CanWaitForPeers:
+    lane.retries.afterRelease()
+
+template withLane(l: ptr Lane, body: untyped) =
+  let locked = l
+  acquire(locked.lock)
+  try:
+    body
+  finally:
+    unlockLane(locked)
+
 proc release(p: ptr Shared) =
   if p == nil or p.users.fetchSub(1, moAcquireRelease) != 1: return
   for i in 0 ..< p.count:
     when CanWaitForPeers:
       if p.readySharing:
         let lane = addr p.lanes[i]
+        lane.retries.freeRetries()
         if lane.leases != nil: deallocShared(lane.leases)
         if lane.queue >= 0: closePipeFd(SocketHandle(lane.queue))
         if lane.wakeRead != osInvalidSocket: closePipeFd(lane.wakeRead)
@@ -172,6 +194,22 @@ when CanWaitForPeers:
     ## Install watchReadyTcp on every worker before offering or taking work.
     result.base = newGroup(workers, slotsPerWorker, true, true)
 
+  proc newProgressTcpGroup*(workers: int, slotsPerWorker = 1024): LeaseTcpGroup =
+    ## Experimental owner preference for execution leases. Leave a new
+    ## readable wait to its owner unless a selected backlog persists.
+    ## A second spare turn may take that same wait, even without a new
+    ## packet or any progress from its owner. A batch limit above one
+    ## lets the helper use only the remaining observed surplus.
+    result.base = newGroup(workers, slotsPerWorker, true, true)
+    result.base.impl.progressAware = true
+    let p = result.base.impl
+    for source in 0 ..< workers:
+      let lane = addr p.lanes[source]
+      lane.retries.initRetries(workers)
+      for helper in 0 ..< workers:
+        lane.retries.slots[helper].queue = lane.queue
+        lane.retries.slots[helper].signal = p.lanes[helper].wakeWrite
+
 proc attachIdleEndpoint*(group: IdleTcpGroup, number: int): IdleEndpoint =
   ## Reserve one worker index. A group can be shared only by equivalent
   ## listeners and handlers implementing the same protocol.
@@ -181,11 +219,13 @@ proc attachIdleEndpoint*(group: IdleTcpGroup, number: int): IdleEndpoint =
   let lane = addr p.lanes[number]
   result = IdleEndpoint(group: group, number: number, lane: lane,
     peer: (number + 1) mod p.count, clients: newSeq[AsyncStream](p.capacity))
-  withLock lane.lock:
+  withLane lane:
     if lane.attached:
       raise newException(ValueError, "Idle TCP worker already attached")
     lane.attached = true
     lane.accepting = true
+    when CanWaitForPeers:
+      if p.progressAware: lane.progress.resetProgress()
     if not p.readySharing: lane.heartbeat.store(getMonoTime().ticks, moRelease)
 
 proc leasing*(ep: IdleEndpoint): bool {.inline.} =
@@ -212,8 +252,12 @@ when CanWaitForPeers:
       raise newException(ValueError, "Ready TCP sharing requires a ready group")
     let p = ep.group.impl
     result = PeerWait(own: ep.number, cursor: ep.peer, handles: newSeq[TPollfd](p.count))
+    if p.progressAware:
+      result.progress = addr ep.lane.progress
+      result.retries = newSeq[ptr RetrySlot](p.count)
     for i in 0 ..< p.count:
       result.handles[i] = TPollfd(fd: p.lanes[i].queue, events: POLLIN)
+      if p.progressAware: result.retries[i] = addr p.lanes[i].retries.slots[ep.number]
 
   proc retirementFd*(ep: IdleEndpoint): SocketHandle =
     ## Borrow the read end of the lane's retirement notification pipe.
@@ -234,7 +278,7 @@ proc enroll*(ep: IdleEndpoint, client: AsyncStream, fd: SocketHandle,
   if ep.stopped: return
   let lane = ep.lane
   var index: int
-  withLock lane.lock:
+  withLane lane:
     when CanWaitForPeers:
       if ep.sharing() and lane.identity > high(uint64) - ep.clients.len.uint64:
         return
@@ -268,7 +312,7 @@ proc bindTask*(t: IdleTicket, task: CpsVoidFuture) =
   if t.task == task: return
   let state = task.shareTaskState()
   let prior = move(t.task)
-  withLock t.endpoint.lane.lock:
+  withLane t.endpoint.lane:
     t.task = task
     t.slot.taskState = state
   discard prior
@@ -287,7 +331,7 @@ when CanWaitForPeers:
 when CanWaitForPeers:
   proc offerLease(t: IdleTicket, deadline, duration: int64) =
     let lane = t.endpoint.lane
-    withLock lane.lock:
+    withLane lane:
       let info = addr lane.leases[t.index]
       let prior = t.slot.generation.load(moAcquire)
       if (prior and 1) != 0 or (prior >= LeaseEnded and prior != NeedsHint) or
@@ -295,6 +339,7 @@ when CanWaitForPeers:
       info.version += 2
       info.duration = duration
       info.recheck = false
+      info.witnessed = false
       t.slot.deadline.store(deadline, moRelaxed)
       if t.slot.generation.exchange(info.version, moAcquireRelease) == NeedsHint:
         t.armHint(info.version)
@@ -344,7 +389,7 @@ when CanWaitForPeers:
     ## Decide whether the owner can consume a read grant. If a peer is
     ## active, record the missing registration before releasing the lock.
     let lane = t.endpoint.lane
-    withLock lane.lock:
+    withLane lane:
       let slot = t.slot
       let info = addr lane.leases[t.index]
       let prior = slot.generation.load(moAcquire)
@@ -361,6 +406,7 @@ when CanWaitForPeers:
         info.recheck = false
       info.read = false
       info.alarm = false
+      # trace: owner after preference
       discard slot.generation.fetchAnd(not 1'u64, moAcquireRelease)
       return serveLocal
 
@@ -368,7 +414,7 @@ when CanWaitForPeers:
     ## An active borrower consumed the old idle deadline. The wake on
     ## release repairs a missing alarm. Otherwise honor the renewed deadline.
     let lane = t.endpoint.lane
-    withLock lane.lock:
+    withLane lane:
       let prior = t.slot.generation.load(moAcquire)
       if prior == LeaseClaimed:
         lane.leases[t.index].alarm = true
@@ -419,7 +465,7 @@ proc retire*(ticket: var IdleTicket, graceful = false): RetireDisposition =
   if t == nil: return normalRetire
   let ep = t.endpoint
   let lane = ep.lane
-  withLock lane.lock:
+  withLane lane:
     let slot = t.slot
     let state = slot.generation.load(moAcquire)
     when CanWaitForPeers:
@@ -459,7 +505,7 @@ when CanWaitForPeers:
     let lane = ep.lane
     var closeHere = osInvalidSocket
     var drain = false
-    withLock lane.lock:
+    withLane lane:
       if t.slot.generation.load(moAcquire) == LeaseClosing:
         t.slot.generation.store(LeaseOrphan, moRelease)
       else:
@@ -484,7 +530,7 @@ when CanWaitForPeers:
     ## Take the owner's pending registration and deadline repairs. If a
     ## peer holds the next generation, its return queues a fresh wake.
     let lane = t.endpoint.lane
-    withLock lane.lock:
+    withLane lane:
       let slot = t.slot
       let info = addr lane.leases[t.index]
       if info.queued:
@@ -502,13 +548,13 @@ when CanWaitForPeers:
 proc stopOffering*(ep: IdleEndpoint) =
   ## Block new transfers before detaching the owner's live registrations.
   ep.stopped = true
-  withLock ep.lane.lock:
+  withLane ep.lane:
     ep.lane.accepting = false
     ep.lane.heartbeat.store(0, moRelease)
 
 proc detach*(ep: IdleEndpoint) =
   ## Release the worker index after detaching every client.
-  withLock ep.lane.lock:
+  withLane ep.lane:
     ep.lane.attached = false
 
 proc heartbeat*(ep: IdleEndpoint) =
@@ -520,7 +566,7 @@ proc nextMoved*(ep: IdleEndpoint): int =
   ## Only the owner removes entries. Release the lock before running any
   ## close callback, including those that can synchronously re-enter us.
   if not ep.lane.moved.load(moAcquire): return -1
-  withLock ep.lane.lock:
+  withLane ep.lane:
     result = ep.lane.firstMoved
 
 proc transferred*(t: IdleTicket): bool {.inline.} =
@@ -575,7 +621,7 @@ when CanWaitForPeers:
     ## starting another operation on the helper.
     if ep.stopped or not token.borrowed(): return true
     let lane = addr ep.group.impl.lanes[token.source]
-    withLock lane.lock:
+    withLane lane:
       let slot = addr lane.slots[token.index]
       let info = addr lane.leases[token.index]
       result = slot.key != token.key or info.version != token.version or
@@ -597,7 +643,7 @@ when CanWaitForPeers:
         # Both selectors are detached. Do not drain input under the lane lock.
         if drain: fd.prepareTcpClose()
         fd.close()
-    withLock lane.lock:
+    withLane lane:
       let slot = addr lane.slots[index]
       let info = addr lane.leases[index]
       let state = slot.generation.load(moAcquire)
@@ -628,6 +674,7 @@ when CanWaitForPeers:
         if lane.accepting and version < LeaseEnded - 2 and
             watchInput(lane.queue, fd, slot.key, true):
           info.version = version + 2
+          info.witnessed = false
           slot.generation.store(info.version, moRelease)
         else:
           # The primary selector is independent of the auxiliary hint.
@@ -648,10 +695,23 @@ when CanWaitForPeers:
       slot.generation.store(NeedsHint, moRelease)
 
   proc takeReady(p: ptr Shared, other: ptr Lane, source, helper: int,
-                 domain: var Domain, lease: var LeaseToken): SocketHandle =
+                 domain: var Domain, lease: var LeaseToken,
+                 turn: var SpareTurn): SocketHandle =
     result = osInvalidSocket
-    if not tryAcquire(other.lock): return
-    defer: release(other.lock)
+    if not tryAcquire(other.lock):
+      # trace: lane contention
+      if not p.progressAware or not other.retries.subscribe(helper): return
+      if not tryAcquire(other.lock):
+        other.retries.waitForRelease(helper)
+        # trace: locked again
+        return
+      # trace: retry acquired
+    defer: other.unlockLane()
+    # Sample once, before taking a hint. An extra probe that loses its
+    # surplus leaves the next hint untouched. Other helpers cannot change
+    # the observation or spend credits while we hold this lock.
+    let state = if p.progressAware: other.progress.snapshot() else: 0'u64
+    if p.progressAware and not other.progress.stillExcess(turn, state): return
     var key: uint64
     if not nextHint(other.queue, key): return
     if not other.accepting: return
@@ -666,14 +726,33 @@ when CanWaitForPeers:
       var probe = TPollfd(fd: slot.fd.cint, events: POLLIN)
       let ready = poll(addr probe, Tnfds(1), 0)
       if ready == 0 or (ready < 0 and errno == EINTR):
+        if p.progressAware and ready == 0: other.leases[index].witnessed = false
         other.renewHint(slot)
         return
       # On a hard poll error leave this wait to the ordinary selector.
       # An immediate rearm on a readable socket would wake peers in a loop.
       if ready > 0 and (probe.revents and POLLIN) != 0 and
           (probe.revents and (POLLERR or POLLHUP or POLLNVAL)) == 0:
+        if p.progressAware:
+          # A stale auxiliary event by itself is not evidence that this
+          # generation has input. Record the wait only after poll above.
+          let info = addr other.leases[index]
+          assert info.version == version
+          let decision = other.progress.consider(turn, info.witnessed, state)
+          if decision == preferOwner:
+            # A deferral ends this turn. Rearm the consumed one-shot
+            # under the enrollment lock. Unread data makes it visible
+            # to any spare reactor, even if this helper stops running.
+            info.witnessed = true
+            # trace: prefer owner
+            # trace: deferred ticket
+            other.renewHint(slot)
+            return
+          # trace: confirmed admission
         result = p.claim(other, source, index, helper, version, domain, lease)
-        if result != osInvalidSocket: return
+        if result != osInvalidSocket:
+          if p.progressAware: other.progress.debit(turn, state)
+          return
     # A pending writer, active request, expired deadline or cancellation
     # must not keep waking every idle worker. Mark exactly this generation.
     # If the owner has advanced already, restore the watch ourselves. MOD
@@ -682,7 +761,7 @@ when CanWaitForPeers:
       other.renewHint(slot)
 
 proc tryTake*(ep: IdleEndpoint, source: int, domain: var Domain,
-              lease: var LeaseToken): SocketHandle =
+              lease: var LeaseToken, turn: var SpareTurn): SocketHandle =
   ## Probe at most 32 entries of one peer without waiting for its lock.
   ## No slot address, version or poll result survives the unlock. A callback
   ## can retire and re-enroll the same slot before the next attempt.
@@ -691,7 +770,7 @@ proc tryTake*(ep: IdleEndpoint, source: int, domain: var Domain,
   let p = ep.group.impl
   let other = addr p.lanes[source]
   when CanWaitForPeers:
-    if p.readySharing: return p.takeReady(other, source, ep.number, domain, lease)
+    if p.readySharing: return p.takeReady(other, source, ep.number, domain, lease, turn)
   if not other.overdue(getMonoTime().ticks, p.delayNs) or
       not tryAcquire(other.lock): return
   defer: release(other.lock)
