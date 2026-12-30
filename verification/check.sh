@@ -27,6 +27,7 @@ check batch ReadyBatch Renewals
 check deep FiniteService Service
 check fair Fair ServiceBound BatchBound ClassWindows
 check park WakeIdeal WakeControl
+check placement PausedOwner IdleHandoff
 check publication Published
 check resume Resume Counterexample Observers Shutdown
 check round ClientService Repeated Compare
@@ -46,6 +47,8 @@ import Shutdown
 import FiniteService
 import Service
 import WakeControl
+import PausedOwner
+import IdleHandoff
 import Published
 import Counterexample
 import Chronology
@@ -98,6 +101,13 @@ import Progress
 #print axioms FiniteService.occupied_bound
 #print axioms WakeIdeal.optimal
 #print axioms WakeControl.loses_early_wake
+#print axioms PausedOwner.stalled_never_enters
+#print axioms IdleHandoff.exclusive
+#print axioms IdleHandoff.owner_first
+#print axioms IdleHandoff.replacement
+#print axioms IdleHandoff.cancelled
+#print axioms IdleHandoff.expired
+#print axioms IdleHandoff.coverage
 #print axioms Published.attains
 #print axioms Published.published_progress
 #print axioms Resume.simulation

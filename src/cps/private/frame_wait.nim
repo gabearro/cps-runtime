@@ -42,7 +42,7 @@ type
   OwnedFrameWait*[T] = object
     context*: T
     arm*: proc(context: T, frame: Continuation, resume: FrameResume,
-               slot: var FrameStop): CpsVoidFuture {.nimcall.}
+               slot: var FrameStop, task: CpsVoidFuture): CpsVoidFuture {.nimcall.}
 
 proc observing*(signal: FrameSignal): bool {.inline.} =
   ## Return whether this wait already observes the output of its frame.
@@ -103,7 +103,10 @@ proc armOwned*[T, F](op: OwnedFrameWait[T], frame: Continuation,
                      resume: FrameResume, slot: var FrameStop,
                      output: F): CpsVoidFuture {.inline.} =
   ## Arm the frame on its owner and observe the output for early completion.
-  result = op.arm(op.context, frame, resume, slot)
+  when F is CpsVoidFuture:
+    result = op.arm(op.context, frame, resume, slot, output)
+  else:
+    result = op.arm(op.context, frame, resume, slot, nil)
   if slot != nil:
     if not slot.signal.observing: slot.observe(output)
     # A previous step can cancel its own output before awaiting again.

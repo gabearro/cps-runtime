@@ -2761,6 +2761,12 @@ proc ensureShared*(fut: CpsVoidFuture) =
   ## Promote the future to shared-safe state before it crosses a thread boundary.
   fut.promoteLocal()
 
+proc shareTaskState(fut: CpsVoidFuture): ptr Atomic[int] =
+  # For idle socket probes only. The caller retains the task and serializes
+  # retirement with every reader of this address.
+  fut.ensureShared()
+  addr fut.atomicState
+
 # ============================================================
 # Cancellation
 # ============================================================

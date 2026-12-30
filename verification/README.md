@@ -23,6 +23,37 @@ The [continuous client fixture](round/test_client_service.nim) starts each socke
 
 No trace reader inspects queue positions, kernel event order or memory addresses.
 
+## An interrupted owner
+
+[PausedOwner](placement/PausedOwner.lean) gives every peer unlimited
+progress. A callback requiring the paused worker still cannot run.
+[The native baseline](../tests/mt/test_mt_paused_owner.nim) holds one
+worker behind a gate with 32 continuously ready socket pairs. More workers
+reduce the number waiting on this owner in that fixture.
+
+[IdleHandoff](placement/IdleHandoff.lean) models the original worker and a
+peer competing for one offered wait. It checks both claim orders, stale
+generations, expiry, cancellation and the rule against shutting down a
+transferred socket. The negative example shows why observing only a queued
+cleanup callback can lose a prior cancellation.
+
+For a fixed table with the target initially d positions from the scan
+cursor, the peer reaches the target within d + 1 eligible scans. Each
+scan starts after the last processed slot. Earlier slots can change their
+readiness arbitrarily. This requires a continuously eligible target, a
+paused owner, available capacity, a functioning readiness poll, successful
+duplication and peers that continue to acquire the slot lock. Failed probes
+and time spent off CPU are outside this bound. The proof models serialized
+slot identity and atomic claims. It does not verify generated C, memory
+ordering, kernel readiness or elapsed time.
+
+[The handoff regression](../tests/mt/test_mt_idle_handoff.nim) uses real
+socket pairs. Two competing peers must each win at least one socket and
+serve all 40 offers exactly once before the gate opens. It checks ordinary
+reads, writes started before and after the offer, cancellation before and
+after transfer, deadline expiry, capacity exhaustion and bidirectional
+traffic after descriptor retirement.
+
 ## From a class to a job
 
 [ServiceBound](fair/ServiceBound.lean) connects two kinds of progress. Suppose a class gets a productive grant at least once every b grants when continuously eligible. Count r eligible jobs through a particular job in that class. A later arrival cannot add to this count. Each grant to the class reduces it while the target is owed, and older jobs may withdraw. Then service is complete within b × r grants. No FIFO representation is required. A policy which repeatedly serves newer jobs can give the class every grant and still fail the job bound.

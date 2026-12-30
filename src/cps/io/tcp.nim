@@ -19,6 +19,9 @@ when not defined(posix):
 import ../eventloop
 import ../private/platform except AF_INET, AF_INET6, IPPROTO_TCP, IPPROTO_IPV6, SOCK_STREAM
 import ../private/socket_stream
+when defined(posix):
+  import ../private/idle_slots
+  export IdleTcpGroup, newIdleTcpGroup
 import ../private/socket_release
 export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
@@ -97,6 +100,14 @@ proc waitReadableFrame*(s: TcpStream, timeoutMs: int = 0): auto =
   ## the socket's reactor. Use waitReadable for an independent future.
   s.socketReadableFrame(timeoutMs)
 
+when defined(posix):
+  proc waitAtMessageBoundary*(s: TcpStream, timeoutMs: int = 0): auto =
+    ## Wait for input without retaining any protocol state across messages.
+    ## An enrolled socket can move to a peer during this wait. In that case
+    ## the old task sees a closed stream and must end without retrying.
+    ## A partial message, buffered input or pending write is not a boundary.
+    s.socketReadableBoundary(timeoutMs, default(ScopedReadDriver))
+
 proc driveReadableFrame*(s: TcpStream, timeoutMs: int, drive: ReadDriver): auto =
   ## Wait for input. On the owning reactor, drive one synchronous step
   ## when ready. Returning true requests another wait with a fresh deadline.
@@ -125,6 +136,13 @@ when not defined(posix):
 
 proc tcpStreamClose(s: AsyncStream) =
   let ts = TcpStream(s)
+  when defined(posix):
+    if ts.idleTicket != nil and ts.idleTicket.retire():
+      # A duplicate now belongs to another reactor. shutdown and recv
+      # would also affect that descriptor, even after unregister.
+      ts.closeSocketIo()
+      ts.fd.close()
+      return
   ts.closeSocketIo()
   # Half-close write side first: the kernel sends FIN *after* all pending
   # send-buffer data has been transmitted. Without this, close() on a socket
@@ -157,6 +175,8 @@ proc closeImmediately*(ts: TcpStream) =
   if ts.isNil or ts.closed:
     return
   ts.closed = true
+  when defined(posix):
+    if ts.idleTicket != nil: discard ts.idleTicket.retire()
   ts.closeSocketIo()
   ts.fd.close()
 
@@ -167,6 +187,68 @@ proc newTcpStream*(fd: SocketHandle, domain: Domain = AF_INET): TcpStream =
   when not defined(posix):
     result.writevBorrowedProc = tcpStreamWritevBorrowed
   result.closeProc = tcpStreamClose
+
+when defined(posix):
+  type IdleTcpWorker* = ref object
+    ## Local half of an opt-in group. Keep this object on its reactor.
+    endpoint: IdleEndpoint
+    loop: EventLoop
+
+  proc openIdleTcpWorker*(group: IdleTcpGroup, worker: int): IdleTcpWorker =
+    ## Join one service's group on its reactor. Use one distinct index per
+    ## worker and close the worker before stopping its event loop.
+    let loop = getEventLoop()
+    if not loop.isCurrentThreadOwner():
+      raise newException(ValueError, "Idle TCP worker needs a local reactor")
+    IdleTcpWorker(endpoint: group.attachIdleEndpoint(worker), loop: loop)
+
+  proc checkWorker(w: IdleTcpWorker) =
+    if w == nil or not w.loop.isCurrentThreadOwner() or
+        not w.loop.isCurrentEventLoop():
+      raise newException(ValueError, "Idle TCP worker used outside its reactor")
+
+  proc enrollIdleTcp*(w: IdleTcpWorker, client: TcpStream): bool =
+    ## Opt in a fresh, owner-local TCP stream. Only explicit message boundary
+    ## waits are eligible. No application may use the stream between messages.
+    ## False means the stream stays on this worker.
+    w.checkWorker()
+    if client == nil or client.closed or client.idleTicket != nil: return false
+    client.idleTicket = w.endpoint.enroll(client, client.fd, client.domain)
+    client.idleTicket != nil
+
+  proc takeIdleTcp*(w: IdleTcpWorker, accept = true): TcpStream =
+    ## Call at regular intervals on the reactor, even when at capacity.
+    ## A false accept only publishes progress and retires local duplicates.
+    ## On success the caller owns one new TCP stream at a message boundary.
+    w.checkWorker()
+    let ep = w.endpoint
+    if ep.stopped: return
+    var retired = false
+    for i in ep.heartbeat():
+      let client = TcpStream(ep.clients[i])
+      if client != nil and client.idleTicket.transferred():
+        client.close()
+        retired = true
+        if ep.stopped: return
+    # A close callback may have changed capacity or entered a nested loop.
+    if not accept or retired: return
+    var domain: Domain
+    let fd = ep.tryTake(domain)
+    if fd != osInvalidSocket: result = newTcpStream(fd, domain)
+
+  proc close*(w: IdleTcpWorker) =
+    ## Prevent new transfers. Already claimed sockets continue on their new
+    ## workers. All other streams stay on their original event loops.
+    if w == nil or w.endpoint.stopped: return
+    w.checkWorker()
+    let ep = w.endpoint
+    ep.stopOffering()
+    for i in 0 ..< ep.clients.len:
+      let client = TcpStream(ep.clients[i])
+      if client == nil: continue
+      if client.idleTicket.transferred(): client.close()
+      else: discard client.idleTicket.retire()
+    ep.detach()
 
 # ============================================================
 # tcpConnectIp - async TCP connection to a pre-resolved IP

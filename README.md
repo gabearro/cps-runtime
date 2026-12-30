@@ -28,7 +28,7 @@ BitTorrent live in their own packages.
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-runtime@2.1.6
+nimble install https://github.com/gabearro/cps-runtime@2.1.7
 ```
 
 ## Hello async
@@ -135,6 +135,15 @@ successful acquisition with `releaseSocketCredit` after closing the socket
 or failing to open it. This is cooperative admission. Existing callers
 can still close without a credit, and synchronous closes remain available
 for immediate port reuse.
+
+### Idle TCP handoff
+
+On POSIX, services with interchangeable workers can opt into
+[idle TCP handoff](docs/idle-tcp.md). If a worker stops reporting progress,
+a peer can take a readable socket at an explicit message boundary. The peer
+starts a new handler with its own buffers. Active requests, pending writes
+and suspended continuations stay on the original worker. This feature is
+off by default and requires a protocol that can restart between messages.
 
 ### Isolated reactor pools
 

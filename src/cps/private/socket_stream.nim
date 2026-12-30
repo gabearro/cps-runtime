@@ -10,6 +10,7 @@ from ../runtime {.all.} as socketDelivery import
 export FrameSignal, stopped
 when defined(posix):
   from std/posix import IOVec, writev
+  import ./idle_slots
 import ../eventloop
 from ../eventloop {.all.} as frameInputLoop import hasTimerState
 import ../io/[streams, timeouts]
@@ -35,6 +36,8 @@ type
     reader: CpsFuture[string]
     readable: CpsVoidFuture
     writeFd: SocketHandle
+    when defined(posix):
+      idleTicket*: IdleTicket
 
   ReadDriver* = proc(done: proc(): bool {.closure.}): bool {.closure.}
   SignalReadDriver* = proc(signal: FrameSignal): bool {.closure.}
@@ -42,12 +45,15 @@ type
     # Private to socket_stream. Only scopedReadDriver can construct a
     # nonempty callback. Keep it separate from ordinary user drivers.
     invoke: SignalReadDriver
+  BoundaryReadDriver = object
+    invoke: SignalReadDriver
 
   ReadWatch = object
     withdraw: proc() {.closure.}
     arm: proc(s: SocketStream, loop: EventLoop, timeoutMs: int,
               frame: Continuation, resume: FrameResume,
-              stop: FrameStop, drive: SignalReadDriver, scoped: bool): CpsVoidFuture {.closure.}
+              stop: FrameStop, drive: SignalReadDriver, scoped: bool,
+              boundaryTask: CpsVoidFuture): CpsVoidFuture {.closure.}
     close: proc() {.closure.}
 
 template waitingFrame(s: SocketStream): bool = s.frameRead in {futureWait, watchWait}
@@ -64,6 +70,9 @@ proc releaseFrame(s: SocketStream) {.inline.} =
 
 proc checkReader(s: SocketStream): bool {.noinline.} =
   if s.waitingFrame: s.frameStop.retireIfFinished()
+  # Withdrawing a cancelled boundary can close the local descriptor
+  # when a peer already owns the socket.
+  if s.closed: return true
   result = s.waitingFrame or (s.reader != nil and not s.reader.finished) or
     (s.readable != nil and not s.readable.finished)
   if not result:
@@ -286,7 +295,7 @@ proc newReadWatch(): ReadWatch =
     observer: FrameStop
     waiter: Continuation
     driver: SignalReadDriver
-    timed, scoped: bool
+    timed, scoped, boundary: bool
     lastWait: MonoTime
     alarm: TimerHandle
   var watch: Delivery
@@ -301,6 +310,20 @@ proc newReadWatch(): ReadWatch =
   # Keep a single source of truth for the socket. During service its
   # read slot is available, even though no other task can take this watch.
   template armed(): bool = watch.stream != nil and watch.stream.frameRead == watchWait
+
+  template offerBoundary() =
+    when defined(posix):
+      if watch.boundary and watch.stream.idleTicket != nil and
+          not watch.stream.isWriting():
+        let due = if watch.timed: (watch.lastWait + interval).ticks else: 0'i64
+        watch.stream.idleTicket.offer(due)
+
+  template keepBoundary(): bool =
+    when defined(posix):
+      not watch.boundary or watch.stream.idleTicket == nil or
+        watch.stream.idleTicket.retainHere()
+    else:
+      true
 
   proc resumeNow(status: ref CatchableError) =
     # Release the slot before resuming. The same connection can rearm
@@ -329,6 +352,7 @@ proc newReadWatch(): ReadWatch =
 
   proc withdraw() =
     if not armed(): return
+    let departed = if keepBoundary(): nil else: watch.stream
     watch.observer = nil
     watch.stream.releaseFrame()
     watch.driver = nil
@@ -338,6 +362,7 @@ proc newReadWatch(): ReadWatch =
     watch.stream = nil
     watch.reactor = nil
     watch.waiter = nil
+    if departed != nil: departed.close()
 
   proc hasDispatcher(rt: CpsRuntime, workerReactor: bool): bool {.inline.} =
     # Active worker reactors never use the runtime callback dispatcher. Keep
@@ -401,6 +426,9 @@ proc newReadWatch(): ReadWatch =
       scheduled = due
       watch.alarm = watch.reactor.registerTimerAt(scheduled, expired)
       return
+    if not keepBoundary():
+      watch.stream.close()
+      return
     watch.reactor.unregister(watch.stream.fd)
     finish(newException(TimeoutError, "Operation timed out"))
 
@@ -432,6 +460,9 @@ proc newReadWatch(): ReadWatch =
   proc ready() =
     if not armed(): return
     watch.reactor.enterFrameRead(watch.stream.fd)
+    if not keepBoundary():
+      watch.stream.close()
+      return
     if hasDispatcher(watch.reactor.ownerRuntime, watch.reactor.mtActive):
       finish(nil)
       return
@@ -484,6 +515,7 @@ proc newReadWatch(): ReadWatch =
               watch.reactor.rearmFrameRead(watch.stream.fd, ready, start)
               restoreDeadline(watch.reactor)
             watch.stream.frameRead = watchWait
+            offerBoundary()
             return
           except CatchableError as err:
             outcome = armFailure(err)
@@ -502,11 +534,15 @@ proc newReadWatch(): ReadWatch =
 
   proc arm(s: SocketStream, loop: EventLoop, timeoutMs: int,
            frame: Continuation, resume: FrameResume,
-           stop: FrameStop, drive: SignalReadDriver, scoped: bool): CpsVoidFuture =
+           stop: FrameStop, drive: SignalReadDriver, scoped: bool,
+           boundaryTask: CpsVoidFuture): CpsVoidFuture =
     # A pinned callback or active driver owns this delivery. A nested
     # reader gets its own future and cannot overwrite the parked frame.
     if watch.waiter != nil: return waitReadableImpl(s, timeoutMs, stop)
     assert not s.waitingFrame
+    when defined(posix):
+      if boundaryTask != nil and s.idleTicket != nil:
+        s.idleTicket.bindTask(boundaryTask)
     watch.timed = timeoutMs > 0
     if watch.timed:
       interval = initDuration(milliseconds = timeoutMs)
@@ -525,6 +561,7 @@ proc newReadWatch(): ReadWatch =
     continuation = resume
     watch.driver = drive
     watch.scoped = scoped
+    watch.boundary = boundaryTask != nil
     if watch.stream != s: watch.stream = s
     if watch.reactor != loop: watch.reactor = loop
     if s.frameStop != stop or stop.withdraw != s.readWatch.withdraw:
@@ -532,6 +569,7 @@ proc newReadWatch(): ReadWatch =
       s.frameStop = stop
       stop.withdraw = s.readWatch.withdraw
     s.frameRead = watchWait
+    offerBoundary()
 
   ReadWatch(arm: arm, close: endWatch, withdraw: withdraw)
 
@@ -548,7 +586,8 @@ proc adaptDriver(drive: ReadDriver): SignalReadDriver =
     drive(done)
 
 proc armRead[D](ctx: ReadInterest[D], frame: Continuation,
-             resume: FrameResume, slot: var FrameStop): CpsVoidFuture {.nimcall.} =
+             resume: FrameResume, slot: var FrameStop,
+             task: CpsVoidFuture): CpsVoidFuture {.nimcall.} =
   let s {.cursor.} = ctx.stream
   # A custom stream may return a future shared by other readers.
   if s == nil or s.closed or s.waitReadableProc != builtInWaitReadableProc:
@@ -566,12 +605,17 @@ proc armRead[D](ctx: ReadInterest[D], frame: Continuation,
       if s.readWatch.arm == nil: s.readWatch = newReadWatch()
       when D is ReadDriver:
         let driver = if ctx.drive == nil: nil else: adaptDriver(ctx.drive)
-      elif D is ScopedReadDriver:
+      elif D is ScopedReadDriver or D is BoundaryReadDriver:
         let driver {.cursor.} = ctx.drive.invoke
       else:
         let driver {.cursor.} = ctx.drive
+      when defined(posix) and D is BoundaryReadDriver:
+        let boundary {.cursor.} = if s.idleTicket != nil: task else: nil
+      else:
+        const boundary = nil
       return s.readWatch.arm(s, loop, ctx.timeoutMs, frame, resume, slot, driver,
-                             D is ScopedReadDriver)
+                             D is ScopedReadDriver or D is BoundaryReadDriver,
+                             boundary)
   waitReadableImpl(s, ctx.timeoutMs, slot)
 
 proc socketReadableFrame*(s: SocketStream, timeoutMs: int,
@@ -609,6 +653,14 @@ proc socketReadableScoped*(s: SocketStream, timeoutMs: int, drive: ScopedReadDri
   ## successful synchronous turn requests a new wait with its own deadline.
   result.context = (s, timeoutMs, drive)
   result.arm = armRead[ScopedReadDriver]
+
+proc socketReadableBoundary*(s: SocketStream, timeoutMs: int, drive: ScopedReadDriver):
+    OwnedFrameWait[ReadInterest[BoundaryReadDriver]] =
+  ## Like socketReadableScoped, but a separately enrolled TCP socket can
+  ## move to an equivalent handler while this frame is parked. Both the
+  ## initial wait and every successful renewal must be message boundaries.
+  result.context = (s, timeoutMs, BoundaryReadDriver(invoke: drive.invoke))
+  result.arm = armRead[BoundaryReadDriver]
 
 proc finishConnect*(fd: SocketHandle, interrupted: bool): OSErrorCode =
   ## A writable socket can signal success or failure. SO_ERROR is consumed
@@ -653,10 +705,19 @@ proc prepareSocket*(fd: SocketHandle) =
     fd.close()
     raise newException(AsyncIoError, "Cannot set nonblocking mode: " & err.msg)
 
+proc ownsWrite(s: SocketStream): bool {.inline.} =
+  # A writer arriving after a boundary was armed must win the same
+  # generation as a local reader before using either descriptor. Keep
+  # the wait local even if the first write completes immediately.
+  when defined(posix):
+    if unlikely(s.frameRead == watchWait) and s.idleTicket != nil:
+      return s.idleTicket.retainHere()
+  true
+
 proc socketWriteHandle*(s: SocketStream): SocketHandle =
   ## The selector has one callback per descriptor. Give writes their own
   ## descriptor only after hitting backpressure, preserving the read wait.
-  if s.closed:
+  if s.closed or not s.ownsWrite():
     raise newException(ConnectionClosedError, "Socket closed")
   when defined(posix):
     if s.writeFd == osInvalidSocket:
@@ -811,6 +872,9 @@ proc incompleteWrite[T](s: SocketStream, data: T, offset: int, attempt: SendOutc
     pending = failedVoidFuture(writeError(attempt))
 
 proc startWrite[T](s: SocketStream, data: T, pending: var CpsVoidFuture) {.inline.} =
+  if unlikely(not s.ownsWrite()):
+    pending = failedVoidFuture(newException(ConnectionClosedError, "Socket handed off"))
+    return
   if unlikely(s.writer != nil) and not s.writer.finished:
     pending = failedVoidFuture(newException(AsyncIoError, "Write already pending"))
     return
