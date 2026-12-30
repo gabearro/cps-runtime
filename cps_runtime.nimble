@@ -1,4 +1,4 @@
-version = "2.1.5"
+version = "2.1.6"
 author = "Gabriel Arrouye"
 description = "Continuation-passing-style async runtime, event loop, I/O, concurrency, and multi-threaded scheduler for Nim."
 license = "MIT"

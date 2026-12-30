@@ -796,10 +796,10 @@ proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
     result = rt.pinnedCallbackDispatcher(currentWorkerId, move(cbArg))
 
 proc bindAdmittedCancellation(rt: CpsRuntime,
-    dispatcher: typeof(rt.admittedCancellationDispatcher)) =
+    dispatcher: sink typeof(rt.admittedCancellationDispatcher)) =
   # Only the native scheduler can return previously admitted cancellation
   # work to an owner after submissions close.
-  rt.admittedCancellationDispatcher = dispatcher
+  rt.admittedCancellationDispatcher = move(dispatcher)
 
 proc rememberWorkerDispatcher(rt: CpsRuntime, finish: typeof(rt.ownerCompletion)) =
   # Bind completion separately from new admissions. Only the original
