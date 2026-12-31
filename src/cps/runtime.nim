@@ -283,9 +283,9 @@ proc complete*(fut: CpsVoidFuture)
 ## Move a worker-owned value into a shared future without foreign RC traffic.
 proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) {.nodestroy.}
 ## Fail the future and notify its waiters.
-proc fail*[T](fut: CpsFuture[T], err: ref CatchableError)
+proc fail*[T](fut: CpsFuture[T], errArg: sink ref CatchableError)
 ## Fail the future and notify its waiters.
-proc fail*(fut: CpsVoidFuture, err: ref CatchableError)
+proc fail*(fut: CpsVoidFuture, errArg: sink ref CatchableError)
 ## Move a worker-owned error into a shared future without foreign RC traffic.
 proc failTransferred*[T](fut: CpsFuture[T], errArg: sink ref CatchableError)
 ## Move a worker-owned error into a shared void future without foreign RC traffic.
@@ -2204,9 +2204,21 @@ proc completeOwned*[T](fut: CpsFuture[T], val: sink T) {.inline, nodestroy.} =
   completeOwnedImpl(fut, slot)
 
 proc failOnOwner[F: CpsFuture | CpsVoidFuture](
-    fut: F, err: ref CatchableError) {.noinline.} =
+    fut: F, errArg: sink ref CatchableError) {.noinline.} =
+  # A sink parameter can still be a copy of a caller-owned lvalue. Moving
+  # that copy would leave the same ORC exception on both workers' heaps.
+  # Reject it before publishing an owner task. A fresh exception or an
+  # explicitly moved, exclusively owned one is safe to hand over.
+  when declared(isUniqueRef):
+    if errArg != nil and not isUniqueRef(errArg):
+      raise newException(RuntimeAffinityError,
+        "foreign local-fast failure requires exclusive exception ownership; " &
+        "pass a fresh exception or move an unaliased one")
   let target = cast[pointer](fut)
-  var failure = err
+  # The producer's temporary error must have a single owner before the
+  # pinned callback can run. Copying it here leaves an ARC/ORC reference
+  # on each worker while the owner mutates its cycle metadata.
+  var failure = move(errArg)
   if not fut.tryHopLocalOpToOwner(proc() {.closure.} =
     let local {.cursor.} = cast[F](target)
     let reason = move(failure)
@@ -2215,10 +2227,10 @@ proc failOnOwner[F: CpsFuture | CpsVoidFuture](
     raiseLocalAffinityViolation("fail")
 
 proc failLocal[F: CpsFuture | CpsVoidFuture](
-    fut: sink F, err: ref CatchableError) {.noinline.} =
+    fut: sink F, errArg: sink ref CatchableError) {.noinline.} =
   if fut.localState != FutureStatePending:
     return
-  fut.error = err
+  fut.error = move(errArg)
   fut.localState = FutureStateDone
   fut.rootContinuationPtr = nil
   statInc(rtFailures)
@@ -2234,34 +2246,34 @@ proc publishSharedFailure[F: CpsFuture | CpsVoidFuture](fut: F) =
     notifyCompletion(fut):
       fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
-proc fail*[T](fut: CpsFuture[T], err: ref CatchableError) =
+proc fail*[T](fut: CpsFuture[T], errArg: sink ref CatchableError) =
   ## Fail the future and notify its waiters.
   if fut.perfMode == fpLocalFast:
     if fut.localAffinityOk():
-      failLocal(fut, err)
+      failLocal(fut, move(errArg))
     else:
-      failOnOwner(fut, err)
+      failOnOwner(fut, move(errArg))
     return
   ## Fail a typed future with an error. Lock-free.
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
-  fut.error = err
+  fut.error = move(errArg)
   publishSharedFailure(fut)
 
-proc fail*(fut: CpsVoidFuture, err: ref CatchableError) =
+proc fail*(fut: CpsVoidFuture, errArg: sink ref CatchableError) =
   ## Fail the future and notify its waiters.
   if fut.perfMode == fpLocalFast:
     if fut.localAffinityOk():
-      failLocal(fut, err)
+      failLocal(fut, move(errArg))
     else:
-      failOnOwner(fut, err)
+      failOnOwner(fut, move(errArg))
     return
   ## Fail a void future with an error. Lock-free.
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
-  fut.error = err
+  fut.error = move(errArg)
   publishSharedFailure(fut)
 
 proc failTransferred*[T](fut: CpsFuture[T],
@@ -2271,6 +2283,10 @@ proc failTransferred*[T](fut: CpsFuture[T],
   if fut.perfMode != fpSharedSafe:
     raise newException(RuntimeAffinityError,
       "failTransferred requires a shared-safe future")
+  when declared(isUniqueRef):
+    if errArg != nil and not isUniqueRef(errArg):
+      raise newException(RuntimeAffinityError,
+        "failTransferred requires exclusive exception ownership")
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting,
                                           moAcquireRelease, moAcquire):
@@ -2286,6 +2302,10 @@ proc failTransferred*(fut: CpsVoidFuture,
   if fut.perfMode != fpSharedSafe:
     raise newException(RuntimeAffinityError,
       "failTransferred requires a shared-safe future")
+  when declared(isUniqueRef):
+    if errArg != nil and not isUniqueRef(errArg):
+      raise newException(RuntimeAffinityError,
+        "failTransferred requires exclusive exception ownership")
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting,
                                           moAcquireRelease, moAcquire):

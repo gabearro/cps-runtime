@@ -183,6 +183,13 @@ The [shutdown model](../verification/resume/Shutdown.lean)
 and [two-worker test](../tests/mt/test_mt_repeated_drain.nim) cover
 that interleaving.
 
+For a direct submission that overlaps retirement, keep the runtime alive
+through the call. Its built-in `pinnedCallbackDispatcher` returns false
+after retirement and `callbackDispatcher` drops late submissions. Neither
+field becomes nil. The closures borrow the runtime address, so keeping a
+closure alone does not extend the runtime lifetime. Stop producers before
+replacing a hook or shutting down a runtime that uses custom dispatchers.
+
 A late submission whose owner has retired cannot run there. Destroying
 its captures on the submitting thread can violate their affinity.
 Such rejected captures may remain allocated indefinitely. The drain
@@ -370,6 +377,14 @@ alive until the owner processes the operation. For independent cross-thread
 work, call `ensureShared` on the owner before publishing the future. Keep
 the callback environment on its creator and use an atomic signal with a
 stable lifetime when another thread needs to wait for the result.
+
+A foreign worker can fail an owner-local future with a fresh exception,
+such as `fut.fail(newException(IOError, "failed"))`, or with an explicitly
+moved exception that has no other references. Passing an exception also
+retained by the caller raises `RuntimeAffinityError`. ORC reference and
+cycle bookkeeping cannot safely release that exception on two workers.
+`failTransferred` has the same exclusive ownership requirement for a
+shared-safe future.
 
 The queue owns its internal message nodes. Application payloads still
 follow the allocator and memory manager used by the application. In

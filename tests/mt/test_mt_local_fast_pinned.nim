@@ -11,7 +11,9 @@ import cps/mt
 import std/[atomics, monotimes, times, os]
 
 let loop = initMtRuntime(numWorkers = 2)
-let rt = currentRuntime().runtime
+# RuntimeHandle.runtime is borrowed. The main binding owns this runtime
+# until loop.shutdownMtRuntime below.
+let rt {.cursor.} = currentRuntime().runtime
 
 proc waitFlag(flag: var Atomic[int], timeoutMs: int): bool =
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
@@ -179,19 +181,65 @@ when not defined(cpsSharedFuturesOnly):
     doAssert delivered.load(moAcquire) == 4 * HopCount
     echo "PASS: bidirectional completion, failure and cancellation retain their owner"
 
+  block testForeignFailureNeedsOwnedException:
+    var done: Atomic[int]
+    done.store(0, moRelaxed)
+    doAssert rt.pinnedCallbackDispatcher(0, proc() =
+      let local = newLocalCpsVoidFuture()
+      local.addCallback(proc() =
+        doAssert local.isCancelled()
+        done.store(1, moRelease)
+      )
+      doAssert rt.pinnedCallbackDispatcher(1, proc() =
+        let retained = newException(IOError, "retained")
+        var rejected = false
+        try:
+          local.fail(retained)
+        except RuntimeAffinityError:
+          rejected = true
+        doAssert rejected
+        doAssert retained.msg == "retained"
+        local.cancel()
+      )
+    )
+    assert waitFlag(done, 3000), "timed out waiting for rejected error handoff"
+    echo "PASS: foreign failure rejects a caller-retained exception"
+
+  block testTransferredFailureNeedsOwnedException:
+    let shared = newCpsVoidFuture()
+    let retained = newException(IOError, "retained")
+    var rejected = false
+    try:
+      shared.failTransferred(retained)
+    except RuntimeAffinityError:
+      rejected = true
+    doAssert rejected and not shared.finished
+    doAssert retained.msg == "retained"
+    shared.failTransferred(newException(IOError, "transferred"))
+    doAssert shared.getError() of IOError
+    doAssert shared.getError().msg == "transferred"
+    echo "PASS: transferred failure requires exclusive exception ownership"
+
 block testWorkerRunCpsPromotesLocalFastToShared:
   var done: Atomic[int]
   var promoted: Atomic[int]
+  var safeToComplete: Atomic[int]
   done.store(0, moRelaxed)
   promoted.store(0, moRelaxed)
+  safeToComplete.store(0, moRelaxed)
 
   rt.callbackDispatcher(proc() =
     let owner = currentWorkerId
     let other = if owner == 0: 1 else: 0
     let localF = newLocalCpsVoidFuture()
+    # This owner turn runs inside runCps after blockOn promotes localF.
+    # Publish that fact before the foreign worker reads or completes it.
+    doAssert rt.pinnedCallbackDispatcher(owner, proc() =
+      safeToComplete.store(1, moRelease)
+    )
     doAssert rt.pinnedCallbackDispatcher != nil
     doAssert rt.pinnedCallbackDispatcher(other, proc() =
-      sleep(5)
+      doAssert waitFlag(safeToComplete, 3000)
       complete(localF)
     )
     runCps(localF)
@@ -332,7 +380,25 @@ block testPinnedSubmissionRejectedAfterShutdownStarts:
   assert sawReject, "expected pinned submissions to be rejected once shutdown started"
   assert acceptedAfterReject == 0,
     "pinned submissions were accepted after rejection during shutdown"
+  # A publisher can read shutdownDone == 0 and lose the CPU until after
+  # retirement. Exercise that final field load deterministically too.
+  doAssert tempRt.pinnedCallbackDispatcher != nil
+  doAssert tempRt.callbackDispatcher != nil
+  proc rejected() = doAssert false, "late callback ran after retirement"
+  doAssert not tempRt.pinnedCallbackDispatcher(0, rejected)
+  doAssert not tempRt.pinnedCallbackDispatcher(MainReactorCallbackWorker, rejected)
+  tempRt.callbackDispatcher(rejected)
   echo "PASS: pinned submissions reject after shutdown starts"
+
+block testRetireCustomDispatchers:
+  let tempRt = newMultiThreadRuntime(numWorkers = 1)
+  tempRt.pinnedCallbackDispatcher = proc(worker: int, cb: sink proc() {.closure.}): bool {.gcsafe.} =
+    false
+  tempRt.callbackDispatcher = proc(cb: sink proc() {.closure.}) {.gcsafe.} = discard
+  tempRt.shutdownMtRuntime()
+  doAssert tempRt.pinnedCallbackDispatcher == nil
+  doAssert tempRt.callbackDispatcher == nil
+  echo "PASS: shutdown detaches custom submission hooks"
 
 loop.shutdownMtRuntime()
 echo ""
