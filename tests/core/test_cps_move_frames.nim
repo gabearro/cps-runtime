@@ -64,6 +64,18 @@ proc customMove(gate: CpsVoidFuture): CpsFuture[string] {.cps.} =
   let answer = move(MoveChoice(label: "overload"))
   return answer
 
+proc capturedOverloadedMove(gate: CpsVoidFuture): CpsFuture[string] {.cps.} =
+  var choice = MoveChoice(label: "captured overload")
+  await gate
+  let answer = move(choice)
+  return answer
+
+proc genericOverloadedMove[T](choice: sink T,
+                              gate: CpsVoidFuture): CpsFuture[string] {.cps.} =
+  await gate
+  let answer: string = move(choice)
+  return answer
+
 proc check(immediate: bool) =
   block:
     let gate = newCpsVoidFuture()
@@ -71,6 +83,18 @@ proc check(immediate: bool) =
     let answer = customMove(gate)
     if not immediate: gate.complete()
     doAssert answer.read() == "overload"
+  block:
+    let gate = newCpsVoidFuture()
+    if immediate: gate.complete()
+    let answer = capturedOverloadedMove(gate)
+    if not immediate: gate.complete()
+    doAssert answer.read() == "captured overload"
+  block:
+    let gate = newCpsVoidFuture()
+    if immediate: gate.complete()
+    let answer = genericOverloadedMove(MoveChoice(label: "generic overload"), gate)
+    if not immediate: gate.complete()
+    doAssert answer.read() == "generic overload"
   block:
     let gate = newCpsVoidFuture()
     if immediate: gate.complete()

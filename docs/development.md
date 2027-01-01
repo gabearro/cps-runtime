@@ -233,6 +233,11 @@ an input away from a cleanup action or a retained reader. Do not move from
 a literal passed by address. The small `nodestroy` wrappers transfer their
 one argument through writable storage into normal destructor-managed code.
 
+In a generic CPS procedure, give the inferred local an explicit type if an
+unqualified `move(value)` names a user-defined overload with a different
+result type. The type-only pass otherwise treats that call as
+`system.move(value)`. Concrete CPS procedures resolve the overload normally.
+
 Moving a reference does not make its target thread-safe. Follow
 [cross-thread message ownership](#cross-thread-message-ownership) when
 publishing to a worker or completing a future from another thread.

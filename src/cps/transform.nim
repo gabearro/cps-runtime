@@ -2598,7 +2598,20 @@ macro cps*(prc: untyped): untyped =
       if inferTypes and n.kind in {nnkCall, nnkCommand}:
         if n.len == 2 and n[0].eqIdent("move") and
             n[1].kind == nnkIdent and $n[1] in names:
-          return visit(n[1])
+          if isGeneric:
+            return visit(n[1])
+          # Keep overload resolution for a user-defined `move` while giving
+          # system.move a writable slot in this type-only expression.
+          let slot = genSym(nskVar, "cpsTypeMoveSlot")
+          return nnkBlockStmt.newTree(
+            newEmptyNode(),
+            nnkStmtList.newTree(
+              nnkVarSection.newTree(
+                newIdentDefs(slot, defVal = visit(n[1]))
+              ),
+              nnkCall.newTree(n[0].copyNimTree(), slot.copyNimTree())
+            )
+          )
         if n.len == 1 and n[0].kind == nnkDotExpr and n[0][1].eqIdent("move") and
             n[0][0].kind == nnkIdent and $n[0][0] in names:
           return visit(n[0][0])
