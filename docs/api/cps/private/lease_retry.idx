@@ -1,0 +1,9 @@
+nimTitle	lease_retry	cps/private/lease_retry.html	module cps/private/lease_retry		0
+nim	RetrySlot	cps/private/lease_retry.html#RetrySlot	object RetrySlot		13
+nim	LaneRetries	cps/private/lease_retry.html#LaneRetries	object LaneRetries		17
+nim	initRetries	cps/private/lease_retry.html#initRetries,LaneRetries,int	proc initRetries(r: var LaneRetries; workers: int)		22
+nim	freeRetries	cps/private/lease_retry.html#freeRetries,LaneRetries	proc freeRetries(r: var LaneRetries)		27
+nim	input	cps/private/lease_retry.html#input,ptr.RetrySlot	proc input(slot: ptr RetrySlot): cint		31
+nim	subscribe	cps/private/lease_retry.html#subscribe,LaneRetries,int	proc subscribe(r: var LaneRetries; helper: int): bool		35
+nim	waitForRelease	cps/private/lease_retry.html#waitForRelease,LaneRetries,int	proc waitForRelease(r: var LaneRetries; helper: int)		46
+nim	afterRelease	cps/private/lease_retry.html#afterRelease,LaneRetries	proc afterRelease(r: var LaneRetries)		60

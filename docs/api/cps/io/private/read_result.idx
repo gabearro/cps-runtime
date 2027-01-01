@@ -1,0 +1,2 @@
+nimTitle	read_result	cps/io/private/read_result.html	module cps/io/private/read_result		0
+nim	takeReadBuffer	cps/io/private/read_result.html#takeReadBuffer,sinkstring,int	proc takeReadBuffer(storage: sink string; count: int): string		3

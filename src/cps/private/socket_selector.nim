@@ -145,7 +145,10 @@ proc rebuild[T](s: SocketSelector[T]) {.noinline.} =
   try:
     for index, page in s.pages:
       if page == nil: continue
-      for offset, item in page[]:
+      for offset in 0 ..< SlotsPerPage:
+        # Rebuilding only needs the slot metadata. Its payload can be
+        # move-only and must stay installed throughout the repair.
+        let item = addr page[offset]
         if item.generation == 0 or item.replacing: continue
         let fd = SocketHandle(index * SlotsPerPage + offset)
         when defined(linux):
@@ -211,7 +214,8 @@ proc unregisterImpl[T](s: SocketSelector[T], fd: SocketHandle,
   let writing = item.writing
   # The old callback's destructor may poll, unregister or replace this
   # slot. Finish all owner bookkeeping before allowing it to run.
-  var old = move(item.data)
+  var old: T
+  system.swap(old, item.data)
   dec s.count
   if preserveGrant and item.grant != delivered:
     item.replacing = true
@@ -268,10 +272,11 @@ proc refreshHandle[T](s: SocketSelector[T], fd: SocketHandle) =
   if item.grant == delivered: item.grant = unserved
   else: s.prioritize(fd.int)
 
-proc registerHandle*[T](s: SocketSelector[T], fd: SocketHandle,
-                        events: set[Event], data: sink T,
+proc registerPending[T](s: SocketSelector[T], fd: SocketHandle,
+                        events: set[Event], data: var T,
                         replacement = default(ReplacementGrant)) =
-  ## Install a read or write interest and store its data after registration succeeds.
+  # A failed ADD leaves the payload with the reactor for a retry. Only
+  # consume it once all fallible kernel operations have succeeded.
   assert events == {Event.Read} or events == {Event.Write}
   if unlikely(s.needsRepair): s.rebuild()
   let page = int(fd) div SlotsPerPage
@@ -290,9 +295,26 @@ proc registerHandle*[T](s: SocketSelector[T], fd: SocketHandle,
   item.generation = generation
   item.replacing = false
   item.writing = writing
-  item.data = move(data)
+  # A user-defined assignment hook can raise or reenter the reactor.
+  # Publish the already-owned payload without calling one during commit.
+  system.swap(item.data, data)
   inc s.count
   if preserve: s.prioritize(fd.int)
+
+proc registerOwned[T](s: SocketSelector[T], fd: SocketHandle,
+                      events: set[Event], data: sink T,
+                      replacement: ReplacementGrant) {.inline.} =
+  # This scope owns the writable payload and drops it on failed ADD.
+  s.registerPending(fd, events, data, replacement)
+
+proc registerHandle*[T](s: SocketSelector[T], fd: SocketHandle,
+                        events: set[Event], data: sink T,
+                        replacement = default(ReplacementGrant)) {.nodestroy.} =
+  ## Install a read or write interest and store its data after registration succeeds.
+  # Large sink arguments can point into a read-only literal. Transfer
+  # ownership through writable storage before swapping with the slot.
+  var pending = data
+  s.registerOwned(fd, events, pending, replacement)
 
 proc updateHandle*[T](s: SocketSelector[T], fd: SocketHandle, events: set[Event]) =
   ## Change the interest of an existing descriptor while retaining its data.

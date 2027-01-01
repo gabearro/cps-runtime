@@ -34,19 +34,21 @@ proc initMpmcRingQueue*[T](q: var MpmcRingQueue[T], requestedCapacity: int) =
   q.enqueuePos.store(0, moRelaxed)
   q.dequeuePos.store(0, moRelaxed)
 
-proc tryEnqueue*[T](q: var MpmcRingQueue[T], value: T): bool {.inline.} =
-  ## Try to enqueue one item. Returns false when full.
+proc tryEnqueueMove*[T](q: var MpmcRingQueue[T], value: var T): bool {.inline.} =
+  ## Transfer one item on success, leaving it untouched when full.
   var pos = q.enqueuePos.load(moRelaxed)
   while true:
     let slot = addr q.slots[pos and q.mask]
     let s = slot.seqNum.load(moAcquire)
-    let dif = s - pos
+    let dif = s -% pos
 
     if dif == 0:
       var expected = pos
-      if q.enqueuePos.compareExchange(expected, pos + 1, moAcquireRelease, moRelaxed):
-        slot.value = value
-        slot.seqNum.store(pos + 1, moRelease)
+      if q.enqueuePos.compareExchange(expected, pos +% 1, moAcquireRelease, moRelaxed):
+        # A recycled slot is empty. Transfer into it without calling a
+        # user-defined sink between reservation and publication.
+        system.swap(slot.value, value)
+        slot.seqNum.store(pos +% 1, moRelease)
         return true
       pos = expected
     elif dif < 0:
@@ -54,20 +56,31 @@ proc tryEnqueue*[T](q: var MpmcRingQueue[T], value: T): bool {.inline.} =
     else:
       pos = q.enqueuePos.load(moRelaxed)
 
+proc tryEnqueue*[T](q: var MpmcRingQueue[T], value: T): bool {.inline.} =
+  ## Callers may reuse the original value. Skip the copy on a full ring
+  ## and stage it before reservation so a throwing copy cannot strand a slot.
+  let pos = q.enqueuePos.load(moRelaxed)
+  if q.slots[pos and q.mask].seqNum.load(moAcquire) -% pos < 0: return false
+  var owned = value
+  q.tryEnqueueMove(owned)
+
 proc tryDequeue*[T](q: var MpmcRingQueue[T], value: var T): bool {.inline.} =
   ## Try to dequeue one item. Returns false when empty.
   var pos = q.dequeuePos.load(moRelaxed)
   while true:
     let slot = addr q.slots[pos and q.mask]
     let s = slot.seqNum.load(moAcquire)
-    let dif = s - (pos + 1)
+    let dif = s -% (pos +% 1)
 
     if dif == 0:
+      var taken: T
       var expected = pos
-      if q.dequeuePos.compareExchange(expected, pos + 1, moAcquireRelease, moRelaxed):
-        # Only the winning consumer can see this slot until publication.
-        value = move(slot.value)
-        slot.seqNum.store(pos + q.capacity, moRelease)
+      if q.dequeuePos.compareExchange(expected, pos +% 1, moAcquireRelease, moRelaxed):
+        # Retire the previous output only after publishing the empty slot.
+        # Its destructor might itself submit another job.
+        system.swap(taken, slot.value)
+        slot.seqNum.store(pos +% q.capacity, moRelease)
+        system.swap(value, taken)
         return true
       pos = expected
     elif dif < 0:
@@ -77,7 +90,7 @@ proc tryDequeue*[T](q: var MpmcRingQueue[T], value: var T): bool {.inline.} =
 
 proc len*[T](q: var MpmcRingQueue[T]): int {.inline.} =
   ## Approximate item count (racy under concurrency).
-  max(0, q.enqueuePos.load(moRelaxed) - q.dequeuePos.load(moRelaxed))
+  max(0, q.enqueuePos.load(moRelaxed) -% q.dequeuePos.load(moRelaxed))
 
 proc deinitMpmcRingQueue*[T](q: var MpmcRingQueue[T]) =
   ## Drain and release queue storage.

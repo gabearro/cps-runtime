@@ -1,0 +1,4 @@
+nimTitle	worker_caches	cps/private/worker_caches.html	module cps/private/worker_caches		0
+nim	beginWorkerCaches	cps/private/worker_caches.html#beginWorkerCaches	proc beginWorkerCaches()		13
+nim	tryRegisterThreadCache	cps/private/worker_caches.html#tryRegisterThreadCache,DropCache	proc tryRegisterThreadCache(drop: DropCache): bool		18
+nim	endWorkerCaches	cps/private/worker_caches.html#endWorkerCaches	proc endWorkerCaches()		39

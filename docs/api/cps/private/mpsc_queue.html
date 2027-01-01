@@ -16,42 +16,54 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/private/mpsc_queue</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
+  <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
+</li>
+<li>
   <details open>
     <summary><a class="reference reference-toplevel" href="#7" id="57">Types</a></summary>
     <ul class="simple simple-toc-section">
@@ -123,6 +135,10 @@
   <li><a class="reference" href="#takePayload%2Cptr.MpscNode%5BT%5D" title="takePayload[T](node: ptr MpscNode[T]): T">takePayload[T](node: ptr MpscNode[T]): T</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">tryTake
+  <li><a class="reference" href="#tryTake%2CMpscQueue%5BT%5D%2CT" title="tryTake[T](q: var MpscQueue[T]; value: var T): bool">tryTake[T](q: var MpscQueue[T]; value: var T): bool</a></li>
+
+</ul>
 
     </ul>
   </details>
@@ -132,40 +148,46 @@
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>Intrusive multi-producer, single-consumer queue.</p>
 <p>Producers reserve their position with a single tail exchange and publish their link with a release store, as in Vyukov's MPSC queue. <a class="reference external" href="https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue">https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue</a></p>
-<p>Only the consumer may remove nodes. It keeps the oldest reachable node in stub.next. The sentinel is never appended behind a producer. A stalled producer can delay delivery but cannot reorder callbacks. Never move the initialized queue or enqueue a node twice.</p>
+<p>Only the consumer may remove nodes. It keeps the oldest reachable node in the sentinel link. The sentinel is never appended behind a producer. Node removal waits for any producer that still needs to link it. Payload delivery can proceed as soon as the head is published. Never move the initialized queue or enqueue a node twice.</p>
 <p>Nodes use the process heap. Their owners must preserve the lifetime and release affinity of managed payloads across the handoff.</p>
 </p>
-    <div class="section" id="7">
+    <div class="section" id="6">
+  <h1><a class="toc-backref" href="#6">Imports</a></h1>
+  <dl class="item">
+    <a class="reference external" href="cache_layout.html">cache_layout</a>
+  </dl>
+</div>
+<div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="CrossThreadCallback">
-  <dt><pre><a href="mpsc_queue.html#CrossThreadCallback"><span class="Identifier">CrossThreadCallback</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span></span>.}</pre></dt>
+  <dt><pre><a href="#CrossThreadCallback"><span class="Identifier">CrossThreadCallback</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span></span>.}</pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="MpscNode">
-  <dt><pre><a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">object</span>
+  <dt><pre><a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">object</span>
   <span class="Identifier">payload</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">T</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="MpscQueue">
-  <dt><pre><a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 
@@ -187,21 +209,21 @@
 </div>
 <div id="allocNode-procs-all">
   <div id="allocNode,T">
-  <dt><pre><span class="Keyword">proc</span> <a href="#allocNode%2CT"><span class="Identifier">allocNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">val</span><span class="Other">:</span> <span class="Keyword">var</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#allocNode%2CT"><span class="Identifier">allocNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">val</span><span class="Other">:</span> <span class="Keyword">var</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Allocate and initialize a queue node with the given payload.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="canDequeue-procs-all">
   <div id="canDequeue,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#canDequeue%2CMpscQueue%5BT%5D"><span class="Identifier">canDequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#canDequeue%2CMpscQueue%5BT%5D"><span class="Identifier">canDequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
 
-    Owner-only hint between socket callbacks. A producer which already reserved the next link can still be writing into the first node. A worker must use canPark before sleeping. Use hasPending to include incomplete reservations when checking for outstanding work.
+    Owner-only hint for node removal. A producer which already reserved the next link can still be writing into the first node. A worker must use canPark before sleeping. Use hasPending to include incomplete reservations when checking for outstanding work.
 
   </dd>
 </div>
@@ -209,7 +231,7 @@
 </div>
 <div id="canPark-procs-all">
   <div id="canPark,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#canPark%2CMpscQueue%5BT%5D"><span class="Identifier">canPark</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#canPark%2CMpscQueue%5BT%5D"><span class="Identifier">canPark</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
 
     Publish the preceding park announcement to the next producer exchange. Fail if a reservation already moved the tail, even before its link.
@@ -220,33 +242,33 @@
 </div>
 <div id="dequeue-procs-all">
   <div id="dequeue,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#dequeue%2CMpscQueue%5BT%5D"><span class="Identifier">dequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#dequeue%2CMpscQueue%5BT%5D"><span class="Identifier">dequeue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
-    
+
     Return the original node only after no producer can still link it. Nil means empty or an outstanding link. The consumer may retry later.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="discardAll-procs-all">
   <div id="discardAll,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#discardAll%2CMpscQueue%5BT%5D"><span class="Identifier">discardAll</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#discardAll%2CMpscQueue%5BT%5D"><span class="Identifier">discardAll</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Drain and free all pending nodes without processing payloads.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="enqueue-procs-all">
   <div id="enqueue,MpscQueue[T],ptr.MpscNode[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#enqueue%2CMpscQueue%5BT%5D%2Cptr.MpscNode%5BT%5D"><span class="Identifier">enqueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#enqueue%2CMpscQueue%5BT%5D%2Cptr.MpscNode%5BT%5D"><span class="Identifier">enqueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Producer: enqueue a node. Lock-free, wait-free for producers.
-    
+
   </dd>
 </div>
 
@@ -264,66 +286,77 @@
 </div>
 <div id="freeNode-procs-all">
   <div id="freeNode,ptr.MpscNode[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#freeNode%2Cptr.MpscNode%5BT%5D"><span class="Identifier">freeNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#freeNode%2Cptr.MpscNode%5BT%5D"><span class="Identifier">freeNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Free a dequeued node. Must be called after extracting the payload.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="hasPending-procs-all">
   <div id="hasPending,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#hasPending%2CMpscQueue%5BT%5D"><span class="Identifier">hasPending</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#hasPending%2CMpscQueue%5BT%5D"><span class="Identifier">hasPending</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
-    
+
     Includes a producer that reserved a position but has yet to link it. Only a successful singleton detach can reset the tail to the stub.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="initMpscQueue-procs-all">
   <div id="initMpscQueue,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#initMpscQueue%2CMpscQueue%5BT%5D"><span class="Identifier">initMpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#initMpscQueue%2CMpscQueue%5BT%5D"><span class="Identifier">initMpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     The queue must be at its final address before initialization.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="isEmpty-procs-all">
   <div id="isEmpty,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isEmpty%2CMpscQueue%5BT%5D"><span class="Identifier">isEmpty</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isEmpty%2CMpscQueue%5BT%5D"><span class="Identifier">isEmpty</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
-    
+
     Advisory consumer probe. A first producer may still be linking.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="isInitialized-procs-all">
   <div id="isInitialized,MpscQueue[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isInitialized%2CMpscQueue%5BT%5D"><span class="Identifier">isInitialized</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="mpsc_queue.html#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isInitialized%2CMpscQueue%5BT%5D"><span class="Identifier">isInitialized</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
-    
+
     May be called by a producer. Only the atomic tail is shared here.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="takePayload-procs-all">
   <div id="takePayload,ptr.MpscNode[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#takePayload%2Cptr.MpscNode%5BT%5D"><span class="Identifier">takePayload</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="mpsc_queue.html#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#takePayload%2Cptr.MpscNode%5BT%5D"><span class="Identifier">takePayload</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">node</span><span class="Other">:</span> <span class="Keyword">ptr</span> <a href="#MpscNode"><span class="Identifier">MpscNode</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span> {.<span class="Identifier">inline</span>.}</pre></dt>
   <dd>
-    
+
     Move the payload out before releasing the raw shared node.
-    
+
+  </dd>
+</div>
+
+</div>
+<div id="tryTake-procs-all">
+  <div id="tryTake,MpscQueue[T],T">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tryTake%2CMpscQueue%5BT%5D%2CT"><span class="Identifier">tryTake</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">q</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="#MpscQueue"><span class="Identifier">MpscQueue</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Keyword">var</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span>.}</pre></dt>
+  <dd>
+
+    Consume a payload from a queue of allocNode messages. The queue frees the storage. The next producer touches only the link, so its reservation cannot hold up an older, fully published message.
+
   </dd>
 </div>
 
@@ -338,10 +371,10 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 04:25:04 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:54:40 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

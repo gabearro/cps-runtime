@@ -8,19 +8,19 @@ nim	WatchChannel	cps/concurrency/broadcast.html#WatchChannel	type WatchChannel		
 nim	newBroadcast	cps/concurrency/broadcast.html#newBroadcast,int	proc newBroadcast[T](capacity: int = 16): BroadcastChannel[T]		130
 nim	subscribe	cps/concurrency/broadcast.html#subscribe,BroadcastChannel[T]	proc subscribe[T](ch: BroadcastChannel[T]): BroadcastReceiver[T]		140
 nim	unsubscribe	cps/concurrency/broadcast.html#unsubscribe,BroadcastChannel[T],BroadcastReceiver[T]	proc unsubscribe[T](ch: BroadcastChannel[T]; rx: BroadcastReceiver[T])		185
-nim	send	cps/concurrency/broadcast.html#send,BroadcastChannel[T],T	proc send[T](ch: BroadcastChannel[T]; value: T)		277
-nim	recv	cps/concurrency/broadcast.html#recv,BroadcastReceiver[T]	proc recv[T](rx: BroadcastReceiver[T]): CpsFuture[T]		296
-nim	tryRecv	cps/concurrency/broadcast.html#tryRecv,BroadcastReceiver[T]	proc tryRecv[T](rx: BroadcastReceiver[T]): Option[T]		320
-nim	len	cps/concurrency/broadcast.html#len,BroadcastReceiver[T]	proc len[T](rx: BroadcastReceiver[T]): int		328
-nim	close	cps/concurrency/broadcast.html#close,BroadcastChannel[T]	proc close[T](ch: BroadcastChannel[T])		333
-nim	newWatch	cps/concurrency/broadcast.html#newWatch,T	proc newWatch[T](initial: T): WatchChannel[T]		364
-nim	subscribe	cps/concurrency/broadcast.html#subscribe,WatchChannel[T]	proc subscribe[T](ch: WatchChannel[T]): WatchReceiver[T]		376
-nim	send	cps/concurrency/broadcast.html#send,WatchChannel[T],T	proc send[T](ch: WatchChannel[T]; value: T)		391
-nim	borrow	cps/concurrency/broadcast.html#borrow,WatchReceiver[T]	proc borrow[T](rx: WatchReceiver[T]): T		407
-nim	hasChanged	cps/concurrency/broadcast.html#hasChanged,WatchReceiver[T]	proc hasChanged[T](rx: WatchReceiver[T]): bool		414
-nim	recv	cps/concurrency/broadcast.html#recv,WatchReceiver[T]	proc recv[T](rx: WatchReceiver[T]): CpsFuture[T]		421
-nim	close	cps/concurrency/broadcast.html#close,WatchChannel[T]	proc close[T](ch: WatchChannel[T])		448
+nim	send	cps/concurrency/broadcast.html#send,BroadcastChannel[T],T	proc send[T](ch: BroadcastChannel[T]; value: T)		279
+nim	recv	cps/concurrency/broadcast.html#recv,BroadcastReceiver[T]	proc recv[T](rx: BroadcastReceiver[T]): CpsFuture[T]		298
+nim	tryRecv	cps/concurrency/broadcast.html#tryRecv,BroadcastReceiver[T]	proc tryRecv[T](rx: BroadcastReceiver[T]): Option[T]		322
+nim	len	cps/concurrency/broadcast.html#len,BroadcastReceiver[T]	proc len[T](rx: BroadcastReceiver[T]): int		330
+nim	close	cps/concurrency/broadcast.html#close,BroadcastChannel[T]	proc close[T](ch: BroadcastChannel[T])		335
+nim	newWatch	cps/concurrency/broadcast.html#newWatch,T	proc newWatch[T](initial: T): WatchChannel[T]		366
+nim	subscribe	cps/concurrency/broadcast.html#subscribe,WatchChannel[T]	proc subscribe[T](ch: WatchChannel[T]): WatchReceiver[T]		378
+nim	send	cps/concurrency/broadcast.html#send,WatchChannel[T],T	proc send[T](ch: WatchChannel[T]; value: T)		393
+nim	borrow	cps/concurrency/broadcast.html#borrow,WatchReceiver[T]	proc borrow[T](rx: WatchReceiver[T]): T		409
+nim	hasChanged	cps/concurrency/broadcast.html#hasChanged,WatchReceiver[T]	proc hasChanged[T](rx: WatchReceiver[T]): bool		416
+nim	recv	cps/concurrency/broadcast.html#recv,WatchReceiver[T]	proc recv[T](rx: WatchReceiver[T]): CpsFuture[T]		423
+nim	close	cps/concurrency/broadcast.html#close,WatchChannel[T]	proc close[T](ch: WatchChannel[T])		450
 nimgrp	subscribe	cps/concurrency/broadcast.html#subscribe-procs-all	proc		140
-nimgrp	close	cps/concurrency/broadcast.html#close-procs-all	proc		333
-nimgrp	recv	cps/concurrency/broadcast.html#recv-procs-all	proc		296
-nimgrp	send	cps/concurrency/broadcast.html#send-procs-all	proc		277
+nimgrp	close	cps/concurrency/broadcast.html#close-procs-all	proc		335
+nimgrp	recv	cps/concurrency/broadcast.html#recv-procs-all	proc		298
+nimgrp	send	cps/concurrency/broadcast.html#send-procs-all	proc		279

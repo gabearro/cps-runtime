@@ -1,22 +1,26 @@
 nimTitle	socket_stream	cps/private/socket_stream.html	module cps/private/socket_stream		0
-nim	SocketStream	cps/private/socket_stream.html#SocketStream	type SocketStream		23
-nim	ReadDriver	cps/private/socket_stream.html#ReadDriver	type ReadDriver		32
-nim	SignalReadDriver	cps/private/socket_stream.html#SignalReadDriver	type SignalReadDriver		33
-nim	ScopedReadDriver	cps/private/socket_stream.html#ScopedReadDriver	object ScopedReadDriver		34
-nim	isWriting	cps/private/socket_stream.html#isWriting,SocketStream	proc isWriting(s: SocketStream): bool		70
-nim	readIntoStream	cps/private/socket_stream.html#readIntoStream,AsyncStream,pointer,int	proc readIntoStream(stream: AsyncStream; buf: pointer; size: int): int		184
-nim	waitSocketReadable	cps/private/socket_stream.html#waitSocketReadable,SocketStream,int	proc waitSocketReadable(s: SocketStream; timeoutMs: int): CpsVoidFuture		259
-nim	socketReadableFrame	cps/private/socket_stream.html#socketReadableFrame,SocketStream,int,ReadDriver	proc socketReadableFrame(s: SocketStream; timeoutMs: int; drive: ReadDriver = nil): OwnedFrameWait[\n    ReadInterest[ReadDriver]]		539
-nim	socketReadableSignal	cps/private/socket_stream.html#socketReadableSignal,SocketStream,int,SignalReadDriver	proc socketReadableSignal(s: SocketStream; timeoutMs: int; drive: SignalReadDriver): OwnedFrameWait[\n    ReadInterest[SignalReadDriver]]		545
-nim	scopedReadDriver	cps/private/socket_stream.html#scopedReadDriver.t,untyped	template scopedReadDriver(step: untyped): ScopedReadDriver		555
-nim	socketReadableScoped	cps/private/socket_stream.html#socketReadableScoped,SocketStream,int,ScopedReadDriver	proc socketReadableScoped(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[\n    ReadInterest[ScopedReadDriver]]		568
-nim	finishConnect	cps/private/socket_stream.html#finishConnect,SocketHandle,bool	proc finishConnect(fd: SocketHandle; interrupted: bool): OSErrorCode		575
-nim	retryAccept	cps/private/socket_stream.html#retryAccept,OSErrorCode	proc retryAccept(err: OSErrorCode): bool		592
-nim	acceptSocket	cps/private/socket_stream.html#acceptSocket,SocketHandle	proc acceptSocket(fd: SocketHandle): SocketHandle		599
-nim	prepareSocket	cps/private/socket_stream.html#prepareSocket,SocketHandle	proc prepareSocket(fd: SocketHandle)		610
-nim	socketWriteHandle	cps/private/socket_stream.html#socketWriteHandle,SocketStream	proc socketWriteHandle(s: SocketStream): SocketHandle		618
-nim	waitWritable	cps/private/socket_stream.html#waitWritable,SocketStream,CpsVoidFuture,proc)	proc waitWritable(s: SocketStream; fut: CpsVoidFuture; resume: proc () {.closure.})		649
-nim	startSocketWritev	cps/private/socket_stream.html#startSocketWritev,SocketStream,string,pointer,int,CpsVoidFuture	proc startSocketWritev(s: SocketStream; first: string; second: pointer; size: int;\n                  pending: var CpsVoidFuture)		810
-nim	startPackedWrite	cps/private/socket_stream.html#startPackedWrite,SocketStream,pointer,int,int,CpsVoidFuture	proc startPackedWrite(s: SocketStream; data: pointer; size, split: int;\n                 pending: var CpsVoidFuture)		835
-nim	initSocketIo	cps/private/socket_stream.html#initSocketIo,SocketStream,SocketHandle	proc initSocketIo(s: SocketStream; fd: SocketHandle)		854
-nim	closeSocketIo	cps/private/socket_stream.html#closeSocketIo,SocketStream	proc closeSocketIo(s: SocketStream)		866
+nim	SocketStream	cps/private/socket_stream.html#SocketStream	type SocketStream		28
+nim	ReadDriver	cps/private/socket_stream.html#ReadDriver	type ReadDriver		43
+nim	SignalReadDriver	cps/private/socket_stream.html#SignalReadDriver	type SignalReadDriver		44
+nim	ScopedReadDriver	cps/private/socket_stream.html#ScopedReadDriver	object ScopedReadDriver		45
+nim	isWriting	cps/private/socket_stream.html#isWriting,SocketStream	proc isWriting(s: SocketStream): bool		90
+nim	readIntoStream	cps/private/socket_stream.html#readIntoStream,AsyncStream,pointer,int	proc readIntoStream(stream: AsyncStream; buf: pointer; size: int): int		196
+nim	waitSocketReadable	cps/private/socket_stream.html#waitSocketReadable,SocketStream,int	proc waitSocketReadable(s: SocketStream; timeoutMs: int): CpsVoidFuture		271
+nim	resumeLeasedBoundary	cps/private/socket_stream.html#resumeLeasedBoundary,SocketStream,LeaseRepair	proc resumeLeasedBoundary(s: SocketStream; repair: LeaseRepair): bool		629
+nim	canReturnLease	cps/private/socket_stream.html#canReturnLease,SocketStream	proc canReturnLease(s: SocketStream): bool		633
+nim	socketReadableFrame	cps/private/socket_stream.html#socketReadableFrame,SocketStream,int,ReadDriver	proc socketReadableFrame(s: SocketStream; timeoutMs: int; drive: ReadDriver = nil): OwnedFrameWait[\n    ReadInterest[ReadDriver]]		682
+nim	socketReadableSignal	cps/private/socket_stream.html#socketReadableSignal,SocketStream,int,SignalReadDriver	proc socketReadableSignal(s: SocketStream; timeoutMs: int; drive: SignalReadDriver): OwnedFrameWait[\n    ReadInterest[SignalReadDriver]]		688
+nim	scopedReadDriver	cps/private/socket_stream.html#scopedReadDriver.t,untyped	template scopedReadDriver(step: untyped): ScopedReadDriver		698
+nim	socketReadableScoped	cps/private/socket_stream.html#socketReadableScoped,SocketStream,int,ScopedReadDriver	proc socketReadableScoped(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[\n    ReadInterest[ScopedReadDriver]]		711
+nim	socketReadableBoundary	cps/private/socket_stream.html#socketReadableBoundary,SocketStream,int,ScopedReadDriver	proc socketReadableBoundary(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[\n    ReadInterest[BoundaryReadDriver]]		718
+nim	finishConnect	cps/private/socket_stream.html#finishConnect,SocketHandle,bool	proc finishConnect(fd: SocketHandle; interrupted: bool): OSErrorCode		726
+nim	retryAccept	cps/private/socket_stream.html#retryAccept,OSErrorCode	proc retryAccept(err: OSErrorCode): bool		743
+nim	acceptSocket	cps/private/socket_stream.html#acceptSocket,SocketHandle	proc acceptSocket(fd: SocketHandle): SocketHandle		750
+nim	prepareSocket	cps/private/socket_stream.html#prepareSocket,SocketHandle	proc prepareSocket(fd: SocketHandle)		761
+nim	socketWriteHandle	cps/private/socket_stream.html#socketWriteHandle,SocketStream	proc socketWriteHandle(s: SocketStream): SocketHandle		778
+nim	waitWritable	cps/private/socket_stream.html#waitWritable,SocketStream,CpsVoidFuture,proc)	proc waitWritable(s: SocketStream; fut: CpsVoidFuture; resume: proc () {.closure.})		809
+nim	writeStreamOwned	cps/private/socket_stream.html#writeStreamOwned,AsyncStream,sinkstring	proc writeStreamOwned(stream: AsyncStream; data: sink string): CpsVoidFuture		966
+nim	startSocketWritev	cps/private/socket_stream.html#startSocketWritev,SocketStream,string,pointer,int,CpsVoidFuture	proc startSocketWritev(s: SocketStream; first: string; second: pointer; size: int;\n                  pending: var CpsVoidFuture)		999
+nim	startPackedWrite	cps/private/socket_stream.html#startPackedWrite,SocketStream,pointer,int,int,CpsVoidFuture	proc startPackedWrite(s: SocketStream; data: pointer; size, split: int;\n                 pending: var CpsVoidFuture)		1024
+nim	initSocketIo	cps/private/socket_stream.html#initSocketIo,SocketStream,SocketHandle	proc initSocketIo(s: SocketStream; fd: SocketHandle)		1043
+nim	closeSocketIo	cps/private/socket_stream.html#closeSocketIo,SocketStream	proc closeSocketIo(s: SocketStream)		1055

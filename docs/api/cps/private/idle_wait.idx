@@ -1,0 +1,9 @@
+nimTitle	idle_wait	cps/private/idle_wait.html	module cps/private/idle_wait		0
+nim	UseLocalWait	cps/private/idle_wait.html#UseLocalWait	const UseLocalWait		12
+nim	newHintQueue	cps/private/idle_wait.html#newHintQueue	proc newHintQueue(): cint		14
+nim	watchInput	cps/private/idle_wait.html#watchInput,cint,SocketHandle,uint64,bool	proc watchInput(queue: cint; fd: SocketHandle; key: uint64; renew: bool): bool		19
+nim	forgetInput	cps/private/idle_wait.html#forgetInput,cint,SocketHandle	proc forgetInput(queue: cint; fd: SocketHandle)		27
+nim	nextHint	cps/private/idle_wait.html#nextHint,cint,uint64	proc nextHint(queue: cint; key: var uint64): bool		33
+nim	PeerWait	cps/private/idle_wait.html#PeerWait	type PeerWait		40
+nim	publishSelected	cps/private/idle_wait.html#publishSelected,PeerWait,uint64,int,bool	proc publishSelected(p: PeerWait; batch: uint64; outstanding: int; executing: bool)		50
+nim	waitForPeer	cps/private/idle_wait.html#waitForPeer,PeerWait,cint,int64	proc waitForPeer(p: PeerWait; local: cint; timeoutNs: int64): int		60

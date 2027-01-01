@@ -8,7 +8,6 @@ import std/[cpuinfo, atomics, sysatomics]
 import ../private/mpmc_ring
 import ../private/atomic_parker
 import ../private/worker_caches
-import ../private/cross_thread_closure
 when defined(linux):
   import ../private/platform
 
@@ -21,7 +20,9 @@ type
     ## Header embedded at offset zero in jobs submitted with ``submitRawJob``.
     run*: RawPoolTaskProc
   PoolState = object
-    tasks: MpmcRingQueue[OwnedClosureTask]
+    # Only the job pointer crosses the ring. Its runner and any borrowed
+    # captures stay in the original job until that job is retired.
+    tasks: MpmcRingQueue[ptr RawPoolJobHeader]
     parker: AtomicParker
     shutdown: Atomic[bool]
     parkedCount: Atomic[int]
@@ -36,14 +37,12 @@ type
     state: ptr PoolState
     dead: bool
 
-proc rawPoolTaskMarker() {.nimcall, gcsafe.} = discard
-
-proc runPoolTask(task: var OwnedClosureTask) {.inline.} =
-  assert task.fn == cast[pointer](rawPoolTaskMarker),
-    "blocking pool received a managed closure task"
-  let job = cast[ptr RawPoolJobHeader](task.env)
-  task = default(OwnedClosureTask)
-  job.run(cast[pointer](job))
+proc runPoolTask(job: sink ptr RawPoolJobHeader) {.inline.} =
+  # The runner can free its job before returning.
+  try:
+    job.run(cast[pointer](job))
+  except CatchableError:
+    discard
 
 proc workerMain(arg: WorkerArg) {.thread.} =
   beginWorkerCaches()
@@ -52,12 +51,9 @@ proc workerMain(arg: WorkerArg) {.thread.} =
     arg.setup(arg.setupCtx)
   let s = arg.state
   while true:
-    var task: OwnedClosureTask
-    if s.tasks.tryDequeue(task):
-      try:
-        runPoolTask(task)
-      except CatchableError:
-        discard
+    var job: ptr RawPoolJobHeader
+    if s.tasks.tryDequeue(job):
+      runPoolTask(move(job))
       continue
 
     # No work available — park until signalled
@@ -66,12 +62,9 @@ proc workerMain(arg: WorkerArg) {.thread.} =
     let observedEpoch = s.parker.prepareWait()
     discard s.parkedCount.fetchAdd(1, moAcquireRelease)
     # Re-check after marking parked so producers see parkedCount > 0
-    if s.tasks.tryDequeue(task):
+    if s.tasks.tryDequeue(job):
       discard s.parkedCount.fetchSub(1, moAcquireRelease)
-      try:
-        runPoolTask(task)
-      except CatchableError:
-        discard
+      runPoolTask(move(job))
       continue
     if s.shutdown.load(moAcquire):
       discard s.parkedCount.fetchSub(1, moAcquireRelease)
@@ -114,11 +107,9 @@ proc newThreadPool*(numThreads: int = 0,
 proc enqueueRawJob(pool: ThreadPool, job: pointer, waitForSpace: static bool): bool =
   if job == nil or pool == nil or pool.state == nil or pool.state.shutdown.load(moAcquire):
     return false
-  let header = cast[ptr RawPoolJobHeader](job)
+  var header = cast[ptr RawPoolJobHeader](job)
   assert header.run != nil, "raw blocking-pool job has no runner"
-  var task = OwnedClosureTask(
-    fn: cast[pointer](rawPoolTaskMarker), env: job)
-  while not pool.state.tasks.tryEnqueue(task):
+  while not pool.state.tasks.tryEnqueueMove(header):
     if not waitForSpace or pool.state.shutdown.load(moAcquire):
       return false
     cpuRelax()

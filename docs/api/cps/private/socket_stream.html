@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/private/socket_stream</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -62,7 +71,9 @@
 <li><a class="reference" href="#ScopedReadDriver" title="ScopedReadDriver = object">ScopedReadDriver</a></li>
 <li><a class="reference" href="#SignalReadDriver" title="SignalReadDriver = proc (signal: FrameSignal): bool {.closure.}">SignalReadDriver</a></li>
 <li><a class="reference" href="#SocketStream" title="SocketStream = ref object of AsyncStream
-  fd*: SocketHandle">SocketStream</a></li>
+  fd*: SocketHandle
+  when true:
+    idleTicket*: IdleTicket">SocketStream</a></li>
 
     </ul>
   </details>
@@ -73,6 +84,10 @@
     <ul class="simple simple-toc-section">
       <ul class="simple nested-toc-section">acceptSocket
   <li><a class="reference" href="#acceptSocket%2CSocketHandle" title="acceptSocket(fd: SocketHandle): SocketHandle">acceptSocket(fd: SocketHandle): SocketHandle</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">canReturnLease
+  <li><a class="reference" href="#canReturnLease%2CSocketStream" title="canReturnLease(s: SocketStream): bool">canReturnLease(s: SocketStream): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">closeSocketIo
@@ -99,8 +114,18 @@
   <li><a class="reference" href="#readIntoStream%2CAsyncStream%2Cpointer%2Cint" title="readIntoStream(stream: AsyncStream; buf: pointer; size: int): int">readIntoStream(stream: AsyncStream; buf: pointer; size: int): int</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">resumeLeasedBoundary
+  <li><a class="reference" href="#resumeLeasedBoundary%2CSocketStream%2CLeaseRepair" title="resumeLeasedBoundary(s: SocketStream; repair: LeaseRepair): bool">resumeLeasedBoundary(s: SocketStream; repair: LeaseRepair): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">retryAccept
   <li><a class="reference" href="#retryAccept%2COSErrorCode" title="retryAccept(err: OSErrorCode): bool">retryAccept(err: OSErrorCode): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">socketReadableBoundary
+  <li><a class="reference" href="#socketReadableBoundary%2CSocketStream%2Cint%2CScopedReadDriver" title="socketReadableBoundary(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[
+    ReadInterest[BoundaryReadDriver]]">socketReadableBoundary(s: SocketStream; timeoutMs: int; drive: ScopedReadDriver): OwnedFrameWait[
+    ReadInterest[BoundaryReadDriver]]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">socketReadableFrame
@@ -145,6 +170,10 @@
   <li><a class="reference" href="#waitWritable%2CSocketStream%2CCpsVoidFuture%2Cproc%29" title="waitWritable(s: SocketStream; fut: CpsVoidFuture; resume: proc () {.closure.})">waitWritable(s: SocketStream; fut: CpsVoidFuture; resume: proc () {.closure.})</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">writeStreamOwned
+  <li><a class="reference" href="#writeStreamOwned%2CAsyncStream%2Csinkstring" title="writeStreamOwned(stream: AsyncStream; data: sink string): CpsVoidFuture">writeStreamOwned(stream: AsyncStream; data: sink string): CpsVoidFuture</a></li>
+
+</ul>
 
     </ul>
   </details>
@@ -176,14 +205,14 @@
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="frame_wait.html">frame_wait</a>, <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../io/streams.html">../io/streams</a>, <a class="reference external" href="../io/timeouts.html">../io/timeouts</a>, <a class="reference external" href="platform.html">platform</a>
+    <a class="reference external" href="frame_wait.html">frame_wait</a>, <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="idle_slots.html">idle_slots</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../io/streams.html">../io/streams</a>, <a class="reference external" href="../io/timeouts.html">../io/timeouts</a>, <a class="reference external" href="../io/private/read_result.html">../io/private/read_result</a>, <a class="reference external" href="platform.html">platform</a>
   </dl>
 </div>
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="ReadDriver">
-  <dt><pre><a href="socket_stream.html#ReadDriver"><span class="Identifier">ReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">done</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dt><pre><a href="#ReadDriver"><span class="Identifier">ReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">done</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}</pre></dt>
   <dd>
 
 
@@ -191,7 +220,7 @@
   </dd>
 </div>
 <div id="ScopedReadDriver">
-  <dt><pre><a href="socket_stream.html#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">object</span></pre></dt>
   <dd>
 
 
@@ -199,7 +228,7 @@
   </dd>
 </div>
 <div id="SignalReadDriver">
-  <dt><pre><a href="socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">signal</span><span class="Other">:</span> <a href="frame_wait.html#FrameSignal"><span class="Identifier">FrameSignal</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dt><pre><a href="#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">signal</span><span class="Other">:</span> <a href="frame_wait.html#FrameSignal"><span class="Identifier">FrameSignal</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span>.}</pre></dt>
   <dd>
 
 
@@ -207,8 +236,10 @@
   </dd>
 </div>
 <div id="SocketStream">
-  <dt><pre><a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../io/streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a>
-  <span class="Identifier">fd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span></pre></dt>
+  <dt><pre><a href="#SocketStream"><span class="Identifier">SocketStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../io/streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a>
+  <span class="Identifier">fd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span>
+  <span class="Keyword">when</span> <span class="Identifier">true</span><span class="Other">:</span>
+    <span class="Identifier">idleTicket</span><span class="Operator">*</span><span class="Other">:</span> <a href="idle_slots.html#IdleTicket"><span class="Identifier">IdleTicket</span></a></pre></dt>
   <dd>
 
 
@@ -233,10 +264,22 @@
 </div>
 
 </div>
+<div id="canReturnLease-procs-all">
+  <div id="canReturnLease,SocketStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#canReturnLease%2CSocketStream"><span class="Identifier">canReturnLease</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    A pending read or write retains exclusive access to this view.
+
+  </dd>
+</div>
+
+</div>
 <div id="closeSocketIo-procs-all">
   <div id="closeSocketIo,SocketStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#closeSocketIo%2CSocketStream"><span class="Identifier">closeSocketIo</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                                      <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#closeSocketIo%2CSocketStream"><span class="Identifier">closeSocketIo</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
+    <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Remove both registrations before the caller closes the underlying socket. Detach waiters before failing them because their callbacks can run inline.
@@ -259,7 +302,7 @@
 </div>
 <div id="initSocketIo-procs-all">
   <div id="initSocketIo,SocketStream,SocketHandle">
-  <dt><pre><span class="Keyword">proc</span> <a href="#initSocketIo%2CSocketStream%2CSocketHandle"><span class="Identifier">initSocketIo</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#initSocketIo%2CSocketStream%2CSocketHandle"><span class="Identifier">initSocketIo</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -271,7 +314,7 @@
 </div>
 <div id="isWriting-procs-all">
   <div id="isWriting,SocketStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isWriting%2CSocketStream"><span class="Identifier">isWriting</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isWriting%2CSocketStream"><span class="Identifier">isWriting</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
                                         <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -305,6 +348,18 @@
 </div>
 
 </div>
+<div id="resumeLeasedBoundary-procs-all">
+  <div id="resumeLeasedBoundary,SocketStream,LeaseRepair">
+  <dt><pre><span class="Keyword">proc</span> <a href="#resumeLeasedBoundary%2CSocketStream%2CLeaseRepair"><span class="Identifier">resumeLeasedBoundary</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">repair</span><span class="Other">:</span> <a href="idle_slots.html#LeaseRepair"><span class="Identifier">LeaseRepair</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Only the original reactor may restore its consumed read or alarm.
+
+  </dd>
+</div>
+
+</div>
 <div id="retryAccept-procs-all">
   <div id="retryAccept,OSErrorCode">
   <dt><pre><span class="Keyword">proc</span> <a href="#retryAccept%2COSErrorCode"><span class="Identifier">retryAccept</span></a><span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">OSErrorCode</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -317,11 +372,24 @@
 </div>
 
 </div>
+<div id="socketReadableBoundary-procs-all">
+  <div id="socketReadableBoundary,SocketStream,int,ScopedReadDriver">
+  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableBoundary%2CSocketStream%2Cint%2CScopedReadDriver"><span class="Identifier">socketReadableBoundary</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                            <span class="Identifier">drive</span><span class="Other">:</span> <a href="#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
+    <span class="Identifier">ReadInterest</span><span class="Other">[</span><span class="Identifier">BoundaryReadDriver</span><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Like socketReadableScoped, but a separately enrolled TCP socket can move to an equivalent handler while this frame is parked. Both the initial wait and every successful renewal must be message boundaries.
+
+  </dd>
+</div>
+
+</div>
 <div id="socketReadableFrame-procs-all">
   <div id="socketReadableFrame,SocketStream,int,ReadDriver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableFrame%2CSocketStream%2Cint%2CReadDriver"><span class="Identifier">socketReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                         <span class="Identifier">drive</span><span class="Other">:</span> <a href="socket_stream.html#ReadDriver"><span class="Identifier">ReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
-    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="socket_stream.html#ReadDriver"><span class="Identifier">ReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableFrame%2CSocketStream%2Cint%2CReadDriver"><span class="Identifier">socketReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                         <span class="Identifier">drive</span><span class="Other">:</span> <a href="#ReadDriver"><span class="Identifier">ReadDriver</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
+    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="#ReadDriver"><span class="Identifier">ReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Arm on await. Nothing is registered until the frame is available.
@@ -332,9 +400,9 @@
 </div>
 <div id="socketReadableScoped-procs-all">
   <div id="socketReadableScoped,SocketStream,int,ScopedReadDriver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableScoped%2CSocketStream%2Cint%2CScopedReadDriver"><span class="Identifier">socketReadableScoped</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                          <span class="Identifier">drive</span><span class="Other">:</span> <a href="socket_stream.html#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
-    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="socket_stream.html#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableScoped%2CSocketStream%2Cint%2CScopedReadDriver"><span class="Identifier">socketReadableScoped</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                          <span class="Identifier">drive</span><span class="Other">:</span> <a href="#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
+    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Arm a read with the driver produced by scopedReadDriver. Each successful synchronous turn requests a new wait with its own deadline.
@@ -345,9 +413,9 @@
 </div>
 <div id="socketReadableSignal-procs-all">
   <div id="socketReadableSignal,SocketStream,int,SignalReadDriver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableSignal%2CSocketStream%2Cint%2CSignalReadDriver"><span class="Identifier">socketReadableSignal</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                          <span class="Identifier">drive</span><span class="Other">:</span> <a href="socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
-    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#socketReadableSignal%2CSocketStream%2Cint%2CSignalReadDriver"><span class="Identifier">socketReadableSignal</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                          <span class="Identifier">drive</span><span class="Other">:</span> <a href="#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <a href="frame_wait.html#OwnedFrameWait"><span class="Identifier">OwnedFrameWait</span></a><span class="Other">[</span>
+    <span class="Identifier">ReadInterest</span><span class="Other">[</span><a href="#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">]</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Wait for input and pass the completion signal of the suspended frame to the driver on each delivery. A false result resumes the frame.
@@ -358,7 +426,7 @@
 </div>
 <div id="socketWriteHandle-procs-all">
   <div id="socketWriteHandle,SocketStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socketWriteHandle%2CSocketStream"><span class="Identifier">socketWriteHandle</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#socketWriteHandle%2CSocketStream"><span class="Identifier">socketWriteHandle</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -370,9 +438,9 @@
 </div>
 <div id="startPackedWrite-procs-all">
   <div id="startPackedWrite,SocketStream,pointer,int,int,CpsVoidFuture">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startPackedWrite%2CSocketStream%2Cpointer%2Cint%2Cint%2CCpsVoidFuture"><span class="Identifier">startPackedWrite</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span> <span class="Identifier">size</span><span class="Other">,</span> <span class="Identifier">split</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
-                      <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startPackedWrite%2CSocketStream%2Cpointer%2Cint%2Cint%2CCpsVoidFuture"><span class="Identifier">startPackedWrite</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span> <span class="Identifier">size</span><span class="Other">,</span> <span class="Identifier">split</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                      <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span>
+    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -384,10 +452,10 @@
 </div>
 <div id="startSocketWritev-procs-all">
   <div id="startSocketWritev,SocketStream,string,pointer,int,CpsVoidFuture">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startSocketWritev%2CSocketStream%2Cstring%2Cpointer%2Cint%2CCpsVoidFuture"><span class="Identifier">startSocketWritev</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span>
-                       <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startSocketWritev%2CSocketStream%2Cstring%2Cpointer%2Cint%2CCpsVoidFuture"><span class="Identifier">startSocketWritev</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span>
+                       <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Poll into an empty operation slot. Keep application-supplied overrides and allocate a write owner only if the socket requires a continuation.
@@ -398,9 +466,9 @@
 </div>
 <div id="waitSocketReadable-procs-all">
   <div id="waitSocketReadable,SocketStream,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#waitSocketReadable%2CSocketStream%2Cint"><span class="Identifier">waitSocketReadable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitSocketReadable%2CSocketStream%2Cint"><span class="Identifier">waitSocketReadable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Preserve custom stream hooks and registrations proxied to another loop.
@@ -411,12 +479,26 @@
 </div>
 <div id="waitWritable-procs-all">
   <div id="waitWritable,SocketStream,CpsVoidFuture,proc)">
-  <dt><pre><span class="Keyword">proc</span> <a href="#waitWritable%2CSocketStream%2CCpsVoidFuture%2Cproc%29"><span class="Identifier">waitWritable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">fut</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span>
-                  <span class="Identifier">resume</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitWritable%2CSocketStream%2CCpsVoidFuture%2Cproc%29"><span class="Identifier">waitWritable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SocketStream"><span class="Identifier">SocketStream</span></a><span class="Other">;</span> <span class="Identifier">fut</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">;</span>
+                  <span class="Identifier">resume</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span>
+    <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
-    Wait for one writable notification on the stream's event loop.
+    Wait for one writable notification on the stream's event loop. Only the current writer may renew its own interest.
+
+  </dd>
+</div>
+
+</div>
+<div id="writeStreamOwned-procs-all">
+  <div id="writeStreamOwned,AsyncStream,sinkstring">
+  <dt><pre><span class="Keyword">proc</span> <a href="#writeStreamOwned%2CAsyncStream%2Csinkstring"><span class="Identifier">writeStreamOwned</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="../io/streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">sink</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Flush detached storage. A built-in socket can retain the original allocation across backpressure. Custom hooks still see ordinary write.
 
   </dd>
 </div>
@@ -430,7 +512,7 @@
   <dl class="item">
     <div id="scopedReadDriver-templates-all">
   <div id="scopedReadDriver.t,untyped">
-  <dt><pre><span class="Keyword">template</span> <a href="#scopedReadDriver.t%2Cuntyped"><span class="Identifier">scopedReadDriver</span></a><span class="Other">(</span><span class="Identifier">step</span><span class="Other">:</span> <span class="Identifier">untyped</span><span class="Other">)</span><span class="Other">:</span> <a href="socket_stream.html#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a></pre></dt>
+  <dt><pre><span class="Keyword">template</span> <a href="#scopedReadDriver.t%2Cuntyped"><span class="Identifier">scopedReadDriver</span></a><span class="Other">(</span><span class="Identifier">step</span><span class="Other">:</span> <span class="Identifier">untyped</span><span class="Other">)</span><span class="Other">:</span> <a href="#ScopedReadDriver"><span class="Identifier">ScopedReadDriver</span></a></pre></dt>
   <dd>
 
     The synchronous step receives the ordinary signal and a local completion check. The latter must stay inside this invocation. The task remains owned by the suspended frame. A promoted task uses the same full completion check as an ordinary driver.
@@ -455,7 +537,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 18:13:40 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:54:52 UTC</small>
       </div>
     </div>
   </div>

@@ -22,14 +22,39 @@ BitTorrent live in their own packages.
 
 ## Requirements
 
-- Nim 2.0 or newer
+- Nim 2.4.4 or newer
 - macOS or Linux
 
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-runtime@2.1.7
+nimble install https://github.com/gabearro/cps-runtime@3.0.0
 ```
+
+### Upgrading from 2.x
+
+Ordinary calls such as `fut.complete(payload)` still work. A final use can
+transfer the value into the future. Use `move(payload)` to give up the
+value explicitly. If a copyable argument is used again, Nim keeps it
+available to the caller.
+
+If you store a completion procedure in a variable or a callback table,
+include `sink` in the procedure type. For example, a string publisher is
+now declared as follows.
+
+```nim
+import cps
+
+let publish: proc(fut: CpsFuture[string], val: sink string) {.nimcall.} =
+  complete[string]
+let message = newCpsFuture[string]()
+publish(message, "ready")
+doAssert message.read() == "ready"
+```
+
+See [value ownership](docs/development.md#value-ownership) for the affected
+procedure types, move-only payloads and cross-thread restrictions. Use
+matching 3.x releases of CPS TLS, QUIC and HTTP in the same dependency tree.
 
 ## Hello async
 

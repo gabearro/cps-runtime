@@ -91,6 +91,11 @@ type
     key, version: uint64
     fd: SocketHandle
 
+# Only one local view can own a grant. Status checks borrow the token,
+# while installation and release consume it. The lane still validates
+# every key and version independently of this compile-time restriction.
+proc `=copy`(dest: var LeaseToken, source: LeaseToken) {.error.}
+
 proc unlockLane(lane: ptr Lane) {.inline.} =
   release(lane.lock)
   when CanWaitForPeers:
@@ -461,14 +466,16 @@ proc retire*(ticket: var IdleTicket, graceful = false): RetireDisposition =
   ## Withdraw an enrollment. A live lease must keep the original file
   ## open until both selectors have released their interests.
   ## The first close request fixes whether the final worker must drain.
-  let t = ticket
-  if t == nil: return normalRetire
-  let ep = t.endpoint
-  let lane = ep.lane
+  if ticket == nil: return normalRetire
+  let lane = ticket.endpoint.lane
   withLane lane:
+    # Deferred retirement still needs the ticket for ownerUnregistered.
+    # Borrow it under the lane lock until the disposition is final.
+    let t {.cursor.} = ticket
     let slot = t.slot
     let state = slot.generation.load(moAcquire)
     when CanWaitForPeers:
+      let ep {.cursor.} = t.endpoint
       if t.watched: forgetInput(lane.queue, slot.fd)
       if ep.leasing():
         let info = addr lane.leases[t.index]
@@ -493,8 +500,8 @@ proc retire*(ticket: var IdleTicket, graceful = false): RetireDisposition =
       result = transferredRetire
       lane.unlinkMoved(slot)
     lane.freeSlot(t.index)
-  ticket = nil
-  ep.clients[t.index] = nil
+  let retired = move(ticket)
+  retired.endpoint.clients[retired.index] = nil
 
 when CanWaitForPeers:
   proc ownerUnregistered*(ticket: var IdleTicket) =
@@ -628,7 +635,7 @@ when CanWaitForPeers:
         info.worker != ep.number or slot.generation.load(moAcquire) != LeaseClaimed or
         slot.taskState == nil or slot.taskState[].load(moAcquire) != FutureStatePending
 
-  proc finish*(ep: IdleEndpoint, token: LeaseToken, closeConnection, graceful: bool) =
+  proc finish*(ep: IdleEndpoint, token: sink LeaseToken, closeConnection, graceful: bool) =
     ## The helper has released all local interests and buffers. Restore
     ## eligibility without requiring the original worker to run first.
     ## A close request keeps its mode until the final selector detaches.

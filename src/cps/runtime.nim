@@ -276,16 +276,17 @@ proc ensureLocalAffinity(fut: CpsVoidFuture, opName: string) {.inline.}
 proc ensureShared*[T](fut: CpsFuture[T])
 ## Promote the future to shared-safe state before it crosses a thread boundary.
 proc ensureShared*(fut: CpsVoidFuture)
-## Complete the future and notify its waiters.
-proc complete*[T](fut: CpsFuture[T], val: T)
+## Complete the future and notify its waiters. A last use transfers the
+## value. The caller can keep using a copyable argument after completion.
+proc complete*[T](fut: CpsFuture[T], val: sink T) {.nodestroy.}
 ## Complete the future and notify its waiters.
 proc complete*(fut: CpsVoidFuture)
 ## Move a worker-owned value into a shared future without foreign RC traffic.
 proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) {.nodestroy.}
 ## Fail the future and notify its waiters.
-proc fail*[T](fut: CpsFuture[T], errArg: sink ref CatchableError)
+proc fail*[T](fut: CpsFuture[T], err: sink ref CatchableError)
 ## Fail the future and notify its waiters.
-proc fail*(fut: CpsVoidFuture, errArg: sink ref CatchableError)
+proc fail*(fut: CpsVoidFuture, err: sink ref CatchableError)
 ## Move a worker-owned error into a shared future without foreign RC traffic.
 proc failTransferred*[T](fut: CpsFuture[T], errArg: sink ref CatchableError)
 ## Move a worker-owned error into a shared void future without foreign RC traffic.
@@ -529,7 +530,7 @@ proc beginDispatcherBorrow(rt: CpsRuntime): DispatcherBorrow {.inline.} =
     return DispatcherBorrow(kind: dbNested,
       activeDepth: dispatcherBorrowDepth)
   if rt.flavor != rfMultiThread or
-      (isSchedulerWorker and currentRuntimeCtx == cast[pointer](rt)):
+      (isSchedulerWorker and currentEventLoopRuntimePtr == cast[pointer](rt)):
     return localDispatcherBorrow()
   if not rt.beginSchedulerBorrow():
     return DispatcherBorrow(kind: dbRejected)
@@ -592,8 +593,7 @@ proc retainRejectedContinuation(c: var Continuation) {.inline.} =
   ## Transfer the caller's existing reference into an inert root without any
   ## refcount operation on the publishing thread. The recorded owner has
   ## stopped, so neither execution nor destruction is valid here.
-  if c != nil:
-    zeroMem(addr c, sizeof(c))
+  wasMoved(c)
 
 proc closeSchedulerBorrows(rt: CpsRuntime) =
   ## Reject new external submissions and wait for admitted publishers.
@@ -782,6 +782,11 @@ proc currentRuntimePointer*(): pointer {.inline.} =
     return fast
   initializeMainRuntimePointer()
 
+proc ownsWorker(rt: CpsRuntime): bool {.inline.} =
+  # Worker numbers are scoped to a pool. Entering a different runtime
+  # changes currentRuntimeCtx while the physical reactor binding stays put.
+  rt != nil and isSchedulerWorker and currentEventLoopRuntimePtr == cast[pointer](rt)
+
 proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
   ## Defer `cbArg` onto the current multithreaded-runtime worker.
   ##
@@ -790,7 +795,7 @@ proc deferCurrentWorker*(cbArg: sink proc() {.closure.}): bool {.inline.} =
   ## worker's bounded pinned inbox. Callers can provide their event-loop
   ## fallback when no multithreaded worker is active.
   let rt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
-  if rt == nil or rt.flavor != rfMultiThread or not isSchedulerWorker or
+  if not rt.ownsWorker() or rt.flavor != rfMultiThread or
       rt.pinnedCallbackDispatcher == nil:
     return false
   {.cast(gcsafe).}:
@@ -834,7 +839,7 @@ proc deliverWorkerCompletion(cb: sink proc() {.closure.}) {.inline.} =
   # custom dispatcher replays a job or retains it and declines the enqueue.
   # Only external dispatchers need a separate one-shot closure.
   let rt {.cursor.} = cast[CpsRuntime](currentRuntimeCtx)
-  if rt == nil or rt.flavor != rfMultiThread or not isSchedulerWorker or
+  if not rt.ownsWorker() or rt.flavor != rfMultiThread or
       rt.pinnedCallbackDispatcher == nil:
     cb()
   elif likely(rt.usesWorkerQueue()):
@@ -853,7 +858,10 @@ proc setLocalFutureDefault*(enabled: bool) {.inline.} =
 
 proc localFutureDefaultEnabled*(): bool {.inline.} =
   ## Return whether new futures use reactor-local storage by default.
-  localFutureDefault
+  # A worker visiting another runtime has no local reactor in that pool.
+  # Keep the requested policy for when it returns to its own runtime.
+  localFutureDefault and (currentEventLoopRuntimePtr == currentRuntimeCtx or
+    currentRuntimeCtx == nil or cast[CpsRuntime](currentRuntimeCtx).flavor != rfMultiThread)
 
 proc enter*(handle: RuntimeHandle): RuntimeGuard =
   ## Enter the referenced runtime and retain the previous thread-local binding.
@@ -1057,25 +1065,25 @@ proc newContinuation*(T: typedesc[Continuation],
 
 proc pass*(c: sink Continuation): Continuation {.inline.} =
   ## Return the continuation as-is for the trampoline to execute next.
-  result = c
+  result = move(c)
 
 proc halt*(c: sink Continuation): Continuation {.inline.} =
   ## Mark the continuation as finished and stop the chain.
   c.state = csFinished
   c.fn = nil
-  result = c
+  result = move(c)
 
 proc suspend*(c: sink Continuation): Continuation {.inline.} =
   ## Suspend the continuation. It will be resumed by an external event.
   c.fn = nil
   c.state = csSuspended
-  result = c
+  result = move(c)
 
 proc fail*(c: sink Continuation, err: ref CatchableError): Continuation {.inline.} =
   ## Set the continuation into an error state.
   c.state = csError
   c.fn = nil
-  result = c
+  result = move(c)
 
 proc isRunning*(c: Continuation): bool {.inline.} =
   ## Return whether the future is currently running.
@@ -1095,7 +1103,7 @@ proc isSuspended*(c: Continuation): bool {.inline.} =
 
 proc initTrampoline*(c: sink Continuation): Trampoline {.inline.} =
   ## Initialize trampoline.
-  Trampoline(current: c)
+  Trampoline(current: move(c))
 
 proc bounce*(t: var Trampoline): bool {.inline.} =
   ## Execute one step. Returns true if there are more steps.
@@ -1104,6 +1112,8 @@ proc bounce*(t: var Trampoline): bool {.inline.} =
   let fn = t.current.fn
   if fn.isNil:
     return false
+  # A caller can retry an explicit trampoline after its step raises.
+  # Keep the old frame until the replacement returns successfully.
   t.current = fn(t.current)
   if t.current.isNil:
     return false
@@ -1111,7 +1121,9 @@ proc bounce*(t: var Trampoline): bool {.inline.} =
 
 proc localRuntimeOwner(targetRt: CpsRuntime): bool {.inline.} =
   targetRt == nil or
-    (isSchedulerWorker and currentRuntimeCtx == cast[pointer](targetRt))
+    (targetRt.flavor != rfMultiThread and
+      isSchedulerWorker and currentRuntimeCtx == cast[pointer](targetRt)) or
+    (isSchedulerWorker and currentEventLoopRuntimePtr == cast[pointer](targetRt))
 
 proc canRunInline(targetRt: CpsRuntime): bool {.inline.} =
   ## Inspect an off-runtime dispatcher only while teardown cannot clear it.
@@ -1137,12 +1149,12 @@ template withOwner(targetRt: CpsRuntime, body: untyped) =
 
 template runBound(c: Continuation, targetRt: CpsRuntime) =
   withOwner(targetRt):
-    result = c
+    result = move(c)
     while not result.isNil:
       let fn = result.fn
       if fn.isNil:
         break
-      result = fn(result)
+      result = fn(move(result))
 
 template runInlineIfLocal*(frame: Continuation, body: untyped) =
   ## Run the first step of a typed poll only when run() would enter it
@@ -1173,7 +1185,7 @@ proc run*(c: sink Continuation): Continuation {.discardable.} =
       targetRt.endDispatcherBorrow(borrow)
   # Compatibility hook for embedders using the original MT dispatcher API.
   if mtDispatcher != nil:
-    mtDispatcher(c)
+    mtDispatcher(move(c))
     return nil
   runBound(c, targetRt)
 
@@ -1295,7 +1307,7 @@ proc isSharedSafe*(fut: CpsVoidFuture): bool {.inline.} =
 proc newCpsFuture*[T](): CpsFuture[T] =
   ## Create a new CPS future.
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       result = CpsFuture[T]()
       result.perfMode = fpLocalFast
       result.localState = FutureStatePending
@@ -1313,7 +1325,7 @@ proc newCpsFuture*[T](): CpsFuture[T] =
 proc newCpsVoidFuture*(): CpsVoidFuture =
   ## Create a new CPS void future.
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       result = CpsVoidFuture()
       result.perfMode = fpLocalFast
       result.localState = FutureStatePending
@@ -1334,8 +1346,7 @@ proc newLocalCpsFuture*[T](): CpsFuture[T] =
     result = newCpsFuture[T]()
   else:
     let rt {.cursor.} = cast[CpsRuntime](currentRuntimePointer())
-    if rt != nil and rt.flavor == rfMultiThread and
-       (not isSchedulerWorker or currentSchedulerPtr == nil):
+    if rt != nil and rt.flavor == rfMultiThread and not rt.ownsWorker():
       return newCpsFuture[T]()
     result = CpsFuture[T]()
     result.perfMode = fpLocalFast
@@ -1349,8 +1360,7 @@ proc newLocalCpsVoidFuture*(): CpsVoidFuture =
     result = newCpsVoidFuture()
   else:
     let rt {.cursor.} = cast[CpsRuntime](currentRuntimePointer())
-    if rt != nil and rt.flavor == rfMultiThread and
-       (not isSchedulerWorker or currentSchedulerPtr == nil):
+    if rt != nil and rt.flavor == rfMultiThread and not rt.ownsWorker():
       return newCpsVoidFuture()
     result = CpsVoidFuture()
     result.perfMode = fpLocalFast
@@ -1358,34 +1368,38 @@ proc newLocalCpsVoidFuture*(): CpsVoidFuture =
     result.captureLocalOwner()
     result.ownerRuntime = rt
 
-proc completedLocalFuture*[T](val: T): CpsFuture[T] =
-  ## Create an already-completed reactor-local future.
+# Nim may pass a large sink value by pointer to a literal. Move only
+# from a mutable slot. Each nodestroy wrapper immediately passes its
+# single incoming ownership to normal, destructor-managed code.
+proc completedLocalFutureImpl[T](val: sink T): CpsFuture[T] {.inline.} =
   result = newLocalCpsFuture[T]()
-  complete(result, val)
+  complete(result, move(val))
+
+proc completedLocalFuture*[T](val: sink T): CpsFuture[T] {.nodestroy.} =
+  ## Create an already-completed reactor-local future.
+  var slot = val
+  result = completedLocalFutureImpl(slot)
 
 proc completedLocalVoidFuture*(): CpsVoidFuture =
   ## Create an already-completed reactor-local void future.
   result = newLocalCpsVoidFuture()
   complete(result)
 
-proc failedLocalFuture*[T](err: ref CatchableError): CpsFuture[T] =
+proc failedLocalFuture*[T](err: sink ref CatchableError): CpsFuture[T] =
   ## Create an already-failed reactor-local future.
   result = newLocalCpsFuture[T]()
-  fail(result, err)
+  fail(result, move(err))
 
-proc failedLocalVoidFuture*(err: ref CatchableError): CpsVoidFuture =
+proc failedLocalVoidFuture*(err: sink ref CatchableError): CpsVoidFuture =
   ## Create an already-failed reactor-local void future.
   result = newLocalCpsVoidFuture()
-  fail(result, err)
+  fail(result, move(err))
 
-# Nim may pass a large sink value by pointer to a literal. Move only
-# from a mutable slot. Each nodestroy wrapper immediately passes its
-# single incoming ownership to normal, destructor-managed code.
 proc completedFutureOwnedImpl[T](val: sink T): CpsFuture[T] {.inline.} =
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       result = newCpsFuture[T]()
-      result.value = move(val)
+      system.swap(result.value, val)
       result.localState = FutureStateDone
       return
   result = CpsFuture[T](value: move(val), ownerRuntime: nil, perfMode: fpSharedSafe,
@@ -1399,14 +1413,16 @@ proc completedFutureOwned*[T](val: sink T): CpsFuture[T] {.inline, nodestroy.} =
   var slot = val
   result = completedFutureOwnedImpl(slot)
 
-proc completedFuture*[T](val: T): CpsFuture[T] {.inline.} =
-  ## Create a future that is already completed with a value.
-  completedFutureOwned(val)
+proc completedFuture*[T](val: sink T): CpsFuture[T] {.inline, nodestroy.} =
+  ## Create a completed future. A last use transfers the value. Retained
+  ## inputs have the same copy semantics as an ordinary assignment.
+  var slot = val
+  result = completedFutureOwnedImpl(slot)
 
 proc initCompleted[F: CpsVoidFuture | CpsFuture[bool]](fut: F) {.inline.} =
   fut.localState = FutureStateDone
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       fut.perfMode = fpLocalFast
       fut.captureLocalOwner()
       fut.ownerRuntime = cast[CpsRuntime](currentRuntimeCtx)
@@ -1463,28 +1479,28 @@ proc cachedCompletedFuture*(value: bool): CpsFuture[bool] {.inline.} =
   result.value = value
   result.initCompleted()
 
-proc failedFuture*[T](err: ref CatchableError): CpsFuture[T] {.inline.} =
+proc failedFuture*[T](err: sink ref CatchableError): CpsFuture[T] {.inline.} =
   ## Create a future that is already failed with an error.
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       result = newCpsFuture[T]()
-      result.error = err
+      result.error = move(err)
       result.localState = FutureStateDone
       return
-  result = CpsFuture[T](error: err, ownerRuntime: nil, perfMode: fpSharedSafe,
+  result = CpsFuture[T](error: move(err), ownerRuntime: nil, perfMode: fpSharedSafe,
                         localState: FutureStateDone, localOwnerWorkerId: -1)
   result.atomicState.store(FutureStateDone, moRelaxed)
   result.callbackHead.store(CallbackClosed, moRelaxed)
 
-proc failedVoidFuture*(err: ref CatchableError): CpsVoidFuture {.inline.} =
+proc failedVoidFuture*(err: sink ref CatchableError): CpsVoidFuture {.inline.} =
   ## Create a void future that is already failed with an error.
   when not SharedFuturesOnly:
-    if localFutureDefault:
+    if localFutureDefaultEnabled():
       result = newCpsVoidFuture()
-      result.error = err
+      result.error = move(err)
       result.localState = FutureStateDone
       return
-  result = CpsVoidFuture(error: err, ownerRuntime: nil, perfMode: fpSharedSafe,
+  result = CpsVoidFuture(error: move(err), ownerRuntime: nil, perfMode: fpSharedSafe,
                          localState: FutureStateDone, localOwnerWorkerId: -1)
   result.atomicState.store(FutureStateDone, moRelaxed)
   result.callbackHead.store(CallbackClosed, moRelaxed)
@@ -1496,11 +1512,15 @@ type CpsPoll*[T] = object
   future*: CpsFuture[T]
   value*: T
 
-proc asFuture*[T](outcome: sink CpsPoll[T]): CpsFuture[T] {.inline.} =
+proc asFutureImpl[T](outcome: sink CpsPoll[T]): CpsFuture[T] {.inline.} =
+  if outcome.future != nil: move(outcome.future)
+  else: completedFutureOwnedImpl(move(outcome.value))
+
+proc asFuture*[T](outcome: sink CpsPoll[T]): CpsFuture[T] {.inline, nodestroy.} =
   ## Return the original future if one exists. Otherwise create a completed
   ## future that owns the value. No extra callback is registered.
-  if outcome.future != nil: move(outcome.future)
-  else: completedFutureOwned(move(outcome.value))
+  var slot = outcome
+  result = asFutureImpl(slot)
 
 proc finished*[T](fut: CpsFuture[T]): bool {.inline.} =
   ## Check if the future has completed (successfully or with error).
@@ -1553,13 +1573,22 @@ proc futureRuntime*(fut: CpsVoidFuture): RuntimeHandle {.inline.} =
   ## Return the runtime currently associated with the future.
   toHandle(ownerRuntimeRef(fut))
 
+proc rebindOwner[F: CpsFuture | CpsVoidFuture](fut: F, rt: CpsRuntime) {.inline.} =
+  if fut.ownerRuntime != rt:
+    # A recorded wake index belongs to the old pool. An unbound waiter
+    # can keep its index when first binding to its own worker's runtime.
+    if fut.localOwnerWorkerId >= 0 and
+        (fut.ownerRuntime != nil or not rt.ownsWorker()):
+      fut.localOwnerWorkerId = -1
+    fut.ownerRuntime = rt
+
 proc bindFutureRuntime*[T](fut: CpsFuture[T], handle: RuntimeHandle) {.inline.} =
   ## Associate the future with the supplied runtime.
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("bindFutureRuntime")
     if handle.runtime != fut.ownerRuntime:
       fut.ensureShared()
-  fut.ownerRuntime = handle.runtime
+  fut.rebindOwner(handle.runtime)
 
 proc bindFutureRuntime*(fut: CpsVoidFuture, handle: RuntimeHandle) {.inline.} =
   ## Associate the future with the supplied runtime.
@@ -1567,7 +1596,7 @@ proc bindFutureRuntime*(fut: CpsVoidFuture, handle: RuntimeHandle) {.inline.} =
     fut.ensureLocalAffinity("bindFutureRuntime")
     if handle.runtime != fut.ownerRuntime:
       fut.ensureShared()
-  fut.ownerRuntime = handle.runtime
+  fut.rebindOwner(handle.runtime)
 
 proc setFutureRootContinuation*[T](fut: CpsFuture[T], c: Continuation) {.inline.} =
   ## Set the future's root continuation for cancellation and migration.
@@ -1589,7 +1618,7 @@ proc pinFutureRuntime*[T](fut: CpsFuture[T]) {.inline.} =
     # Keep the borrowed binding out of the runtime's shared ARC/ORC count.
     fut.ownerRuntime = cast[CpsRuntime](currentRuntimePointer())
   fut.runtimePinned.store(true, moRelease)
-  if isSchedulerWorker and fut.localOwnerWorkerId < 0:
+  if fut.localOwnerWorkerId < 0 and fut.ownerRuntime.ownsWorker():
     fut.localOwnerWorkerId = currentWorkerId
 
 proc pinFutureRuntime*(fut: CpsVoidFuture) {.inline.} =
@@ -1600,7 +1629,7 @@ proc pinFutureRuntime*(fut: CpsVoidFuture) {.inline.} =
     # Keep the borrowed binding out of the runtime's shared ARC/ORC count.
     fut.ownerRuntime = cast[CpsRuntime](currentRuntimePointer())
   fut.runtimePinned.store(true, moRelease)
-  if isSchedulerWorker and fut.localOwnerWorkerId < 0:
+  if fut.localOwnerWorkerId < 0 and fut.ownerRuntime.ownsWorker():
     fut.localOwnerWorkerId = currentWorkerId
 
 proc isRuntimePinned*[T](fut: CpsFuture[T]): bool {.inline.} =
@@ -1611,15 +1640,21 @@ proc isRuntimePinned*(fut: CpsVoidFuture): bool {.inline.} =
   ## Return whether the future is pinned to a runtime.
   fut.runtimePinned.load(moAcquire)
 
+proc rememberWaitWorker[F: CpsFuture | CpsVoidFuture](fut: F) {.inline.} =
+  if fut.localOwnerWorkerId >= 0: return
+  let rt {.cursor.} =
+    if fut.ownerRuntime != nil: fut.ownerRuntime
+    else: cast[CpsRuntime](currentRuntimeCtx)
+  if rt.ownsWorker():
+    fut.localOwnerWorkerId = currentWorkerId
+
 proc pinFutureWaitWorker*[T](fut: CpsFuture[T]) {.inline.} =
   ## Record the scheduler worker whose nested ``runCps`` loop must be woken.
-  if isSchedulerWorker and fut.localOwnerWorkerId < 0:
-    fut.localOwnerWorkerId = currentWorkerId
+  fut.rememberWaitWorker()
 
 proc pinFutureWaitWorker*(fut: CpsVoidFuture) {.inline.} =
   ## Record the scheduler worker whose nested ``runCps`` loop must be woken.
-  if isSchedulerWorker and fut.localOwnerWorkerId < 0:
-    fut.localOwnerWorkerId = currentWorkerId
+  fut.rememberWaitWorker()
 
 proc tryMigrateTo*[T](fut: CpsFuture[T], handle: RuntimeHandle): bool =
   ## Attempt to move the future to another runtime without blocking.
@@ -1629,7 +1664,7 @@ proc tryMigrateTo*[T](fut: CpsFuture[T], handle: RuntimeHandle): bool =
     return false
   if fut.isRuntimePinned():
     return false
-  fut.ownerRuntime = handle.runtime
+  fut.rebindOwner(handle.runtime)
   let root = cast[Continuation](fut.rootContinuationPtr)
   if root != nil:
     root.runtimeOwner = handle.runtime
@@ -1643,7 +1678,7 @@ proc tryMigrateTo*(fut: CpsVoidFuture, handle: RuntimeHandle): bool =
     return false
   if fut.isRuntimePinned():
     return false
-  fut.ownerRuntime = handle.runtime
+  fut.rebindOwner(handle.runtime)
   let root = cast[Continuation](fut.rootContinuationPtr)
   if root != nil:
     root.runtimeOwner = handle.runtime
@@ -1693,8 +1728,7 @@ proc dispatchCallback(rt: CpsRuntime, targetWorker: int,
           # after the same reusable callback was registered on a future.
           if unlikely(not rt.usesRuntimeQueue()):
             rt.callbackDispatcher(singleDelivery(move(cb)))
-          elif not isSchedulerWorker or
-              currentRuntimePointer() != cast[pointer](rt) or
+          elif not rt.ownsWorker() or
               not rt.ownerCompletion(rt, currentWorkerId, cb):
             rt.callbackDispatcher(move(cb))
         return
@@ -1743,9 +1777,8 @@ proc allocCallbackNode(cb: sink proc() {.closure.}, targetRt: CpsRuntime,
   result = cast[ptr CallbackNode](allocCallbackStorage(size.csize_t))
   if result == nil:
     raise newException(OutOfMemDefect, "Cannot allocate a CPS callback node")
-  var owned = move(cb)
   result.next = nil
-  result.task = takeClosureTask(owned)
+  result.task = takeClosureTask(cb)
   result.targetRuntime = cast[pointer](targetRt)
   result.targetWorker = int16(targetWorker)
   result.tracked = tracked
@@ -1754,11 +1787,10 @@ proc allocCallbackNode(cb: sink proc() {.closure.}, targetRt: CpsRuntime,
 
 proc takeCallbackProc(node: ptr CallbackNode): proc() {.closure.} {.inline.} =
   copyMem(addr result, addr node.task, sizeof(result))
-  node.task = default(OwnedClosureTask)
+  wasMoved(node.task)
 
 proc fireCallbackNode(node: ptr CallbackNode, admitted: bool) {.inline.} =
-  var task = node.task
-  node.task = default(OwnedClosureTask)
+  var task = move(node.task)
   let targetRt {.cursor.} = cast[CpsRuntime](node.targetRuntime)
   let targetWorker = int(node.targetWorker)
   if targetRt != nil and targetWorker != -1:
@@ -1777,7 +1809,7 @@ proc fireCallbackNode(node: ptr CallbackNode, admitted: bool) {.inline.} =
       return
   var cb: proc() {.closure.}
   copyMem(addr cb, addr task, sizeof(cb))
-  task = default(OwnedClosureTask)
+  wasMoved(task)
   if targetRt == nil:
     cb()
   else:
@@ -1942,24 +1974,41 @@ proc fireLocalCallback(workerId: int, targetRt: CpsRuntime,
   except CatchableError:
     statInc(rtCallbackErrors)
 
+proc callbackAffinity(targetRt: CpsRuntime,
+                      cb: proc() {.closure.}): int {.inline.}
+
+proc localObserverWorker(owner: pointer, worker: int, target: CpsRuntime,
+                         cb: proc() {.closure.}): int {.inline.} =
+  # addCallbackOn can point at a different pool. Keep the future local
+  # but choose that pool's worker just as for a shared registration.
+  if unlikely(owner != cast[pointer](target)) and target != nil and
+      target.flavor == rfMultiThread:
+    return callbackAffinity(target, cb)
+  worker
+
 proc fireLocalCallbacks[F: CpsFuture | CpsVoidFuture](fut: F) =
   # Detach the entire stack before the first callback. It may drop the
   # caller's last reference to the future, or promote it to shared mode.
   let workerId = fut.localOwnerWorkerId
+  let owner = cast[pointer](fut.ownerRuntime)
   var first = move(fut.inlineCallback)
   let target {.cursor.} = fut.inlineTargetRuntime
   fut.inlineTargetRuntime = nil
   var last = move(fut.localLastCallback)
   let runLast = lastCallbackAlways in fut.flags or fut.error != nil
+  template deliver(destination, callback: untyped) =
+    block:
+      let worker = localObserverWorker(owner, workerId, destination, callback)
+      fireLocalCallback(worker, destination, move(callback))
   if fut.localCallbacks.len > 0:
     var pending = move(fut.localCallbacks)
     for i in countdown(pending.high, 0):
-      fireLocalCallback(workerId, pending[i].targetRuntime, move(pending[i].cb))
+      deliver(pending[i].targetRuntime, pending[i].cb)
   if first != nil:
-    fireLocalCallback(workerId, target, move(first))
+    deliver(target, first)
   # This is the oldest registration, possibly a failure-only observer.
   if runLast and last != nil:
-    fireLocalCallback(workerId, target, move(last))
+    deliver(target, last)
 
 proc wakeOtherWaiters(rt: CpsRuntime, owner: int, key: pointer) {.noinline.} =
   if rt.wakeIoShard == nil: return
@@ -2104,13 +2153,14 @@ proc completeHandoff*[T](fut: CpsFuture[T], val: sink T) {.inline, nodestroy.} =
   var slot = val
   completeHandoffImpl(fut, slot)
 
-proc completeOnOwner[T](fut: CpsFuture[T], val: T) {.noinline.} =
+proc completeOnOwner[T](fut: CpsFuture[T], val: sink T) {.noinline.} =
   let target = cast[pointer](fut)
-  var payload = val
+  # Transfer the payload before publishing the callback. A synchronous
+  # owner can consume it while this submitting thread is still returning.
+  var payload = move(val)
   if not fut.tryHopLocalOpToOwner(proc() {.closure.} =
     let local {.cursor.} = cast[CpsFuture[T]](target)
-    let value = move(payload)
-    complete(local, value)
+    complete(local, move(payload))
   ):
     raiseLocalAffinityViolation("complete")
 
@@ -2122,34 +2172,43 @@ proc completeOnOwner(fut: CpsVoidFuture) {.noinline.} =
   ):
     raiseLocalAffinityViolation("complete")
 
-proc completeLocal[T](fut: sink CpsFuture[T], val: T) {.noinline.} =
+proc completeLocal[T](fut: sink CpsFuture[T], val: sink T) {.noinline.} =
   # Hold the last reference across inline callbacks, only on the owner.
   if fut.localState == FutureStatePending:
-    fut.value = val
+    system.swap(fut.value, val)
     fut.publishLocalCompletion()
 
 proc completeLocal(fut: sink CpsVoidFuture) {.noinline.} =
   if fut.localState == FutureStatePending:
     fut.publishLocalCompletion()
 
-proc complete*[T](fut: CpsFuture[T], val: T) =
-  ## Complete the future and notify its waiters.
-  if fut.perfMode == fpLocalFast:
-    if fut.localAffinityOk():
-      completeLocal(fut, val)
-    else:
-      completeOnOwner(fut, val)
-    return
-  ## Complete a typed future with a value. Lock-free.
-  ## 1. CAS state pending→completing (exclusive ownership)
-  ## 2. Write payload
-  ## 3. Store state done (release)
-  ## 4. Drain callbacks
+proc completeImpl[T](fut: CpsFuture[T], val: sink T,
+                     transferred: static bool = false) {.inline.} =
+  when transferred:
+    if fut.perfMode != fpSharedSafe:
+      raise newException(RuntimeAffinityError,
+        "completeTransferred requires a shared-safe future")
+  else:
+    if fut.perfMode == fpLocalFast:
+      if fut.localAffinityOk():
+        completeLocal(fut, move(val))
+      else:
+        completeOnOwner(fut, move(val))
+      return
+  # After claiming the empty slot, a throwing or reentrant assignment
+  # hook must not interrupt publication. As for completeHandoff, swap
+  # ownership directly. A losing writer destroys its own value on return.
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
-  fut.value = val
+  system.swap(fut.value, val)
   fut.publishSharedCompletion()
+
+proc complete*[T](fut: CpsFuture[T], val: sink T) =
+  ## Publish the value once and notify waiters. An already settled future
+  ## discards the incoming value. A later read can still observe the winner.
+  var slot = val
+  completeImpl(fut, slot)
 
 proc complete*(fut: CpsVoidFuture) =
   ## Complete the future and notify its waiters.
@@ -2165,43 +2224,17 @@ proc complete*(fut: CpsVoidFuture) =
     return
   fut.publishSharedCompletion()
 
-proc completeTransferredImpl[T](fut: CpsFuture[T], valArg: sink T) {.inline.} =
-  if fut.perfMode != fpSharedSafe:
-    raise newException(RuntimeAffinityError,
-      "completeTransferred requires a shared-safe future")
-  var expected = FutureStatePending
-  if not fut.atomicState.compareExchange(expected, FutureStateCompleting,
-                                          moAcquireRelease, moAcquire):
-    return
-  var val = move(valArg)
-  fut.value = move(val)
-  fut.publishSharedCompletion()
-
 proc completeTransferred*[T](fut: CpsFuture[T], valArg: sink T) =
   ## Move a worker-owned value into a shared future without retaining and
   ## releasing that value on two ARC/ORC heaps.
   var slot = valArg
-  completeTransferredImpl(fut, slot)
-
-proc completeOwnedLocal[T](fut: sink CpsFuture[T], val: sink T) =
-  # Callbacks can release the last external reference to this future.
-  if fut.localState == FutureStatePending:
-    fut.value = move(val)
-    fut.publishLocalCompletion()
-
-proc completeOwnedImpl[T](fut: CpsFuture[T], val: sink T) {.inline.} =
-  if fut.isSharedSafe():
-    fut.completeTransferred(move(val))
-  elif fut.localAffinityOk():
-    completeOwnedLocal(fut, move(val))
-  else:
-    completeOnOwner(fut, val)
+  completeImpl(fut, slot, transferred = true)
 
 proc completeOwned*[T](fut: CpsFuture[T], val: sink T) {.inline, nodestroy.} =
   ## Complete a future using a temporary result. A foreign completion
   ## still hands the operation back to the owner of a local future.
   var slot = val
-  completeOwnedImpl(fut, slot)
+  completeImpl(fut, slot)
 
 proc failOnOwner[F: CpsFuture | CpsVoidFuture](
     fut: F, errArg: sink ref CatchableError) {.noinline.} =
@@ -2221,8 +2254,7 @@ proc failOnOwner[F: CpsFuture | CpsVoidFuture](
   var failure = move(errArg)
   if not fut.tryHopLocalOpToOwner(proc() {.closure.} =
     let local {.cursor.} = cast[F](target)
-    let reason = move(failure)
-    fail(local, reason)
+    fail(local, move(failure))
   ):
     raiseLocalAffinityViolation("fail")
 
@@ -2246,34 +2278,34 @@ proc publishSharedFailure[F: CpsFuture | CpsVoidFuture](fut: F) =
     notifyCompletion(fut):
       fireCallbacks(fut, closeAndTakeCallbackStack(fut))
 
-proc fail*[T](fut: CpsFuture[T], errArg: sink ref CatchableError) =
+proc fail*[T](fut: CpsFuture[T], err: sink ref CatchableError) =
   ## Fail the future and notify its waiters.
   if fut.perfMode == fpLocalFast:
     if fut.localAffinityOk():
-      failLocal(fut, move(errArg))
+      failLocal(fut, move(err))
     else:
-      failOnOwner(fut, move(errArg))
+      failOnOwner(fut, move(err))
     return
   ## Fail a typed future with an error. Lock-free.
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
-  fut.error = move(errArg)
+  fut.error = move(err)
   publishSharedFailure(fut)
 
-proc fail*(fut: CpsVoidFuture, errArg: sink ref CatchableError) =
+proc fail*(fut: CpsVoidFuture, err: sink ref CatchableError) =
   ## Fail the future and notify its waiters.
   if fut.perfMode == fpLocalFast:
     if fut.localAffinityOk():
-      failLocal(fut, move(errArg))
+      failLocal(fut, move(err))
     else:
-      failOnOwner(fut, move(errArg))
+      failOnOwner(fut, move(err))
     return
   ## Fail a void future with an error. Lock-free.
   var expected = FutureStatePending
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting, moAcquireRelease, moAcquire):
     return
-  fut.error = move(errArg)
+  fut.error = move(err)
   publishSharedFailure(fut)
 
 proc failTransferred*[T](fut: CpsFuture[T],
@@ -2291,8 +2323,7 @@ proc failTransferred*[T](fut: CpsFuture[T],
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting,
                                           moAcquireRelease, moAcquire):
     return
-  var err = move(errArg)
-  fut.error = move(err)
+  fut.error = move(errArg)
   publishSharedFailure(fut)
 
 proc failTransferred*(fut: CpsVoidFuture,
@@ -2310,8 +2341,7 @@ proc failTransferred*(fut: CpsVoidFuture,
   if not fut.atomicState.compareExchange(expected, FutureStateCompleting,
                                           moAcquireRelease, moAcquire):
     return
-  var err = move(errArg)
-  fut.error = move(err)
+  fut.error = move(errArg)
   publishSharedFailure(fut)
 
 proc cancellationError[F: CpsFuture | CpsVoidFuture](fut: F): ref CatchableError {.noinline.} =
@@ -2443,20 +2473,20 @@ proc callbackAffinity(targetRt: CpsRuntime,
   ## Keep every alias of one closure environment on one worker. ORC cycle
   ## roots are thread-local, so allowing aliases to retire on different
   ## workers is unsafe even when the queue transfer itself is move-only.
-  if targetRt == nil or targetRt.flavor != rfMultiThread or
-     targetRt.ioShardCount <= 0:
-    return -1
+  if targetRt == nil or targetRt.flavor != rfMultiThread: return -1
+  let workers = targetRt.ioShardCount
+  if workers <= 0: return -1
   if isReactorThread and not isSchedulerWorker and
      currentRuntimeCtx == cast[pointer](targetRt):
     return MainReactorCallbackWorker
-  if isSchedulerWorker and currentRuntimeCtx == cast[pointer](targetRt):
+  if targetRt.ownsWorker():
     return currentWorkerId
   var words: array[2, pointer]
   static: assert sizeof(cb) == sizeof(words)
   copyMem(addr words, unsafeAddr cb, sizeof(words))
   if words[1] == nil:
     return 0
-  int((cast[uint](words[1]) shr 4) mod uint(targetRt.ioShardCount))
+  int((cast[uint](words[1]) shr 4) mod uint(workers))
 
 proc addSharedCallback[F: CpsFuture | CpsVoidFuture](fut: F,
     targetRt: CpsRuntime, cbArg: sink proc() {.closure.},
@@ -2551,13 +2581,15 @@ proc addCallbackOnRuntime[F: CpsFuture | CpsVoidFuture](fut: F,
   var cb = move(cbArg)
   if cb == nil:
     return
-  # An owner-local callback returns to the future's worker. Only shared
-  # registration (including promotion) needs to choose a target worker.
+  # An owner-local callback returns to the future's worker. A local
+  # listener targeting a different pool resolves its worker at delivery.
   if fut.perfMode == fpLocalFast:
     fut.ensureLocalAffinity("addCallback")
     statInc(rtCallbacksRegistered)
     if isTerminalFutureState(fut.localState):
-      fireTerminalCallback(targetRt, fut.localOwnerWorkerId, fut.error, move(cb))
+      let worker = localObserverWorker(cast[pointer](fut.ownerRuntime),
+        fut.localOwnerWorkerId, targetRt, cb)
+      fireTerminalCallback(targetRt, worker, fut.error, move(cb))
       return
     if fut.inlineCallback == nil and fut.localCallbacks.len == 0 and
         (fut.localLastCallback == nil or fut.inlineTargetRuntime == targetRt):
@@ -2975,7 +3007,8 @@ proc completeFrom*[T](dest, source: CpsFuture[T]) =
       if (canRetain or linked) and (dest.isSharedSafe or dest.localAffinityOk()):
         dest.publishForwarded(source)
       else:
-        dest.complete(source.readBorrowed())
+        # Materialize the independent value before entering the sink.
+        dest.complete(source.read())
 
 proc cancel*(fut: CpsVoidFuture) =
   ## Cancel a pending void operation and notify its waiters.

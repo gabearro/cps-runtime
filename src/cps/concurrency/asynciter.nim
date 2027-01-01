@@ -37,7 +37,9 @@ type
 proc emit*[T](sender: Sender[T], value: sink T): CpsVoidFuture =
   ## Send a value to the consumer. Suspends if the buffer is full
   ## (backpressure). Uses move semantics for zero-copy transfer.
-  result = sender.ch.send(move(value))
+  # Forward the final use into send's sink. A large literal can be
+  # passed by address, so leave the writable slot to the channel.
+  result = sender.ch.send(value)
 
 # ============================================================
 # Construction
@@ -80,7 +82,7 @@ proc next*[T](iter: AsyncIterator[T]): CpsFuture[Option[T]] =
   ## Returns `none(T)` when iteration is complete.
   ## Propagates producer errors to the consumer.
   if iter.closed.load:
-    return completedFuture[Option[T]](none(T))
+    return completedFutureOwned[Option[T]](none(T))
   let recvFut = iter.ch.recv()
   let resultFut = newCpsFuture[Option[T]]()
   recvFut.addCallback(proc() =
@@ -90,9 +92,11 @@ proc next*[T](iter: AsyncIterator[T]): CpsFuture[Option[T]] =
       if iter.producerFut.finished and iter.producerFut.hasError:
         resultFut.fail(iter.producerFut.getError())
       else:
-        resultFut.complete(none(T))
+        resultFut.completeOwned(none(T))
     else:
-      resultFut.complete(some(recvFut.read()))
+      # read() takes the independent snapshot required by a future.
+      # The resulting option belongs to this one completion.
+      resultFut.completeOwned(some(recvFut.read()))
   )
   result = resultFut
 
@@ -138,12 +142,11 @@ proc map*[T, U](iter: AsyncIterator[T],
 proc filterProducer[T](sender: Sender[T], iter: AsyncIterator[T],
                        pred: proc(x: T): bool): CpsVoidFuture {.cps.} =
   while true:
-    let item: Option[T] = await iter.next()
+    var item: Option[T] = await iter.next()
     if item.isNone:
       return
-    let value: T = item.get()
-    if pred(value):
-      await sender.emit(move(value))
+    if pred(item.get()):
+      await sender.emit(move(item.get()))
 
 proc filter*[T](iter: AsyncIterator[T],
                 pred: proc(x: T): bool): AsyncIterator[T] =
@@ -158,11 +161,11 @@ proc takeProducer[T](sender: Sender[T], iter: AsyncIterator[T],
                      n: int): CpsVoidFuture {.cps.} =
   var count = 0
   while count < n:
-    let item: Option[T] = await iter.next()
+    var item: Option[T] = await iter.next()
     if item.isNone:
       return
     count += 1
-    await sender.emit(item.get())
+    await sender.emit(move(item.get()))
 
 proc take*[T](iter: AsyncIterator[T], n: int): AsyncIterator[T] =
   ## Return a new iterator that yields at most `n` values from `iter`.
@@ -180,10 +183,10 @@ proc collect*[T](iter: AsyncIterator[T]): CpsFuture[seq[T]] {.cps.} =
   ## Drain all values from the iterator into a seq.
   var items: seq[T] = @[]
   while true:
-    let item: Option[T] = await iter.next()
+    var item: Option[T] = await iter.next()
     if item.isNone:
-      return items
-    items.add(item.get())
+      return move(items)
+    items.add(move(item.get()))
 
 proc forEach*[T](iter: AsyncIterator[T],
     action: proc(x: T): CpsVoidFuture): CpsVoidFuture {.cps.} =

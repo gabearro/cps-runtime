@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/io/tcp</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -58,14 +67,25 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#7" id="57">Types</a></summary>
     <ul class="simple simple-toc-section">
-      <li><a class="reference" href="#TcpAcceptErrorHandler" title="TcpAcceptErrorHandler = proc (err: ref CatchableError) {.closure.}">TcpAcceptErrorHandler</a></li>
+      <li><a class="reference" href="#IdleTcpWorker" title="IdleTcpWorker = ref object
+  when true:">IdleTcpWorker</a></li>
+<li><a class="reference" href="#TcpAcceptErrorHandler" title="TcpAcceptErrorHandler = proc (err: ref CatchableError) {.closure.}">TcpAcceptErrorHandler</a></li>
 <li><a class="reference" href="#TcpAcceptHandler" title="TcpAcceptHandler = proc (client: TcpStream) {.closure.}">TcpAcceptHandler</a></li>
 <li><a class="reference" href="#TcpAcceptPressureError" title="TcpAcceptPressureError = object of AsyncIoError">TcpAcceptPressureError</a></li>
 <li><a class="reference" href="#TcpListener" title="TcpListener = ref object
   fd*: SocketHandle
   closed*: bool">TcpListener</a></li>
 <li><a class="reference" href="#TcpStream" title="TcpStream = ref object of SocketStream
-  when defined(macosx):">TcpStream</a></li>
+  when false:">TcpStream</a></li>
+
+    </ul>
+  </details>
+</li>
+<li>
+  <details open>
+    <summary><a class="reference reference-toplevel" href="#10" id="60">Consts</a></summary>
+    <ul class="simple simple-toc-section">
+      <li><a class="reference" href="#MaxIdleTcpBatch" title="MaxIdleTcpBatch = 16">MaxIdleTcpBatch</a></li>
 
     </ul>
   </details>
@@ -86,6 +106,7 @@
 </ul>
 <ul class="simple nested-toc-section">close
   <li><a class="reference" href="#close%2CTcpListener" title="close(listener: TcpListener)">close(listener: TcpListener)</a></li>
+<li><a class="reference" href="#close%2CIdleTcpWorker" title="close(w: IdleTcpWorker)">close(w: IdleTcpWorker)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">closeImmediately
@@ -104,12 +125,30 @@
   <li><a class="reference" href="#driveReadableSignal%2CTcpStream%2Cint%2CSignalReadDriver" title="driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto">driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">enrollIdleTcp
+  <li><a class="reference" href="#enrollIdleTcp%2CIdleTcpWorker%2CTcpStream" title="enrollIdleTcp(w: IdleTcpWorker; client: TcpStream): bool">enrollIdleTcp(w: IdleTcpWorker; client: TcpStream): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">isLeased
+  <li><a class="reference" href="#isLeased%2CTcpStream" title="isLeased(s: TcpStream): bool">isLeased(s: TcpStream): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">leaseStopped
+  <li><a class="reference" href="#leaseStopped%2CTcpStream" title="leaseStopped(s: TcpStream): bool">leaseStopped(s: TcpStream): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">localPort
   <li><a class="reference" href="#localPort%2CTcpListener" title="localPort(listener: TcpListener): int">localPort(listener: TcpListener): int</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">newTcpStream
   <li><a class="reference" href="#newTcpStream%2CSocketHandle%2CDomain" title="newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream">newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">openIdleTcpWorker
+  <li><a class="reference" href="#openIdleTcpWorker%2CIdleTcpGroup%2Cint" title="openIdleTcpWorker(group: IdleTcpGroup; worker: int): IdleTcpWorker">openIdleTcpWorker(group: IdleTcpGroup; worker: int): IdleTcpWorker</a></li>
+<li><a class="reference" href="#openIdleTcpWorker%2CLeaseTcpGroup%2Cint" title="openIdleTcpWorker(group: LeaseTcpGroup; worker: int): IdleTcpWorker">openIdleTcpWorker(group: LeaseTcpGroup; worker: int): IdleTcpWorker</a></li>
+<li><a class="reference" href="#openIdleTcpWorker%2CReadyTcpGroup%2Cint" title="openIdleTcpWorker(group: ReadyTcpGroup; worker: int): IdleTcpWorker">openIdleTcpWorker(group: ReadyTcpGroup; worker: int): IdleTcpWorker</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">peerEndpoint
@@ -120,10 +159,22 @@
   <li><a class="reference" href="#pollWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint" title="pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture">pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">returnLease
+  <li><a class="reference" href="#returnLease%2CTcpStream" title="returnLease(s: TcpStream)">returnLease(s: TcpStream)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setLeaseCancellation
+  <li><a class="reference" href="#setLeaseCancellation%2CTcpStream%2Cproc%29" title="setLeaseCancellation(s: TcpStream; cancel: proc () {.closure.})">setLeaseCancellation(s: TcpStream; cancel: proc () {.closure.})</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">startWritevBorrowed
   <li><a class="reference" href="#startWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint%2CCpsVoidFuture" title="startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;
                     pending: var CpsVoidFuture)">startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;
                     pending: var CpsVoidFuture)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">takeIdleTcp
+  <li><a class="reference" href="#takeIdleTcp%2CIdleTcpWorker" title="takeIdleTcp(w: IdleTcpWorker; accept = true): TcpStream">takeIdleTcp(w: IdleTcpWorker; accept = true): TcpStream</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">tcpConnect
@@ -164,6 +215,10 @@
           noDelay: bool = false): TcpListener</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">waitAtMessageBoundary
+  <li><a class="reference" href="#waitAtMessageBoundary%2CTcpStream%2Cint" title="waitAtMessageBoundary(s: TcpStream; timeoutMs: int = 0): auto">waitAtMessageBoundary(s: TcpStream; timeoutMs: int = 0): auto</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">waitReadable
   <li><a class="reference" href="#waitReadable%2CTcpStream%2Cint" title="waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture">waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture</a></li>
 
@@ -172,8 +227,28 @@
   <li><a class="reference" href="#waitReadableFrame%2CTcpStream%2Cint" title="waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto">waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">watchReadyTcp
+  <li><a class="reference" href="#watchReadyTcp%2CIdleTcpWorker%2Cint%2Cproc%29%2Cproc%28TcpStream%29" title="watchReadyTcp(w: IdleTcpWorker; maxBatch: int;
+              available: proc (): bool {.closure, raises: [].};
+              accept: proc (client: TcpStream) {.closure.})">watchReadyTcp(w: IdleTcpWorker; maxBatch: int;
+              available: proc (): bool {.closure, raises: [].};
+              accept: proc (client: TcpStream) {.closure.})</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">writeWaitHandle
   <li><a class="reference" href="#writeWaitHandle%2CTcpStream" title="writeWaitHandle(s: TcpStream): SocketHandle">writeWaitHandle(s: TcpStream): SocketHandle</a></li>
+
+</ul>
+
+    </ul>
+  </details>
+</li>
+<li>
+  <details open>
+    <summary><a class="reference reference-toplevel" href="#15" id="65">Iterators</a></summary>
+    <ul class="simple simple-toc-section">
+      <ul class="simple nested-toc-section">takeIdleTcpBatch
+  <li><a class="reference" href="#takeIdleTcpBatch.i%2CIdleTcpWorker%2Cint" title="takeIdleTcpBatch(w: IdleTcpWorker; maxBatch: int): TcpStream">takeIdleTcpBatch(w: IdleTcpWorker; maxBatch: int): TcpStream</a></li>
 
 </ul>
 
@@ -188,39 +263,48 @@
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>CPS I/O TCP</p>
 <p>Provides TCP client (TcpStream) and server (TcpListener) sockets integrated with the CPS event loop.</p>
 </p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="../private/socket_release.html">../private/socket_release</a>, <a class="reference external" href="../private/turn_budget.html">../private/turn_budget</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="dns.html">dns</a>, <a class="reference external" href="timeouts.html">timeouts</a>, <a class="reference external" href="udp.html">udp</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="../private/idle_slots.html">../private/idle_slots</a>, <a class="reference external" href="../private/lease_progress.html">../private/lease_progress</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/idle_wait.html">../private/idle_wait</a>, <a class="reference external" href="../private/turn_budget.html">../private/turn_budget</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="dns.html">dns</a>, <a class="reference external" href="timeouts.html">timeouts</a>, <a class="reference external" href="udp.html">udp</a>
   </dl>
 </div>
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
-    <div id="TcpAcceptErrorHandler">
-  <dt><pre><a href="tcp.html#TcpAcceptErrorHandler"><span class="Identifier">TcpAcceptErrorHandler</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Keyword">ref</span> <span class="Identifier">CatchableError</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+    <div id="IdleTcpWorker">
+  <dt><pre><a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Keyword">when</span> <span class="Identifier">true</span><span class="Other">:</span></pre></dt>
   <dd>
-    
-    
-    
+
+    Local half of an opt-in group. Keep this object on its reactor.
+
+  </dd>
+</div>
+<div id="TcpAcceptErrorHandler">
+  <dt><pre><a href="#TcpAcceptErrorHandler"><span class="Identifier">TcpAcceptErrorHandler</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Keyword">ref</span> <span class="Identifier">CatchableError</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dd>
+
+
+
   </dd>
 </div>
 <div id="TcpAcceptHandler">
-  <dt><pre><a href="tcp.html#TcpAcceptHandler"><span class="Identifier">TcpAcceptHandler</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.}</pre></dt>
+  <dt><pre><a href="#TcpAcceptHandler"><span class="Identifier">TcpAcceptHandler</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.}</pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="TcpAcceptPressureError">
-  <dt><pre><a href="tcp.html#TcpAcceptPressureError"><span class="Identifier">TcpAcceptPressureError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncIoError"><span class="Identifier">AsyncIoError</span></a></pre></dt>
+  <dt><pre><a href="#TcpAcceptPressureError"><span class="Identifier">TcpAcceptPressureError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncIoError"><span class="Identifier">AsyncIoError</span></a></pre></dt>
   <dd>
 
     A persistent listener is backing off after a temporary resource shortage. The reactor will retry automatically unless it is closed.
@@ -228,22 +312,36 @@
   </dd>
 </div>
 <div id="TcpListener">
-  <dt><pre><a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <dt><pre><a href="#TcpListener"><span class="Identifier">TcpListener</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
   <span class="Identifier">fd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span>
   <span class="Identifier">closed</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="TcpStream">
-  <dt><pre><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../private/socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a>
-  <span class="Keyword">when</span> <span class="Identifier">defined</span><span class="Other">(</span><span class="Identifier">macosx</span><span class="Other">)</span><span class="Other">:</span></pre></dt>
+  <dt><pre><a href="#TcpStream"><span class="Identifier">TcpStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="../private/socket_stream.html#SocketStream"><span class="Identifier">SocketStream</span></a>
+  <span class="Keyword">when</span> <span class="Identifier">false</span><span class="Other">:</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
+  </dd>
+</div>
+
+  </dl>
+</div>
+<div class="section" id="10">
+  <h1><a class="toc-backref" href="#10">Consts</a></h1>
+  <dl class="item">
+    <div id="MaxIdleTcpBatch">
+  <dt><pre><a href="#MaxIdleTcpBatch"><span class="Identifier">MaxIdleTcpBatch</span></a> <span class="Other">=</span> <span class="DecNumber">16</span></pre></dt>
+  <dd>
+
+
+
   </dd>
 </div>
 
@@ -254,50 +352,64 @@
   <dl class="item">
     <div id="accept-procs-all">
   <div id="accept,TcpListener">
-  <dt><pre><span class="Keyword">proc</span> <a href="#accept%2CTcpListener"><span class="Identifier">accept</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#accept%2CTcpListener"><span class="Identifier">accept</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Accept a new connection asynchronously. Returns a TcpStream.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="acceptEach-procs-all">
   <div id="acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#acceptEach%2CTcpListener%2CTcpAcceptHandler%2CTcpAcceptErrorHandler%2Cint"><span class="Identifier">acceptEach</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">;</span> <span class="Identifier">onAccept</span><span class="Other">:</span> <a href="tcp.html#TcpAcceptHandler"><span class="Identifier">TcpAcceptHandler</span></a><span class="Other">;</span>
-                <span class="Identifier">onError</span><span class="Other">:</span> <a href="tcp.html#TcpAcceptErrorHandler"><span class="Identifier">TcpAcceptErrorHandler</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">maxBatch</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">16</span><span class="Other">)</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#acceptEach%2CTcpListener%2CTcpAcceptHandler%2CTcpAcceptErrorHandler%2Cint"><span class="Identifier">acceptEach</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">;</span> <span class="Identifier">onAccept</span><span class="Other">:</span> <a href="#TcpAcceptHandler"><span class="Identifier">TcpAcceptHandler</span></a><span class="Other">;</span>
+                <span class="Identifier">onError</span><span class="Other">:</span> <a href="#TcpAcceptErrorHandler"><span class="Identifier">TcpAcceptErrorHandler</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">maxBatch</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">16</span><span class="Other">)</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     <p>Register a persistent, allocation-light accept callback.</p>
 <p>This is intended for servers that continuously consume a listener. It avoids constructing and completing a Future for every accepted socket, while bounding each readiness callback so established connections and timers still get reactor time. Each batch ends after <tt class="docutils literal"><span class="pre"><span class="Identifier">maxBatch</span></span></tt> sockets or when the time budget is spent, whichever comes first. A callback is always allowed to finish. On file descriptor or memory pressure the listener suspends readiness and retries after 1 to 64 ms. <tt class="docutils literal"><span class="pre"><span class="Identifier">onError</span></span></tt> still receives each failed attempt. A listener must have only one active accept consumer (<tt class="docutils literal"><span class="pre"><span class="Identifier">accept</span></span></tt> or <tt class="docutils literal"><span class="pre"><span class="Identifier">acceptEach</span></span></tt>) at a time.</p>
 
-    
+
   </dd>
 </div>
 
 </div>
 <div id="close-procs-all">
   <div id="close,TcpListener">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CTcpListener"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-                                    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CTcpListener"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+                                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Close the listening socket.
-    
+
+  </dd>
+</div>
+<div id="close,IdleTcpWorker">
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CIdleTcpWorker"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">w</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
+                                        <span class="Identifier">IOSelectorsException</span><span class="Other">,</span>
+                                        <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+                               <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Stop offers and revoke active borrows. Migrated streams stay on their new workers. Idle streams resume on the original reactor.
+
   </dd>
 </div>
 
 </div>
 <div id="closeImmediately-procs-all">
   <div id="closeImmediately,TcpStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#closeImmediately%2CTcpStream"><span class="Identifier">closeImmediately</span></a><span class="Other">(</span><span class="Identifier">ts</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                                       <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#closeImmediately%2CTcpStream"><span class="Identifier">closeImmediately</span></a><span class="Other">(</span><span class="Identifier">ts</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span>
+    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+                                       <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+                                       <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     <p>Close a TCP stream without half-close/drain processing.</p>
 <p>This is appropriate when a protocol implementation has consumed the complete inbound message and has already queued its complete response. Generic <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> remains graceful for protocols such as IRC where unread peer data could otherwise turn the close into a reset.</p>
 
@@ -308,19 +420,19 @@
 </div>
 <div id="defersSocketRelease-procs-all">
   <div id="defersSocketRelease,TcpStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#defersSocketRelease%2CTcpStream"><span class="Identifier">defersSocketRelease</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#defersSocketRelease%2CTcpStream"><span class="Identifier">defersSocketRelease</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     True if the caller permitted deferred release of this ephemeral TCP fd.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="driveReadableFrame-procs-all">
   <div id="driveReadableFrame,TcpStream,int,ReadDriver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#driveReadableFrame%2CTcpStream%2Cint%2CReadDriver"><span class="Identifier">driveReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">drive</span><span class="Other">:</span> <a href="../private/socket_stream.html#ReadDriver"><span class="Identifier">ReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#driveReadableFrame%2CTcpStream%2Cint%2CReadDriver"><span class="Identifier">driveReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">drive</span><span class="Other">:</span> <a href="../private/socket_stream.html#ReadDriver"><span class="Identifier">ReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -332,7 +444,7 @@
 </div>
 <div id="driveReadableSignal-procs-all">
   <div id="driveReadableSignal,TcpStream,int,SignalReadDriver">
-  <dt><pre><span class="Keyword">proc</span> <a href="#driveReadableSignal%2CTcpStream%2Cint%2CSignalReadDriver"><span class="Identifier">driveReadableSignal</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">drive</span><span class="Other">:</span> <a href="../private/socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#driveReadableSignal%2CTcpStream%2Cint%2CSignalReadDriver"><span class="Identifier">driveReadableSignal</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">drive</span><span class="Other">:</span> <a href="../private/socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -342,46 +454,111 @@
 </div>
 
 </div>
+<div id="enrollIdleTcp-procs-all">
+  <div id="enrollIdleTcp,IdleTcpWorker,TcpStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#enrollIdleTcp%2CIdleTcpWorker%2CTcpStream"><span class="Identifier">enrollIdleTcp</span></a><span class="Other">(</span><span class="Identifier">w</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a><span class="Other">;</span> <span class="Identifier">client</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Opt in a fresh, owner-local TCP stream. Only explicit message boundary waits are eligible. No application may use the stream between messages. False means the stream stays on this worker.
+
+  </dd>
+</div>
+
+</div>
+<div id="isLeased-procs-all">
+  <div id="isLeased,TcpStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#isLeased%2CTcpStream"><span class="Identifier">isLeased</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    True for an active peer-local execution view.
+
+  </dd>
+</div>
+
+</div>
+<div id="leaseStopped-procs-all">
+  <div id="leaseStopped,TcpStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#leaseStopped%2CTcpStream"><span class="Identifier">leaseStopped</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+                                        <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Check cancellation after user code and before starting more work.
+
+  </dd>
+</div>
+
+</div>
 <div id="localPort-procs-all">
   <div id="localPort,TcpListener">
-  <dt><pre><span class="Keyword">proc</span> <a href="#localPort%2CTcpListener"><span class="Identifier">localPort</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#localPort%2CTcpListener"><span class="Identifier">localPort</span></a><span class="Other">(</span><span class="Identifier">listener</span><span class="Other">:</span> <a href="#TcpListener"><span class="Identifier">TcpListener</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Return the port the listener is bound to. Useful when bound to port 0 (OS-assigned) to discover the actual port. Works for both IPv4 and IPv6 listeners.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="newTcpStream-procs-all">
   <div id="newTcpStream,SocketHandle,Domain">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newTcpStream%2CSocketHandle%2CDomain"><span class="Identifier">newTcpStream</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#newTcpStream%2CSocketHandle%2CDomain"><span class="Identifier">newTcpStream</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">)</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Wrap a connected, non-blocking socket fd into a TcpStream.
-    
+
+  </dd>
+</div>
+
+</div>
+<div id="openIdleTcpWorker-procs-all">
+  <div id="openIdleTcpWorker,IdleTcpGroup,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#openIdleTcpWorker%2CIdleTcpGroup%2Cint"><span class="Identifier">openIdleTcpWorker</span></a><span class="Other">(</span><span class="Identifier">group</span><span class="Other">:</span> <a href="../private/idle_slots.html#IdleTcpGroup"><span class="Identifier">IdleTcpGroup</span></a><span class="Other">;</span> <span class="Identifier">worker</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Join one service's group on its reactor. Use one distinct index per worker and close the worker before stopping its event loop.
+
+  </dd>
+</div>
+<div id="openIdleTcpWorker,LeaseTcpGroup,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#openIdleTcpWorker%2CLeaseTcpGroup%2Cint"><span class="Identifier">openIdleTcpWorker</span></a><span class="Other">(</span><span class="Identifier">group</span><span class="Other">:</span> <a href="../private/idle_slots.html#LeaseTcpGroup"><span class="Identifier">LeaseTcpGroup</span></a><span class="Other">;</span> <span class="Identifier">worker</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Join a lease group on the current worker. Install watchReadyTcp before enrollment or a manual claim so revocation can interrupt suspended operations. Keep each stream on its issuing reactor.
+
+  </dd>
+</div>
+<div id="openIdleTcpWorker,ReadyTcpGroup,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#openIdleTcpWorker%2CReadyTcpGroup%2Cint"><span class="Identifier">openIdleTcpWorker</span></a><span class="Other">(</span><span class="Identifier">group</span><span class="Other">:</span> <a href="../private/idle_slots.html#ReadyTcpGroup"><span class="Identifier">ReadyTcpGroup</span></a><span class="Other">;</span> <span class="Identifier">worker</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Join one interchangeable service on this reactor. Install watchReadyTcp before relying on automatic peer service.
+
   </dd>
 </div>
 
 </div>
 <div id="peerEndpoint-procs-all">
   <div id="peerEndpoint,TcpStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#peerEndpoint%2CTcpStream"><span class="Identifier">peerEndpoint</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">tuple</span><span class="Other">[</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">]</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#peerEndpoint%2CTcpStream"><span class="Identifier">peerEndpoint</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">tuple</span><span class="Other">[</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">]</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Return the connected peer endpoint for this stream. The endpoint is queried on demand so accepting a connection does not allocate or format an address that most protocols never inspect. On failure, returns (&quot;&quot;, 0).
-    
+
   </dd>
 </div>
 
 </div>
 <div id="pollWritevBorrowed-procs-all">
   <div id="pollWritevBorrowed,TcpStream,string,pointer,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#pollWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint"><span class="Identifier">pollWritevBorrowed</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span> <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#pollWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint"><span class="Identifier">pollWritevBorrowed</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span> <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Poll a two-part write. A nil result indicates synchronous success. Otherwise keep both buffers valid until the returned future finishes, including on partial writes.
@@ -390,15 +567,53 @@
 </div>
 
 </div>
+<div id="returnLease-procs-all">
+  <div id="returnLease,TcpStream">
+  <dt><pre><span class="Keyword">proc</span> <a href="#returnLease%2CTcpStream"><span class="Identifier">returnLease</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
+    <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+                                 <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Return after a complete message, with no pending read or write. The caller must have consumed any buffered input.
+
+  </dd>
+</div>
+
+</div>
+<div id="setLeaseCancellation-procs-all">
+  <div id="setLeaseCancellation,TcpStream,proc)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setLeaseCancellation%2CTcpStream%2Cproc%29"><span class="Identifier">setLeaseCancellation</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">cancel</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Register a local cancellation callback for suspended work. A revocation that arrived during entry is delivered immediately.
+
+  </dd>
+</div>
+
+</div>
 <div id="startWritevBorrowed-procs-all">
   <div id="startWritevBorrowed,TcpStream,string,pointer,int,CpsVoidFuture">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint%2CCpsVoidFuture"><span class="Identifier">startWritevBorrowed</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span>
-                         <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startWritevBorrowed%2CTcpStream%2Cstring%2Cpointer%2Cint%2CCpsVoidFuture"><span class="Identifier">startWritevBorrowed</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">first</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">second</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">;</span>
+                         <span class="Identifier">size</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">pending</span><span class="Other">:</span> <span class="Keyword">var</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Poll directly into an empty slot. On immediate success it remains nil. Otherwise keep both buffers alive and unchanged until completion.
+
+  </dd>
+</div>
+
+</div>
+<div id="takeIdleTcp-procs-all">
+  <div id="takeIdleTcp,IdleTcpWorker">
+  <dt><pre><span class="Keyword">proc</span> <a href="#takeIdleTcp%2CIdleTcpWorker"><span class="Identifier">takeIdleTcp</span></a><span class="Other">(</span><span class="Identifier">w</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a><span class="Other">;</span> <span class="Identifier">accept</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Call at regular intervals on the reactor, even when at capacity. A false accept only publishes progress and retires local duplicates. A leased stream is a helper-local view. Return it at the next clean message boundary or close it to terminate the connection.
 
   </dd>
 </div>
@@ -408,11 +623,11 @@
   <div id="tcpConnect,string,int,Domain,Positive">
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnect%2Cstring%2Cint%2CDomain%2CPositive"><span class="Identifier">tcpConnect</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
     <span class="Identifier">resolvedAddressTimeoutMs</span><span class="Other">:</span> <span class="Identifier">Positive</span> <span class="Other">=</span> <span class="Identifier">TcpConnectPerAddressTimeoutMs</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
                  <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span>
                  <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Resolve and dial with a timeout per resolved address. The final descriptor release is synchronous.
 
   </dd>
@@ -420,13 +635,13 @@
 <div id="tcpConnect,string,int,Domain,Positive,bool">
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnect%2Cstring%2Cint%2CDomain%2CPositive%2Cbool"><span class="Identifier">tcpConnect</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
     <span class="Identifier">resolvedAddressTimeoutMs</span><span class="Other">:</span> <span class="Identifier">Positive</span> <span class="Other">=</span> <span class="Identifier">TcpConnectPerAddressTimeoutMs</span><span class="Other">;</span>
-                <span class="Identifier">deferRelease</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                <span class="Identifier">deferRelease</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Connect to a remote host:port asynchronously. Resolves the hostname via the async DNS resolver (with caching), then connects to the IP. Each address returned by DNS gets up to <tt class="docutils literal"><span class="pre"><span class="Identifier">resolvedAddressTimeoutMs</span></span></tt> before the next address is tried. Literal IPs skip this retry policy. Use an outer deadline to limit DNS and all connection attempts together. deferRelease has the same ephemeral-port semantics as tcpConnectIp.
-    
+
   </dd>
 </div>
 
@@ -435,10 +650,10 @@
   <div id="tcpConnectIp,string,int,Domain,proc(SocketHandle)">
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cproc%28SocketHandle%29"><span class="Identifier">tcpConnectIp</span></a><span class="Other">(</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
                   <span class="Identifier">configureSocket</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-                 <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Dial a numeric address, optionally configuring the socket before connect. The final descriptor release is synchronous.
 
   </dd>
@@ -447,12 +662,13 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpConnectIp%2Cstring%2Cint%2CDomain%2Cbool%2Cproc%28SocketHandle%29"><span class="Identifier">tcpConnectIp</span></a><span class="Other">(</span><span class="Identifier">ip</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span>
                   <span class="Identifier">deferRelease</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span>
                   <span class="Identifier">configureSocket</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span>
+                          <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
+                          <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Connect to a pre-resolved IP:port asynchronously. Returns a TcpStream. Use this when you already have the IP address and want to skip DNS. An optional source binding runs before connect(). A failed binding closes the new socket and fails this dial without sending a SYN. For ephemeral ports, deferRelease lets the macOS worker pool retire the final fd after a failed attempt or graceful stream close. Explicit closeImmediately and all ordinary calls stay synchronous.
-    
+
   </dd>
 </div>
 
@@ -462,21 +678,33 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#tcpListen%2Cstring%2Cint%2Cint%2CDomain%2Cbool%2Cbool%2Cint%2Cbool"><span class="Identifier">tcpListen</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">backlog</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">4096</span><span class="Other">;</span>
                <span class="Identifier">domain</span><span class="Other">:</span> <span class="Identifier">Domain</span> <span class="Other">=</span> <span class="Identifier">AF_INET</span><span class="Other">;</span> <span class="Identifier">dualStack</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span>
                <span class="Identifier">reusePort</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span> <span class="Identifier">deferAcceptSeconds</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
-               <span class="Identifier">noDelay</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="tcp.html#TcpListener"><span class="Identifier">TcpListener</span></a> {.
+               <span class="Identifier">noDelay</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="#TcpListener"><span class="Identifier">TcpListener</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">AsyncIoError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Create a TCP listening socket. Binds to host:port and starts listening. This is a synchronous operation — the socket is ready for accept() calls. When <tt class="docutils literal"><span class="pre"><span class="Identifier">dualStack</span></span></tt> is true and <tt class="docutils literal"><span class="pre"><span class="Identifier">domain</span></span></tt> is AF_INET6, sets IPV6_V6ONLY=0 so the socket accepts both IPv4 (as ::ffff:x.x.x.x) and IPv6 connections. <tt class="docutils literal"><span class="pre"><span class="Identifier">reusePort</span></span></tt> opts into kernel flow distribution across matching listeners. On Linux, <tt class="docutils literal"><span class="pre"><span class="Identifier">deferAcceptSeconds</span> <span class="Operator">&gt;</span> <span class="DecNumber">0</span></span></tt> delays accept readiness until request data arrives (or the timeout expires), avoiding empty-socket wakeups. <tt class="docutils literal"><span class="pre"><span class="Identifier">noDelay</span></span></tt> disables Nagle once on the listener. Linux inherits this option into accepted sockets, avoiding a setsockopt syscall for every connection.
-    
+
+  </dd>
+</div>
+
+</div>
+<div id="waitAtMessageBoundary-procs-all">
+  <div id="waitAtMessageBoundary,TcpStream,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitAtMessageBoundary%2CTcpStream%2Cint"><span class="Identifier">waitAtMessageBoundary</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Wait for input without retaining any protocol state across messages. Migration closes the old stream. With execution leases, a helper can serve complete messages while the original task remains parked. A partial message, buffered input or pending write is not a boundary.
+
   </dd>
 </div>
 
 </div>
 <div id="waitReadable-procs-all">
   <div id="waitReadable,TcpStream,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#waitReadable%2CTcpStream%2Cint"><span class="Identifier">waitReadable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitReadable%2CTcpStream%2Cint"><span class="Identifier">waitReadable</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Wait for input or EOF without consuming bytes. Positive deadlines fail with TimeoutError. Only one read or read wait may be pending per socket. Keep the stream on its reactor and close it through the stream API.
@@ -487,7 +715,7 @@
 </div>
 <div id="waitReadableFrame-procs-all">
   <div id="waitReadableFrame,TcpStream,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#waitReadableFrame%2CTcpStream%2Cint"><span class="Identifier">waitReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#waitReadableFrame%2CTcpStream%2Cint"><span class="Identifier">waitReadableFrame</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">auto</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -497,9 +725,23 @@
 </div>
 
 </div>
+<div id="watchReadyTcp-procs-all">
+  <div id="watchReadyTcp,IdleTcpWorker,int,proc),proc(TcpStream)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#watchReadyTcp%2CIdleTcpWorker%2Cint%2Cproc%29%2Cproc%28TcpStream%29"><span class="Identifier">watchReadyTcp</span></a><span class="Other">(</span><span class="Identifier">w</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a><span class="Other">;</span> <span class="Identifier">maxBatch</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span>
+                   <span class="Identifier">available</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">closure</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}<span class="Other">;</span>
+                   <span class="Identifier">accept</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    On an MT worker, include peer input when this reactor would park. The capacity check must only inspect owner-local state. The receiver owns each new stream and must start service or close it. Only one service can install this wait on a worker.
+
+  </dd>
+</div>
+
+</div>
 <div id="writeWaitHandle-procs-all">
   <div id="writeWaitHandle,TcpStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#writeWaitHandle%2CTcpStream"><span class="Identifier">writeWaitHandle</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#writeWaitHandle%2CTcpStream"><span class="Identifier">writeWaitHandle</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ConnectionClosedError</span><span class="Other">,</span> <span class="Identifier">AsyncIoError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -512,10 +754,29 @@
 
   </dl>
 </div>
+<div class="section" id="15">
+  <h1><a class="toc-backref" href="#15">Iterators</a></h1>
+  <dl class="item">
+    <div id="takeIdleTcpBatch-iterators-all">
+  <div id="takeIdleTcpBatch.i,IdleTcpWorker,int">
+  <dt><pre><span class="Keyword">iterator</span> <a href="#takeIdleTcpBatch.i%2CIdleTcpWorker%2Cint"><span class="Identifier">takeIdleTcpBatch</span></a><span class="Other">(</span><span class="Identifier">w</span><span class="Other">:</span> <a href="#IdleTcpWorker"><span class="Identifier">IdleTcpWorker</span></a><span class="Other">;</span> <span class="Identifier">maxBatch</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="#TcpStream"><span class="Identifier">TcpStream</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Manually visit one peer. Zero only performs local cleanup. Each yield transfers one stream. Start service or close it before continuing. Break when capacity runs out. No second socket is claimed while application code is running. Lease workers can claim only after installing watchReadyTcp.
+
+  </dd>
+</div>
+
+</div>
+
+  </dl>
+</div>
 <div class="section" id="19">
   <h1><a class="toc-backref" href="#19">Exports</a></h1>
   <dl class="item">
-    <a href="../private/frame_wait.html#FrameSignal"><span class="Identifier">FrameSignal</span></a>, <a href="../private/socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a>, <a href="../private/frame_wait.html#stopped,FrameSignal"><span class="Identifier">stopped</span></a>
+    <a href="../private/idle_slots.html#IdleTcpGroup"><span class="Identifier">IdleTcpGroup</span></a>, <a href="../private/idle_slots.html#newIdleTcpGroup,int,int,int"><span class="Identifier">newIdleTcpGroup</span></a>, <a href="../private/idle_slots.html#ReadyTcpGroup"><span class="Identifier">ReadyTcpGroup</span></a>, <a href="../private/idle_slots.html#newReadyTcpGroup,int,int"><span class="Identifier">newReadyTcpGroup</span></a>, <a href="../private/idle_slots.html#LeaseTcpGroup"><span class="Identifier">LeaseTcpGroup</span></a>, <a href="../private/idle_slots.html#newLeaseTcpGroup,int,int"><span class="Identifier">newLeaseTcpGroup</span></a>, <a href="../private/idle_slots.html#newProgressTcpGroup,int,int"><span class="Identifier">newProgressTcpGroup</span></a>, <a href="../private/frame_wait.html#FrameSignal"><span class="Identifier">FrameSignal</span></a>, <a href="../private/socket_stream.html#SignalReadDriver"><span class="Identifier">SignalReadDriver</span></a>, <a href="../private/frame_wait.html#stopped,FrameSignal"><span class="Identifier">stopped</span></a>, <a href="../private/idle_slots.html#stopped,IdleEndpoint,LeaseToken"><span class="Identifier">stopped</span></a>
   </dl>
 </div>
 
@@ -525,10 +786,10 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 18:13:36 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:53:39 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

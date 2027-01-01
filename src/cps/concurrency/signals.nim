@@ -87,14 +87,13 @@ proc drainSignalPipe() =
     for i in 0 ..< n:
       let sig = cint(buf[i])
       if sig < MaxSignals:
+        # Persistent registrations keep an owner for the next signal.
         for handler in signalHandlers[sig]:
-          let h = handler
-          loop.scheduleCallback(h)
+          loop.scheduleCallback(handler)
         if oneShotHandlers[sig].len > 0:
-          let oneShots = move(oneShotHandlers[sig])
-          for handler in oneShots:
-            let h = handler
-            loop.scheduleCallback(h)
+          var oneShots = move(oneShotHandlers[sig])
+          for handler in oneShots.mitems:
+            loop.scheduleCallback(move(handler))
 
 # ============================================================
 # Init / Deinit

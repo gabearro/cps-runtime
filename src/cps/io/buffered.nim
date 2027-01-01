@@ -11,7 +11,7 @@ import ../runtime
 import ../eventloop
 import ./streams
 when not (defined(js) or defined(nimdoc) or defined(nimscript)):
-  from ../private/socket_stream import readIntoStream
+  from ../private/socket_stream import readIntoStream, writeStreamOwned
 
 # ============================================================
 # BufferedReader
@@ -96,8 +96,19 @@ proc extract(br: BufferedReader, count: int): string {.inline.} =
     copyMem(addr result[0], addr br.buf[br.pos], count)
   br.pos += count
 
+proc takeBuffer(br: BufferedReader, count: int): string {.inline.} =
+  # Transfer a complete chunk starting at zero. The next fill allocates
+  # fresh storage, so any parser's cached generation is now invalid.
+  assert br.pos == 0 and count >= 0 and count <= br.cap
+  br.changeStorage()
+  result = move(br.buf)
+  result.setLen(count)
+  br.cap = 0
+
 proc extractRemaining(br: BufferedReader): string {.inline.} =
   ## Extract all remaining buffered data.
+  if br.pos == 0 and br.cap > 0 and br.cap >= br.buf.len - br.cap:
+    return br.takeBuffer(br.cap)
   br.extract(br.available)
 
 proc drainBuffer*(br: BufferedReader): string =
@@ -242,8 +253,9 @@ proc appendReadData(br: BufferedReader, data: string) {.inline.} =
   copyMem(addr br.buf[br.cap], unsafeAddr data[0], data.len)
   br.cap += data.len
 
-proc finishPendingFill(br: BufferedReader, streamFut: CpsFuture[string]): CpsFuture[bool] =
+proc finishPendingFill(br: BufferedReader, source: sink CpsFuture[string]): CpsFuture[bool] =
   # Keep the fallback callback environment off synchronous fills.
+  let streamFut = move(source)
   let fut = newCpsFuture[bool]()
   fut.addFailureCallback(proc() =
     if fut.isCancelled: streamFut.cancel()
@@ -287,7 +299,7 @@ proc fillAfterPoll*(br: BufferedReader): CpsFuture[bool] =
     return br.fillWhenReadable()
 
   # Allocating fallback: use stream.read() (creates temp string + CpsFuture)
-  let streamFut = br.stream.read(br.bufSize)
+  var streamFut = br.stream.read(br.bufSize)
 
   if streamFut.finished():
     if streamFut.hasError():
@@ -299,7 +311,7 @@ proc fillAfterPoll*(br: BufferedReader): CpsFuture[bool] =
     br.appendReadData(data)
     return cachedCompletedFuture(true)
 
-  br.finishPendingFill(streamFut)
+  br.finishPendingFill(move(streamFut))
 
 proc fillBuffer*(br: BufferedReader): CpsFuture[bool] =
   ## Read a chunk from the underlying stream into the buffer.
@@ -430,12 +442,7 @@ proc extractHeaderBlock*(br: BufferedReader, endIdx: int): string {.inline.} =
   # backing string instead of allocating and copying it. The next fill grows a
   # fresh buffer lazily. Pipelined/body bytes still use the preserving path.
   if br.pos == 0 and endIdx + 4 == br.cap:
-    br.changeStorage()
-    result = move(br.buf)
-    result.setLen(endIdx)
-    br.pos = 0
-    br.cap = 0
-    return
+    return br.takeBuffer(endIdx)
   let blockLen = endIdx - br.pos
   result = br.extract(blockLen)
   br.pos += 4  # skip \r\n\r\n (extract already advanced by blockLen)
@@ -577,9 +584,12 @@ proc flush*(bw: BufferedWriter): CpsVoidFuture =
   ## Flush the internal buffer to the underlying stream.
   if bw.buf.len == 0:
     return completedVoidFuture()
-  let data = move bw.buf
+  var data = move(bw.buf)
   bw.buf = newStringOfCap(bw.bufSize)
-  bw.stream.write(data)
+  when declared(writeStreamOwned):
+    bw.stream.writeStreamOwned(move(data))
+  else:
+    bw.stream.write(data)
 
 proc write*(bw: BufferedWriter, data: string): CpsVoidFuture =
   ## Write data to the buffer. Auto-flushes when buffer exceeds bufSize.

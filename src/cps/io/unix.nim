@@ -9,7 +9,7 @@ when not defined(posix):
 import std/[nativesockets, os]
 import ../runtime
 import ../eventloop
-import ../private/platform
+import ../private/platform except SOCK_STREAM
 import ../private/socket_stream
 import ./streams
 
@@ -114,7 +114,7 @@ proc unixConnect*(path: string): CpsFuture[UnixStream] =
 
   if res == 0.cint:
     fdClosed = true
-    fut.complete(newUnixStream(fd))
+    fut.completeOwned(newUnixStream(fd))
     return fut
 
   let errCode = osLastError()

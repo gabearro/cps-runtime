@@ -19,9 +19,9 @@ nim	AsyncEvent	cps/concurrency/sync.html#AsyncEvent	type AsyncEvent		250
 nim	newAsyncEvent	cps/concurrency/sync.html#newAsyncEvent	proc newAsyncEvent(): AsyncEvent		260
 nim	wait	cps/concurrency/sync.html#wait,AsyncEvent	proc wait(ev: AsyncEvent): CpsVoidFuture		271
 nim	set	cps/concurrency/sync.html#set,AsyncEvent	proc set(ev: AsyncEvent)		282
-nim	clear	cps/concurrency/sync.html#clear,AsyncEvent	proc clear(ev: AsyncEvent)		293
-nim	isSet	cps/concurrency/sync.html#isSet,AsyncEvent	proc isSet(ev: AsyncEvent): bool		298
-nim	close	cps/concurrency/sync.html#close,AsyncEvent	proc close(ev: AsyncEvent)		303
-nim	withPermit	cps/concurrency/sync.html#withPermit.t,AsyncSemaphore,untyped	template withPermit(sem: AsyncSemaphore; body: untyped)		319
-nim	withLock	cps/concurrency/sync.html#withLock.t,AsyncMutex,untyped	template withLock(m: AsyncMutex; body: untyped)		328
+nim	clear	cps/concurrency/sync.html#clear,AsyncEvent	proc clear(ev: AsyncEvent)		292
+nim	isSet	cps/concurrency/sync.html#isSet,AsyncEvent	proc isSet(ev: AsyncEvent): bool		297
+nim	close	cps/concurrency/sync.html#close,AsyncEvent	proc close(ev: AsyncEvent)		302
+nim	withPermit	cps/concurrency/sync.html#withPermit.t,AsyncSemaphore,untyped	template withPermit(sem: AsyncSemaphore; body: untyped)		317
+nim	withLock	cps/concurrency/sync.html#withLock.t,AsyncMutex,untyped	template withLock(m: AsyncMutex; body: untyped)		326
 nimgrp	close	cps/concurrency/sync.html#close-procs-all	proc		130

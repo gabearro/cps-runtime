@@ -1,0 +1,56 @@
+nimTitle	idle_slots	cps/private/idle_slots.html	module cps/private/idle_slots		0
+nim	IdleTcpGroup	cps/private/idle_slots.html#IdleTcpGroup	object IdleTcpGroup		70
+nim	IdleEndpoint	cps/private/idle_slots.html#IdleEndpoint	type IdleEndpoint		73
+nim	IdleTicket	cps/private/idle_slots.html#IdleTicket	type IdleTicket		80
+nim	LeaseToken	cps/private/idle_slots.html#LeaseToken	object LeaseToken		88
+nim	newIdleTcpGroup	cps/private/idle_slots.html#newIdleTcpGroup,int,int,int	proc newIdleTcpGroup(workers: int; slotsPerWorker = 1024; stallMs = 12): IdleTcpGroup		172
+nim	ReadyTcpGroup	cps/private/idle_slots.html#ReadyTcpGroup	object ReadyTcpGroup		182
+nim	newReadyTcpGroup	cps/private/idle_slots.html#newReadyTcpGroup,int,int	proc newReadyTcpGroup(workers: int; slotsPerWorker = 1024): ReadyTcpGroup		186
+nim	LeaseTcpGroup	cps/private/idle_slots.html#LeaseTcpGroup	object LeaseTcpGroup		191
+nim	newLeaseTcpGroup	cps/private/idle_slots.html#newLeaseTcpGroup,int,int	proc newLeaseTcpGroup(workers: int; slotsPerWorker = 1024): LeaseTcpGroup		196
+nim	newProgressTcpGroup	cps/private/idle_slots.html#newProgressTcpGroup,int,int	proc newProgressTcpGroup(workers: int; slotsPerWorker = 1024): LeaseTcpGroup		202
+nim	attachIdleEndpoint	cps/private/idle_slots.html#attachIdleEndpoint,IdleTcpGroup,int	proc attachIdleEndpoint(group: IdleTcpGroup; number: int): IdleEndpoint		218
+nim	leasing	cps/private/idle_slots.html#leasing,IdleEndpoint	proc leasing(ep: IdleEndpoint): bool		236
+nim	attachIdleEndpoint	cps/private/idle_slots.html#attachIdleEndpoint,ReadyTcpGroup,int	proc attachIdleEndpoint(group: ReadyTcpGroup; number: int): IdleEndpoint		241
+nim	attachIdleEndpoint	cps/private/idle_slots.html#attachIdleEndpoint,LeaseTcpGroup,int	proc attachIdleEndpoint(group: LeaseTcpGroup; number: int): IdleEndpoint		245
+nim	sharing	cps/private/idle_slots.html#sharing,IdleEndpoint	proc sharing(ep: IdleEndpoint): bool		249
+nim	peerWait	cps/private/idle_slots.html#peerWait,IdleEndpoint	proc peerWait(ep: IdleEndpoint): PeerWait		253
+nim	retirementFd	cps/private/idle_slots.html#retirementFd,IdleEndpoint	proc retirementFd(ep: IdleEndpoint): SocketHandle		267
+nim	drainRetirements	cps/private/idle_slots.html#drainRetirements,IdleEndpoint	proc drainRetirements(ep: IdleEndpoint)		271
+nim	continueRetirements	cps/private/idle_slots.html#continueRetirements,IdleEndpoint	proc continueRetirements(ep: IdleEndpoint)		275
+nim	enroll	cps/private/idle_slots.html#enroll,IdleEndpoint,AsyncStream,SocketHandle,Domain	proc enroll(ep: IdleEndpoint; client: AsyncStream; fd: SocketHandle; domain: Domain): IdleTicket		279
+nim	bindTask	cps/private/idle_slots.html#bindTask,IdleTicket,CpsVoidFuture	proc bindTask(t: IdleTicket; task: CpsVoidFuture)		313
+nim	offer	cps/private/idle_slots.html#offer,IdleTicket,int64,int64	proc offer(t: IdleTicket; deadline: int64; duration = 0'i64)		352
+nim	retainHere	cps/private/idle_slots.html#retainHere,IdleTicket	proc retainHere(t: IdleTicket): bool		373
+nim	normalRetire	cps/private/idle_slots.html#normalRetire	RetireDisposition.normalRetire		378
+nim	transferredRetire	cps/private/idle_slots.html#transferredRetire	RetireDisposition.transferredRetire		378
+nim	deferredLeaseRetire	cps/private/idle_slots.html#deferredLeaseRetire	RetireDisposition.deferredLeaseRetire		378
+nim	gracefulLeaseRetire	cps/private/idle_slots.html#gracefulLeaseRetire	RetireDisposition.gracefulLeaseRetire		378
+nim	immediateLeaseRetire	cps/private/idle_slots.html#immediateLeaseRetire	RetireDisposition.immediateLeaseRetire		378
+nim	RetireDisposition	cps/private/idle_slots.html#RetireDisposition	enum RetireDisposition		378
+nim	serveLocal	cps/private/idle_slots.html#serveLocal	BoundaryAction.serveLocal		384
+nim	deferToPeer	cps/private/idle_slots.html#deferToPeer	BoundaryAction.deferToPeer		384
+nim	staleGrant	cps/private/idle_slots.html#staleGrant	BoundaryAction.staleGrant		384
+nim	peerClosed	cps/private/idle_slots.html#peerClosed	BoundaryAction.peerClosed		384
+nim	BoundaryAction	cps/private/idle_slots.html#BoundaryAction	enum BoundaryAction		384
+nim	LeaseRepair	cps/private/idle_slots.html#LeaseRepair	object LeaseRepair		385
+nim	leasing	cps/private/idle_slots.html#leasing,IdleTicket	proc leasing(t: IdleTicket): bool		389
+nim	leaseRead	cps/private/idle_slots.html#leaseRead,IdleTicket	proc leaseRead(t: IdleTicket): BoundaryAction		393
+nim	leaseTimeout	cps/private/idle_slots.html#leaseTimeout,IdleTicket,int64	proc leaseTimeout(t: IdleTicket; now: int64): int64		418
+nim	retire	cps/private/idle_slots.html#retire,IdleTicket	proc retire(ticket: var IdleTicket; graceful = false): RetireDisposition		465
+nim	ownerUnregistered	cps/private/idle_slots.html#ownerUnregistered,IdleTicket	proc ownerUnregistered(ticket: var IdleTicket)		507
+nim	checkRevocations	cps/private/idle_slots.html#checkRevocations,IdleEndpoint	proc checkRevocations(ep: IdleEndpoint): bool		527
+nim	needsLeaseClose	cps/private/idle_slots.html#needsLeaseClose,IdleTicket	proc needsLeaseClose(t: IdleTicket): bool		531
+nim	repairLease	cps/private/idle_slots.html#repairLease,IdleTicket	proc repairLease(t: IdleTicket): LeaseRepair		536
+nim	stopOffering	cps/private/idle_slots.html#stopOffering,IdleEndpoint	proc stopOffering(ep: IdleEndpoint)		555
+nim	detach	cps/private/idle_slots.html#detach,IdleEndpoint	proc detach(ep: IdleEndpoint)		562
+nim	heartbeat	cps/private/idle_slots.html#heartbeat,IdleEndpoint	proc heartbeat(ep: IdleEndpoint)		567
+nim	nextMoved	cps/private/idle_slots.html#nextMoved,IdleEndpoint	proc nextMoved(ep: IdleEndpoint): int		572
+nim	transferred	cps/private/idle_slots.html#transferred,IdleTicket	proc transferred(t: IdleTicket): bool		579
+nim	nextPeer	cps/private/idle_slots.html#nextPeer,IdleEndpoint	proc nextPeer(ep: IdleEndpoint): int		587
+nim	borrowed	cps/private/idle_slots.html#borrowed,LeaseToken	proc borrowed(token: LeaseToken): bool		622
+nim	stopped	cps/private/idle_slots.html#stopped,IdleEndpoint,LeaseToken	proc stopped(ep: IdleEndpoint; token: LeaseToken): bool		626
+nim	finish	cps/private/idle_slots.html#finish,IdleEndpoint,sinkLeaseToken,bool,bool	proc finish(ep: IdleEndpoint; token: sink LeaseToken; closeConnection, graceful: bool)		638
+nim	tryTake	cps/private/idle_slots.html#tryTake,IdleEndpoint,int,Domain,LeaseToken,SpareTurn	proc tryTake(ep: IdleEndpoint; source: int; domain: var Domain;\n        lease: var LeaseToken; turn: var SpareTurn): SocketHandle		770
+nimgrp	attachidleendpoint	cps/private/idle_slots.html#attachIdleEndpoint-procs-all	proc		218
+nimgrp	leasing	cps/private/idle_slots.html#leasing-procs-all	proc		236

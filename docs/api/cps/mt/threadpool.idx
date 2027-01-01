@@ -2,9 +2,9 @@ nimTitle	threadpool	cps/mt/threadpool.html	module cps/mt/threadpool		0
 nim	ThreadSetupProc	cps/mt/threadpool.html#ThreadSetupProc	type ThreadSetupProc		15
 nim	RawPoolTaskProc	cps/mt/threadpool.html#RawPoolTaskProc	type RawPoolTaskProc		17
 nim	RawPoolJobHeader	cps/mt/threadpool.html#RawPoolJobHeader	object RawPoolJobHeader		19
-nim	ThreadPool	cps/mt/threadpool.html#ThreadPool	type ThreadPool		33
-nim	newThreadPool	cps/mt/threadpool.html#newThreadPool,int,ThreadSetupProc,pointer,int	proc newThreadPool(numThreads: int = 0; workerSetup: ThreadSetupProc = nil;\n              workerSetupCtx: pointer = nil; maxPendingTasks: int = 65536): ThreadPool		84
-nim	submitRawJob	cps/mt/threadpool.html#submitRawJob,ThreadPool,pointer	proc submitRawJob(pool: ThreadPool; job: pointer): bool		125
-nim	trySubmitRawJob	cps/mt/threadpool.html#trySubmitRawJob,ThreadPool,pointer	proc trySubmitRawJob(pool: ThreadPool; job: pointer): bool		130
-nim	len	cps/mt/threadpool.html#len,ThreadPool	proc len(pool: ThreadPool): int		134
-nim	shutdown	cps/mt/threadpool.html#shutdown,ThreadPool	proc shutdown(pool: ThreadPool)		138
+nim	ThreadPool	cps/mt/threadpool.html#ThreadPool	type ThreadPool		35
+nim	newThreadPool	cps/mt/threadpool.html#newThreadPool,int,ThreadSetupProc,pointer,int	proc newThreadPool(numThreads: int = 0; workerSetup: ThreadSetupProc = nil;\n              workerSetupCtx: pointer = nil; maxPendingTasks: int = 65536): ThreadPool		80
+nim	submitRawJob	cps/mt/threadpool.html#submitRawJob,ThreadPool,pointer	proc submitRawJob(pool: ThreadPool; job: pointer): bool		119
+nim	trySubmitRawJob	cps/mt/threadpool.html#trySubmitRawJob,ThreadPool,pointer	proc trySubmitRawJob(pool: ThreadPool; job: pointer): bool		124
+nim	len	cps/mt/threadpool.html#len,ThreadPool	proc len(pool: ThreadPool): int		128
+nim	shutdown	cps/mt/threadpool.html#shutdown,ThreadPool	proc shutdown(pool: ThreadPool)		132

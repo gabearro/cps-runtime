@@ -1,15 +1,18 @@
 nimTitle	socket_selector	cps/private/socket_selector.html	module cps/private/socket_selector		0
-nim	SocketEvent	cps/private/socket_selector.html#SocketEvent	object SocketEvent		15
-nim	SocketSelector	cps/private/socket_selector.html#SocketSelector	type SocketSelector		36
-nim	newSocketSelector	cps/private/socket_selector.html#newSocketSelector	proc newSocketSelector[T](): SocketSelector[T]		49
-nim	close	cps/private/socket_selector.html#close,SocketSelector[T]	proc close[T](s: SocketSelector[T])		63
-nim	isEmpty	cps/private/socket_selector.html#isEmpty,SocketSelector[T]	proc isEmpty[T](s: SocketSelector[T]): bool		67
-nim	contains	cps/private/socket_selector.html#contains,SocketSelector[T],	proc contains[T](s: SocketSelector[T]; fd: int | SocketHandle): bool		74
-nim	getData	cps/private/socket_selector.html#getData,SocketSelector[T],	proc getData[T](s: SocketSelector[T]; fd: int | SocketHandle): var T		80
-nim	readInterest	cps/private/socket_selector.html#readInterest,SocketSelector[T],SocketHandle	proc readInterest[T](s: SocketSelector[T]; fd: SocketHandle): bool		84
-nim	unregister	cps/private/socket_selector.html#unregister,SocketSelector[T],SocketHandle	proc unregister[T](s: SocketSelector[T]; fd: SocketHandle)		136
-nim	registerHandle	cps/private/socket_selector.html#registerHandle,SocketSelector[T],SocketHandle,set[Event],sinkT	proc registerHandle[T](s: SocketSelector[T]; fd: SocketHandle; events: set[Event];\n                  data: sink T)		149
-nim	updateHandle	cps/private/socket_selector.html#updateHandle,SocketSelector[T],SocketHandle,set[Event]	proc updateHandle[T](s: SocketSelector[T]; fd: SocketHandle; events: set[Event])		164
-nim	selectInto	cps/private/socket_selector.html#selectInto,SocketSelector[T],int64,openArray[SocketEvent]	proc selectInto[T](s: SocketSelector[T]; timeout: int64;\n              events: var openArray[SocketEvent]): int		224
-nim	fd	cps/private/socket_selector.html#fd,SocketEvent	proc fd(e: SocketEvent): int		245
-nim	registration	cps/private/socket_selector.html#registration,SocketSelector[T],SocketEvent	proc registration[T](s: SocketSelector[T]; e: SocketEvent): ptr T		249
+nim	SocketEvent	cps/private/socket_selector.html#SocketEvent	type SocketEvent		10
+nim	ReplacementGrant	cps/private/socket_selector.html#ReplacementGrant	object ReplacementGrant		34
+nim	SocketSelector	cps/private/socket_selector.html#SocketSelector	type SocketSelector		47
+nim	newSocketSelector	cps/private/socket_selector.html#newSocketSelector	proc newSocketSelector[T](): SocketSelector[T]		62
+nim	close	cps/private/socket_selector.html#close,SocketSelector[T]	proc close[T](s: SocketSelector[T])		76
+nim	isEmpty	cps/private/socket_selector.html#isEmpty,SocketSelector[T]	proc isEmpty[T](s: SocketSelector[T]): bool		80
+nim	contains	cps/private/socket_selector.html#contains,SocketSelector[T],	proc contains[T](s: SocketSelector[T]; fd: int | SocketHandle): bool		87
+nim	getData	cps/private/socket_selector.html#getData,SocketSelector[T],	proc getData[T](s: SocketSelector[T]; fd: int | SocketHandle): var T		93
+nim	readInterest	cps/private/socket_selector.html#readInterest,SocketSelector[T],SocketHandle	proc readInterest[T](s: SocketSelector[T]; fd: SocketHandle): bool		97
+nim	unregister	cps/private/socket_selector.html#unregister,SocketSelector[T],SocketHandle	proc unregister[T](s: SocketSelector[T]; fd: SocketHandle)		236
+nim	unregisterForReplacement	cps/private/socket_selector.html#unregisterForReplacement,SocketSelector[T],SocketHandle	proc unregisterForReplacement[T](s: SocketSelector[T]; fd: SocketHandle): ReplacementGrant		240
+nim	discardReplacement	cps/private/socket_selector.html#discardReplacement,SocketSelector[T],SocketHandle	proc discardReplacement[T](s: SocketSelector[T]; fd: SocketHandle)		245
+nim	registerHandle	cps/private/socket_selector.html#registerHandle,SocketSelector[T],SocketHandle,set[Event],sinkT	proc registerHandle[T](s: SocketSelector[T]; fd: SocketHandle; events: set[Event];\n                  data: sink T; replacement = default(ReplacementGrant))		310
+nim	updateHandle	cps/private/socket_selector.html#updateHandle,SocketSelector[T],SocketHandle,set[Event]	proc updateHandle[T](s: SocketSelector[T]; fd: SocketHandle; events: set[Event])		319
+nim	fd	cps/private/socket_selector.html#fd,EpollEvent	proc fd(e: SocketEvent): int		428
+nim	selectInto	cps/private/socket_selector.html#selectInto,SocketSelector[T],int64,openArray[EpollEvent],staticbool	proc selectInto[T](s: SocketSelector[T]; timeout: int64;\n              events: var openArray[SocketEvent];\n              reportInterrupt: static bool = false): int		432
+nim	registration	cps/private/socket_selector.html#registration,SocketSelector[T],EpollEvent	proc registration[T](s: SocketSelector[T]; e: SocketEvent): ptr T		460

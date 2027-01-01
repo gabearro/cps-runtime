@@ -1,28 +1,45 @@
 nimTitle	tcp	cps/io/tcp.html	module cps/io/tcp		0
-nim	TcpStream	cps/io/tcp.html#TcpStream	type TcpStream		58
-nim	defersSocketRelease	cps/io/tcp.html#defersSocketRelease,TcpStream	proc defersSocketRelease(s: TcpStream): bool		63
-nim	writeWaitHandle	cps/io/tcp.html#writeWaitHandle,TcpStream	proc writeWaitHandle(s: TcpStream): SocketHandle		69
-nim	waitReadable	cps/io/tcp.html#waitReadable,TcpStream,int	proc waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture		76
-nim	startWritevBorrowed	cps/io/tcp.html#startWritevBorrowed,TcpStream,string,pointer,int,CpsVoidFuture	proc startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;\n                    pending: var CpsVoidFuture)		82
-nim	pollWritevBorrowed	cps/io/tcp.html#pollWritevBorrowed,TcpStream,string,pointer,int	proc pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture		88
-nim	waitReadableFrame	cps/io/tcp.html#waitReadableFrame,TcpStream,int	proc waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto		94
-nim	driveReadableFrame	cps/io/tcp.html#driveReadableFrame,TcpStream,int,ReadDriver	proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto		100
-nim	driveReadableSignal	cps/io/tcp.html#driveReadableSignal,TcpStream,int,SignalReadDriver	proc driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto		108
-nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		150
-nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		163
-nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,bool,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             deferRelease: bool;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		175
-nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		291
-nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive,bool	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;\n           deferRelease: bool): CpsFuture[TcpStream]		301
-nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[\n    TcpStream]		372
-nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		383
-nim	TcpAcceptPressureError	cps/io/tcp.html#TcpAcceptPressureError	object TcpAcceptPressureError		392
-nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		396
-nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		397
-nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 4096;\n          domain: Domain = AF_INET; dualStack: bool = false;\n          reusePort: bool = false; deferAcceptSeconds: int = 0;\n          noDelay: bool = false): TcpListener		417
-nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		501
-nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		511
-nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		542
-nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 16)		592
-nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		695
-nimgrp	tcpconnect	cps/io/tcp.html#tcpConnect-procs-all	proc		301
-nimgrp	tcpconnectip	cps/io/tcp.html#tcpConnectIp-procs-all	proc		175
+nim	TcpStream	cps/io/tcp.html#TcpStream	type TcpStream		68
+nim	defersSocketRelease	cps/io/tcp.html#defersSocketRelease,TcpStream	proc defersSocketRelease(s: TcpStream): bool		73
+nim	writeWaitHandle	cps/io/tcp.html#writeWaitHandle,TcpStream	proc writeWaitHandle(s: TcpStream): SocketHandle		79
+nim	waitReadable	cps/io/tcp.html#waitReadable,TcpStream,int	proc waitReadable(s: TcpStream; timeoutMs: int = 0): CpsVoidFuture		86
+nim	startWritevBorrowed	cps/io/tcp.html#startWritevBorrowed,TcpStream,string,pointer,int,CpsVoidFuture	proc startWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int;\n                    pending: var CpsVoidFuture)		92
+nim	pollWritevBorrowed	cps/io/tcp.html#pollWritevBorrowed,TcpStream,string,pointer,int	proc pollWritevBorrowed(s: TcpStream; first: string; second: pointer; size: int): CpsVoidFuture		98
+nim	waitReadableFrame	cps/io/tcp.html#waitReadableFrame,TcpStream,int	proc waitReadableFrame(s: TcpStream; timeoutMs: int = 0): auto		104
+nim	waitAtMessageBoundary	cps/io/tcp.html#waitAtMessageBoundary,TcpStream,int	proc waitAtMessageBoundary(s: TcpStream; timeoutMs: int = 0): auto		111
+nim	driveReadableFrame	cps/io/tcp.html#driveReadableFrame,TcpStream,int,ReadDriver	proc driveReadableFrame(s: TcpStream; timeoutMs: int; drive: ReadDriver): auto		118
+nim	driveReadableSignal	cps/io/tcp.html#driveReadableSignal,TcpStream,int,SignalReadDriver	proc driveReadableSignal(s: TcpStream; timeoutMs: int; drive: SignalReadDriver): auto		126
+nim	isLeased	cps/io/tcp.html#isLeased,TcpStream	proc isLeased(s: TcpStream): bool		155
+nim	leaseStopped	cps/io/tcp.html#leaseStopped,TcpStream	proc leaseStopped(s: TcpStream): bool		169
+nim	setLeaseCancellation	cps/io/tcp.html#setLeaseCancellation,TcpStream,proc)	proc setLeaseCancellation(s: TcpStream; cancel: proc () {.closure.})		200
+nim	returnLease	cps/io/tcp.html#returnLease,TcpStream	proc returnLease(s: TcpStream)		211
+nim	closeImmediately	cps/io/tcp.html#closeImmediately,TcpStream	proc closeImmediately(ts: TcpStream)		264
+nim	newTcpStream	cps/io/tcp.html#newTcpStream,SocketHandle,Domain	proc newTcpStream(fd: SocketHandle; domain: Domain = AF_INET): TcpStream		279
+nim	MaxIdleTcpBatch	cps/io/tcp.html#MaxIdleTcpBatch	const MaxIdleTcpBatch		288
+nim	IdleTcpWorker	cps/io/tcp.html#IdleTcpWorker	type IdleTcpWorker		290
+nim	openIdleTcpWorker	cps/io/tcp.html#openIdleTcpWorker,IdleTcpGroup,int	proc openIdleTcpWorker(group: IdleTcpGroup; worker: int): IdleTcpWorker		299
+nim	openIdleTcpWorker	cps/io/tcp.html#openIdleTcpWorker,LeaseTcpGroup,int	proc openIdleTcpWorker(group: LeaseTcpGroup; worker: int): IdleTcpWorker		354
+nim	openIdleTcpWorker	cps/io/tcp.html#openIdleTcpWorker,ReadyTcpGroup,int	proc openIdleTcpWorker(group: ReadyTcpGroup; worker: int): IdleTcpWorker		365
+nim	enrollIdleTcp	cps/io/tcp.html#enrollIdleTcp,IdleTcpWorker,TcpStream	proc enrollIdleTcp(w: IdleTcpWorker; client: TcpStream): bool		379
+nim	takeIdleTcpBatch	cps/io/tcp.html#takeIdleTcpBatch.i,IdleTcpWorker,int	iterator takeIdleTcpBatch(w: IdleTcpWorker; maxBatch: int): TcpStream		459
+nim	takeIdleTcp	cps/io/tcp.html#takeIdleTcp,IdleTcpWorker	proc takeIdleTcp(w: IdleTcpWorker; accept = true): TcpStream		468
+nim	watchReadyTcp	cps/io/tcp.html#watchReadyTcp,IdleTcpWorker,int,proc),proc(TcpStream)	proc watchReadyTcp(w: IdleTcpWorker; maxBatch: int;\n              available: proc (): bool {.closure, raises: [].};\n              accept: proc (client: TcpStream) {.closure.})		477
+nim	close	cps/io/tcp.html#close,IdleTcpWorker	proc close(w: IdleTcpWorker)		516
+nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,bool,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             deferRelease: bool;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		549
+nim	tcpConnectIp	cps/io/tcp.html#tcpConnectIp,string,int,Domain,proc(SocketHandle)	proc tcpConnectIp(ip: string; port: int; domain: Domain = AF_INET;\n             configureSocket: proc (fd: SocketHandle) {.closure.} = nil): CpsFuture[\n    TcpStream]		665
+nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive,bool	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs;\n           deferRelease: bool): CpsFuture[TcpStream]		675
+nim	tcpConnect	cps/io/tcp.html#tcpConnect,string,int,Domain,Positive	proc tcpConnect(host: string; port: int; domain: Domain = AF_INET;\n           resolvedAddressTimeoutMs: Positive = TcpConnectPerAddressTimeoutMs): CpsFuture[\n    TcpStream]		747
+nim	TcpListener	cps/io/tcp.html#TcpListener	type TcpListener		758
+nim	TcpAcceptPressureError	cps/io/tcp.html#TcpAcceptPressureError	object TcpAcceptPressureError		767
+nim	TcpAcceptHandler	cps/io/tcp.html#TcpAcceptHandler	type TcpAcceptHandler		771
+nim	TcpAcceptErrorHandler	cps/io/tcp.html#TcpAcceptErrorHandler	type TcpAcceptErrorHandler		772
+nim	tcpListen	cps/io/tcp.html#tcpListen,string,int,int,Domain,bool,bool,int,bool	proc tcpListen(host: string; port: int; backlog: int = 4096;\n          domain: Domain = AF_INET; dualStack: bool = false;\n          reusePort: bool = false; deferAcceptSeconds: int = 0;\n          noDelay: bool = false): TcpListener		792
+nim	localPort	cps/io/tcp.html#localPort,TcpListener	proc localPort(listener: TcpListener): int		876
+nim	peerEndpoint	cps/io/tcp.html#peerEndpoint,TcpStream	proc peerEndpoint(stream: TcpStream): tuple[ip: string, port: uint16]		886
+nim	accept	cps/io/tcp.html#accept,TcpListener	proc accept(listener: TcpListener): CpsFuture[TcpStream]		916
+nim	acceptEach	cps/io/tcp.html#acceptEach,TcpListener,TcpAcceptHandler,TcpAcceptErrorHandler,int	proc acceptEach(listener: TcpListener; onAccept: TcpAcceptHandler;\n           onError: TcpAcceptErrorHandler = nil; maxBatch: int = 16)		966
+nim	close	cps/io/tcp.html#close,TcpListener	proc close(listener: TcpListener)		1069
+nimgrp	close	cps/io/tcp.html#close-procs-all	proc		516
+nimgrp	tcpconnect	cps/io/tcp.html#tcpConnect-procs-all	proc		675
+nimgrp	tcpconnectip	cps/io/tcp.html#tcpConnectIp-procs-all	proc		549
+nimgrp	openidletcpworker	cps/io/tcp.html#openIdleTcpWorker-procs-all	proc		299

@@ -1,134 +1,135 @@
 nimTitle	eventloop	cps/eventloop.html	module cps/eventloop		0
-nim	LoopStats	cps/eventloop.html#LoopStats	object LoopStats		53
-nim	EventLoopRawProc	cps/eventloop.html#EventLoopRawProc	type EventLoopRawProc		66
-nim	TimerHandle	cps/eventloop.html#TimerHandle	object TimerHandle		72
-nim	IoRegistrationErrorHandler	cps/eventloop.html#IoRegistrationErrorHandler	type IoRegistrationErrorHandler		84
-nim	EventLoop	cps/eventloop.html#EventLoop	type EventLoop		107
-nim	cancel	cps/eventloop.html#cancel,TimerHandle	proc cancel(h: TimerHandle)		186
-nim	isCancelled	cps/eventloop.html#isCancelled,TimerHandle	proc isCancelled(h: TimerHandle): bool		197
-nim	newEventLoop	cps/eventloop.html#newEventLoop	proc newEventLoop(): EventLoop		201
-nim	getEventLoopForRuntime	cps/eventloop.html#getEventLoopForRuntime,CpsRuntime	proc getEventLoopForRuntime(rt: CpsRuntime): EventLoop		364
-nim	getEventLoop	cps/eventloop.html#getEventLoop,RuntimeHandle	proc getEventLoop(handle: RuntimeHandle): EventLoop		393
-nim	isCurrentEventLoop	cps/eventloop.html#isCurrentEventLoop,EventLoop	proc isCurrentEventLoop(loop: EventLoop): bool		400
-nim	getEventLoop	cps/eventloop.html#getEventLoop	proc getEventLoop(): EventLoop		407
-nim	setEventLoop	cps/eventloop.html#setEventLoop,EventLoop	proc setEventLoop(loop: EventLoop)		412
-nim	tryWakeSelector	cps/eventloop.html#tryWakeSelector,EventLoop	proc tryWakeSelector(loop: EventLoop)		422
-nim	claimCurrentThread	cps/eventloop.html#claimCurrentThread,EventLoop	proc claimCurrentThread(loop: EventLoop)		430
-nim	isCurrentThreadOwner	cps/eventloop.html#isCurrentThreadOwner,EventLoop	proc isCurrentThreadOwner(loop: EventLoop): bool		434
-nim	markWakeDrained	cps/eventloop.html#markWakeDrained,EventLoop	proc markWakeDrained(loop: EventLoop)		438
-nim	recordWakeSignal	cps/eventloop.html#recordWakeSignal,EventLoop	proc recordWakeSignal(loop: EventLoop)		444
-nim	postToEventLoop	cps/eventloop.html#postToEventLoop,EventLoop,sinkCrossThreadCallback	proc postToEventLoop(loop: EventLoop; cbArg: sink CrossThreadCallback)		448
-nim	postOwnedToEventLoop	cps/eventloop.html#postOwnedToEventLoop,EventLoop,OwnedClosureTask	proc postOwnedToEventLoop(loop: EventLoop; task: OwnedClosureTask)		479
-nim	prepareFrameStop	cps/eventloop.html#prepareFrameStop,EventLoop,FrameStop	proc prepareFrameStop(loop: EventLoop; slot: var FrameStop)		503
-nim	postRawToEventLoop	cps/eventloop.html#postRawToEventLoop,EventLoop,EventLoopRawProc,pointer	proc postRawToEventLoop(loop: EventLoop; cb: EventLoopRawProc; ctx: pointer)		509
-nim	shouldProxyToReactor	cps/eventloop.html#shouldProxyToReactor,EventLoop	proc shouldProxyToReactor(loop: EventLoop): bool		522
-nim	registerTimerAt	cps/eventloop.html#registerTimerAt,EventLoop,MonoTime,sinkproc)	proc registerTimerAt(loop: EventLoop; deadline: MonoTime; cb: sink proc () {.closure.}): TimerHandle		542
-nim	replaceTimerAt	cps/eventloop.html#replaceTimerAt,EventLoop,TimerHandle,MonoTime,sinkproc)	proc replaceTimerAt(loop: EventLoop; handle: var TimerHandle; deadline: MonoTime;\n               cb: sink proc () {.closure.})		557
-nim	registerTimer	cps/eventloop.html#registerTimer,EventLoop,int,sinkproc)	proc registerTimer(loop: EventLoop; delayMs: int; cb: sink proc () {.closure.}): TimerHandle		571
-nim	armReadWatch	cps/eventloop.html#armReadWatch,EventLoop,SocketHandle,proc)	proc armReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})		728
-nim	armFrameRead	cps/eventloop.html#armFrameRead,EventLoop,SocketHandle,proc)	proc armFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})		732
-nim	rearmFrameRead	cps/eventloop.html#rearmFrameRead,EventLoop,SocketHandle,proc),MonoTime	proc rearmFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};\n               started: MonoTime)		737
-nim	continueFrameRead	cps/eventloop.html#continueFrameRead,EventLoop,SocketHandle,MonoTime	proc continueFrameRead(loop: EventLoop; fd: SocketHandle; started: MonoTime): bool		744
-nim	rearmReadWatch	cps/eventloop.html#rearmReadWatch,EventLoop,SocketHandle,proc),MonoTime	proc rearmReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};\n               started: MonoTime)		755
-nim	registerOwnedRead	cps/eventloop.html#registerOwnedRead,EventLoop,SocketHandle,sinkproc)	proc registerOwnedRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		762
-nim	registerRead	cps/eventloop.html#registerRead,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler	proc registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};\n             onError: sink IoRegistrationErrorHandler)		767
-nim	registerRead	cps/eventloop.html#registerRead,EventLoop,SocketHandle,sinkproc)	proc registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		778
-nim	registerRead	cps/eventloop.html#registerRead,EventLoop,int,sinkproc)	proc registerRead(loop: EventLoop; fd: int; cb: sink proc () {.closure.})		782
-nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler	proc registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};\n              onError: sink IoRegistrationErrorHandler)		786
-nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,SocketHandle,sinkproc)	proc registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		795
-nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,int,sinkproc)	proc registerWrite(loop: EventLoop; fd: int; cb: sink proc () {.closure.})		799
-nim	unregister	cps/eventloop.html#unregister,EventLoop,SocketHandle	proc unregister(loop: EventLoop; fd: SocketHandle)		810
-nim	unregister	cps/eventloop.html#unregister,EventLoop,int	proc unregister(loop: EventLoop; fd: int)		817
-nim	disarmReadWatch	cps/eventloop.html#disarmReadWatch,EventLoop,SocketHandle	proc disarmReadWatch(loop: EventLoop; fd: SocketHandle)		832
-nim	enterFrameRead	cps/eventloop.html#enterFrameRead.t,EventLoop,SocketHandle	template enterFrameRead(loop: EventLoop; fd: SocketHandle)		837
-nim	disarmOwned	cps/eventloop.html#disarmOwned,EventLoop,SocketHandle	proc disarmOwned(loop: EventLoop; fd: SocketHandle)		843
-nim	disarm	cps/eventloop.html#disarm,EventLoop,SocketHandle	proc disarm(loop: EventLoop; fd: SocketHandle)		849
-nim	disarm	cps/eventloop.html#disarm,EventLoop,int	proc disarm(loop: EventLoop; fd: int)		854
-nim	scheduleCallback	cps/eventloop.html#scheduleCallback,EventLoop,sinkproc)	proc scheduleCallback(loop: EventLoop; cb: sink proc () {.closure.})		879
-nim	scheduleCallback	cps/eventloop.html#scheduleCallback,sinkproc)	proc scheduleCallback(cb: sink proc () {.closure.})		886
-nim	nextReactorTurn	cps/eventloop.html#nextReactorTurn	proc nextReactorTurn(): auto		963
-nim	drainCrossThreadQueue	cps/eventloop.html#drainCrossThreadQueue,EventLoop	proc drainCrossThreadQueue(loop: EventLoop)		1059
-nim	enableCrossThreadWake	cps/eventloop.html#enableCrossThreadWake,EventLoop	proc enableCrossThreadWake(loop: EventLoop)		1080
-nim	disableCrossThreadWake	cps/eventloop.html#disableCrossThreadWake,EventLoop	proc disableCrossThreadWake(loop: EventLoop)		1086
-nim	userIoHandleCount	cps/eventloop.html#userIoHandleCount,EventLoop	proc userIoHandleCount(loop: EventLoop): int		1113
-nim	tick	cps/eventloop.html#tick,EventLoop	proc tick(loop: EventLoop)		1417
-nim	poll	cps/eventloop.html#poll,EventLoop	proc poll(loop: EventLoop): bool		1421
-nim	hasUserIoWork	cps/eventloop.html#hasUserIoWork,EventLoop	proc hasUserIoWork(loop: EventLoop): bool		1425
-nim	pendingTimerCount	cps/eventloop.html#pendingTimerCount,EventLoop	proc pendingTimerCount(loop: EventLoop): int		1431
-nim	hasWork	cps/eventloop.html#hasWork,EventLoop	proc hasWork(loop: EventLoop): bool		1435
-nim	runForever	cps/eventloop.html#runForever,EventLoop	proc runForever(loop: EventLoop)		1443
-nim	runForever	cps/eventloop.html#runForever	proc runForever()		1449
-nim	stop	cps/eventloop.html#stop,EventLoop	proc stop(loop: EventLoop)		1453
-nim	shutdownGracefully	cps/eventloop.html#shutdownGracefully,EventLoop,int	proc shutdownGracefully(loop: EventLoop; drainTimeoutMs: int = 1000)		1457
-nim	getStats	cps/eventloop.html#getStats,EventLoop	proc getStats(loop: EventLoop): LoopStats		1471
-nim	resetStats	cps/eventloop.html#resetStats,EventLoop	proc resetStats(loop: EventLoop)		1475
-nim	cpsSleep	cps/eventloop.html#cpsSleep,int	proc cpsSleep(ms: int): CpsVoidFuture		1487
-nim	sleepOrSignal	cps/eventloop.html#sleepOrSignal,int,CpsVoidFuture	proc sleepOrSignal(ms: int; signal: CpsVoidFuture): CpsVoidFuture		1547
-nim	cpsYield	cps/eventloop.html#cpsYield	proc cpsYield(): CpsVoidFuture		1596
-nim	blockOn	cps/eventloop.html#blockOn,RuntimeHandle,CpsFuture[T]	proc blockOn[T](handle: RuntimeHandle; fut: CpsFuture[T]): T		1613
-nim	blockOn	cps/eventloop.html#blockOn,RuntimeHandle,CpsVoidFuture	proc blockOn(handle: RuntimeHandle; fut: CpsVoidFuture)		1648
-nim	runCpsOn	cps/eventloop.html#runCpsOn,RuntimeHandle,CpsFuture[T]	proc runCpsOn[T](handle: RuntimeHandle; fut: CpsFuture[T]): T		1681
-nim	runCpsOn	cps/eventloop.html#runCpsOn,RuntimeHandle,CpsVoidFuture	proc runCpsOn(handle: RuntimeHandle; fut: CpsVoidFuture)		1685
-nim	runOn	cps/eventloop.html#runOn.t,RuntimeHandle,untyped	template runOn(handle: RuntimeHandle; expr: untyped): untyped		1689
-nim	runCps	cps/eventloop.html#runCps,CpsFuture[T]	proc runCps[T](fut: CpsFuture[T]): T		1695
-nim	runCps	cps/eventloop.html#runCps,CpsVoidFuture	proc runCps(fut: CpsVoidFuture)		1702
-nim	waitAll	cps/eventloop.html#waitAll,openArray[CpsFuture[T]]	proc waitAll[T](futures: openArray[CpsFuture[T]]): CpsVoidFuture		1783
-nim	waitAll	cps/eventloop.html#waitAll,openArray[CpsVoidFuture]	proc waitAll(futures: openArray[CpsVoidFuture]): CpsVoidFuture		1787
-nim	waitAllOrTimeout	cps/eventloop.html#waitAllOrTimeout,openArray[CpsFuture[T]],int	proc waitAllOrTimeout[T](futures: openArray[CpsFuture[T]]; timeoutMs: int): CpsVoidFuture		1791
-nim	waitAllOrTimeout	cps/eventloop.html#waitAllOrTimeout,openArray[CpsVoidFuture],int	proc waitAllOrTimeout(futures: openArray[CpsVoidFuture]; timeoutMs: int): CpsVoidFuture		1796
-nim	waitAllOrSignal	cps/eventloop.html#waitAllOrSignal,openArray[CpsFuture[T]],int,CpsVoidFuture	proc waitAllOrSignal[T](futures: openArray[CpsFuture[T]]; timeoutMs: int;\n                   signal: CpsVoidFuture): CpsVoidFuture		1801
-nim	waitAllOrSignal	cps/eventloop.html#waitAllOrSignal,openArray[CpsVoidFuture],int,CpsVoidFuture	proc waitAllOrSignal(futures: openArray[CpsVoidFuture]; timeoutMs: int;\n                signal: CpsVoidFuture): CpsVoidFuture		1807
-nim	waitAll	cps/eventloop.html#waitAll	proc waitAll(): CpsVoidFuture		1813
-nim	waitAll	cps/eventloop.html#waitAll,CpsFuture[T],varargs[CpsFuture[T]]	proc waitAll[T](first: CpsFuture[T]; rest: varargs[CpsFuture[T]]): CpsVoidFuture		1817
-nim	waitAll	cps/eventloop.html#waitAll,CpsVoidFuture,varargs[CpsVoidFuture]	proc waitAll(first: CpsVoidFuture; rest: varargs[CpsVoidFuture]): CpsVoidFuture		1825
-nim	Task	cps/eventloop.html#Task	type Task		1838
-nim	VoidTask	cps/eventloop.html#VoidTask	type VoidTask		1845
-nim	finished	cps/eventloop.html#finished,Task[T]	proc finished[T](t: Task[T]): bool		1852
-nim	read	cps/eventloop.html#read,Task[T]	proc read[T](t: Task[T]): T		1854
-nim	addCallback	cps/eventloop.html#addCallback,Task[T],proc)	proc addCallback[T](t: Task[T]; cb: proc () {.closure.})		1855
-nim	hasError	cps/eventloop.html#hasError,Task[T]	proc hasError[T](t: Task[T]): bool		1859
-nim	getError	cps/eventloop.html#getError,Task[T]	proc getError[T](t: Task[T]): ref CatchableError		1861
-nim	finished	cps/eventloop.html#finished,VoidTask	proc finished(t: VoidTask): bool		1865
-nim	addCallback	cps/eventloop.html#addCallback,VoidTask,proc)	proc addCallback(t: VoidTask; cb: proc () {.closure.})		1866
-nim	hasError	cps/eventloop.html#hasError,VoidTask	proc hasError(t: VoidTask): bool		1870
-nim	getError	cps/eventloop.html#getError,VoidTask	proc getError(t: VoidTask): ref CatchableError		1872
-nim	cancel	cps/eventloop.html#cancel,Task[T]	proc cancel[T](t: Task[T])		1876
-nim	cancel	cps/eventloop.html#cancel,VoidTask	proc cancel(t: VoidTask)		1878
-nim	isCancelled	cps/eventloop.html#isCancelled,Task[T]	proc isCancelled[T](t: Task[T]): bool		1880
-nim	isCancelled	cps/eventloop.html#isCancelled,VoidTask	proc isCancelled(t: VoidTask): bool		1882
-nim	tryMigrateTo	cps/eventloop.html#tryMigrateTo,Task[T],RuntimeHandle	proc tryMigrateTo[T](t: Task[T]; handle: RuntimeHandle): bool		1883
-nim	tryMigrateTo	cps/eventloop.html#tryMigrateTo,VoidTask,RuntimeHandle	proc tryMigrateTo(t: VoidTask; handle: RuntimeHandle): bool		1886
-nim	migrateTo	cps/eventloop.html#migrateTo,Task[T],RuntimeHandle	proc migrateTo[T](t: Task[T]; handle: RuntimeHandle)		1889
-nim	migrateTo	cps/eventloop.html#migrateTo,VoidTask,RuntimeHandle	proc migrateTo(t: VoidTask; handle: RuntimeHandle)		1892
-nim	spawnOn	cps/eventloop.html#spawnOn,RuntimeHandle,CpsFuture[T],string	proc spawnOn[T](handle: RuntimeHandle; fut: CpsFuture[T]; name: string = ""): Task[T]		1896
-nim	spawnOn	cps/eventloop.html#spawnOn,RuntimeHandle,CpsVoidFuture,string	proc spawnOn(handle: RuntimeHandle; fut: CpsVoidFuture; name: string = ""): VoidTask		1913
-nim	spawn	cps/eventloop.html#spawn,CpsFuture[T],string	proc spawn[T](fut: CpsFuture[T]; name: string = ""): Task[T]		1928
-nim	spawn	cps/eventloop.html#spawn,CpsVoidFuture,string	proc spawn(fut: CpsVoidFuture; name: string = ""): VoidTask		1932
-nim	allTasks	cps/eventloop.html#allTasks,openArray[Task[T]]	proc allTasks[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]]		1936
-nim	allTasks	cps/eventloop.html#allTasks,openArray[VoidTask]	proc allTasks(tasks: openArray[VoidTask]): CpsVoidFuture		1980
-nim	runCps	cps/eventloop.html#runCps,Task[T]	proc runCps[T](t: Task[T]): T		2019
-nim	runCps	cps/eventloop.html#runCps,VoidTask	proc runCps(t: VoidTask)		2023
-nimgrp	disarm	cps/eventloop.html#disarm-procs-all	proc		849
-nimgrp	waitallortimeout	cps/eventloop.html#waitAllOrTimeout-procs-all	proc		1791
-nimgrp	geteventloop	cps/eventloop.html#getEventLoop-procs-all	proc		393
-nimgrp	spawnon	cps/eventloop.html#spawnOn-procs-all	proc		1896
-nimgrp	trymigrateto	cps/eventloop.html#tryMigrateTo-procs-all	proc		1883
-nimgrp	blockon	cps/eventloop.html#blockOn-procs-all	proc		1613
-nimgrp	unregister	cps/eventloop.html#unregister-procs-all	proc		810
-nimgrp	runcps	cps/eventloop.html#runCps-procs-all	proc		1695
-nimgrp	registerread	cps/eventloop.html#registerRead-procs-all	proc		767
-nimgrp	migrateto	cps/eventloop.html#migrateTo-procs-all	proc		1889
-nimgrp	addcallback	cps/eventloop.html#addCallback-procs-all	proc		1855
-nimgrp	alltasks	cps/eventloop.html#allTasks-procs-all	proc		1936
-nimgrp	finished	cps/eventloop.html#finished-procs-all	proc		1852
-nimgrp	waitall	cps/eventloop.html#waitAll-procs-all	proc		1783
-nimgrp	registerwrite	cps/eventloop.html#registerWrite-procs-all	proc		786
-nimgrp	schedulecallback	cps/eventloop.html#scheduleCallback-procs-all	proc		879
-nimgrp	runforever	cps/eventloop.html#runForever-procs-all	proc		1443
-nimgrp	spawn	cps/eventloop.html#spawn-procs-all	proc		1928
-nimgrp	iscancelled	cps/eventloop.html#isCancelled-procs-all	proc		197
-nimgrp	cancel	cps/eventloop.html#cancel-procs-all	proc		186
-nimgrp	haserror	cps/eventloop.html#hasError-procs-all	proc		1859
-nimgrp	geterror	cps/eventloop.html#getError-procs-all	proc		1861
-nimgrp	runcpson	cps/eventloop.html#runCpsOn-procs-all	proc		1681
-nimgrp	waitallorsignal	cps/eventloop.html#waitAllOrSignal-procs-all	proc		1801
+nim	LoopStats	cps/eventloop.html#LoopStats	object LoopStats		62
+nim	EventLoopRawProc	cps/eventloop.html#EventLoopRawProc	type EventLoopRawProc		75
+nim	TimerHandle	cps/eventloop.html#TimerHandle	object TimerHandle		83
+nim	IoRegistrationErrorHandler	cps/eventloop.html#IoRegistrationErrorHandler	type IoRegistrationErrorHandler		95
+nim	EventLoop	cps/eventloop.html#EventLoop	type EventLoop		118
+nim	deepCopy	cps/eventloop.html#deepCopy,TimerHandle,TimerHandle	proc deepCopy(dest: var TimerHandle; src: TimerHandle)		186
+nim	cancel	cps/eventloop.html#cancel,TimerHandle	proc cancel(h: TimerHandle)		241
+nim	isCancelled	cps/eventloop.html#isCancelled,TimerHandle	proc isCancelled(h: TimerHandle): bool		252
+nim	newEventLoop	cps/eventloop.html#newEventLoop	proc newEventLoop(): EventLoop		256
+nim	getEventLoopForRuntime	cps/eventloop.html#getEventLoopForRuntime,CpsRuntime	proc getEventLoopForRuntime(rt: CpsRuntime): EventLoop		467
+nim	getEventLoop	cps/eventloop.html#getEventLoop,RuntimeHandle	proc getEventLoop(handle: RuntimeHandle): EventLoop		496
+nim	isCurrentEventLoop	cps/eventloop.html#isCurrentEventLoop,EventLoop	proc isCurrentEventLoop(loop: EventLoop): bool		503
+nim	getEventLoop	cps/eventloop.html#getEventLoop	proc getEventLoop(): EventLoop		510
+nim	setEventLoop	cps/eventloop.html#setEventLoop,EventLoop	proc setEventLoop(loop: EventLoop)		515
+nim	tryWakeSelector	cps/eventloop.html#tryWakeSelector,EventLoop	proc tryWakeSelector(loop: EventLoop)		525
+nim	claimCurrentThread	cps/eventloop.html#claimCurrentThread,EventLoop	proc claimCurrentThread(loop: EventLoop)		533
+nim	isCurrentThreadOwner	cps/eventloop.html#isCurrentThreadOwner,EventLoop	proc isCurrentThreadOwner(loop: EventLoop): bool		537
+nim	markWakeDrained	cps/eventloop.html#markWakeDrained,EventLoop	proc markWakeDrained(loop: EventLoop)		564
+nim	recordWakeSignal	cps/eventloop.html#recordWakeSignal,EventLoop	proc recordWakeSignal(loop: EventLoop)		570
+nim	postToEventLoop	cps/eventloop.html#postToEventLoop,EventLoop,sinkCrossThreadCallback	proc postToEventLoop(loop: EventLoop; cbArg: sink CrossThreadCallback)		574
+nim	postOwnedToEventLoop	cps/eventloop.html#postOwnedToEventLoop,EventLoop,OwnedClosureTask	proc postOwnedToEventLoop(loop: EventLoop; task: OwnedClosureTask)		606
+nim	prepareFrameStop	cps/eventloop.html#prepareFrameStop,EventLoop,FrameStop	proc prepareFrameStop(loop: EventLoop; slot: var FrameStop)		630
+nim	postRawToEventLoop	cps/eventloop.html#postRawToEventLoop,EventLoop,EventLoopRawProc,pointer	proc postRawToEventLoop(loop: EventLoop; cb: EventLoopRawProc; ctx: pointer)		636
+nim	shouldProxyToReactor	cps/eventloop.html#shouldProxyToReactor,EventLoop	proc shouldProxyToReactor(loop: EventLoop): bool		649
+nim	registerTimerAt	cps/eventloop.html#registerTimerAt,EventLoop,MonoTime,sinkproc)	proc registerTimerAt(loop: EventLoop; deadline: MonoTime; cb: sink proc () {.closure.}): TimerHandle		692
+nim	replaceTimerAt	cps/eventloop.html#replaceTimerAt,EventLoop,TimerHandle,MonoTime,sinkproc)	proc replaceTimerAt(loop: EventLoop; handle: var TimerHandle; deadline: MonoTime;\n               cb: sink proc () {.closure.})		698
+nim	registerTimer	cps/eventloop.html#registerTimer,EventLoop,int,sinkproc)	proc registerTimer(loop: EventLoop; delayMs: int; cb: sink proc () {.closure.}): TimerHandle		712
+nim	armReadWatch	cps/eventloop.html#armReadWatch,EventLoop,SocketHandle,proc)	proc armReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})		916
+nim	armFrameRead	cps/eventloop.html#armFrameRead,EventLoop,SocketHandle,proc)	proc armFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.})		920
+nim	rearmFrameRead	cps/eventloop.html#rearmFrameRead,EventLoop,SocketHandle,proc),MonoTime	proc rearmFrameRead(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};\n               started: MonoTime)		925
+nim	continueFrameRead	cps/eventloop.html#continueFrameRead,EventLoop,SocketHandle,MonoTime	proc continueFrameRead(loop: EventLoop; fd: SocketHandle; started: MonoTime): bool		932
+nim	rearmReadWatch	cps/eventloop.html#rearmReadWatch,EventLoop,SocketHandle,proc),MonoTime	proc rearmReadWatch(loop: EventLoop; fd: SocketHandle; cb: proc () {.closure.};\n               started: MonoTime)		943
+nim	registerOwnedRead	cps/eventloop.html#registerOwnedRead,EventLoop,SocketHandle,sinkproc)	proc registerOwnedRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		950
+nim	registerRead	cps/eventloop.html#registerRead,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler	proc registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};\n             onError: sink IoRegistrationErrorHandler)		955
+nim	registerRead	cps/eventloop.html#registerRead,EventLoop,SocketHandle,sinkproc)	proc registerRead(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		966
+nim	registerRead	cps/eventloop.html#registerRead,EventLoop,int,sinkproc)	proc registerRead(loop: EventLoop; fd: int; cb: sink proc () {.closure.})		970
+nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,SocketHandle,sinkproc),sinkIoRegistrationErrorHandler	proc registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.};\n              onError: sink IoRegistrationErrorHandler)		974
+nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,SocketHandle,sinkproc)	proc registerWrite(loop: EventLoop; fd: SocketHandle; cb: sink proc () {.closure.})		983
+nim	registerWrite	cps/eventloop.html#registerWrite,EventLoop,int,sinkproc)	proc registerWrite(loop: EventLoop; fd: int; cb: sink proc () {.closure.})		987
+nim	unregister	cps/eventloop.html#unregister,EventLoop,SocketHandle	proc unregister(loop: EventLoop; fd: SocketHandle)		996
+nim	unregister	cps/eventloop.html#unregister,EventLoop,int	proc unregister(loop: EventLoop; fd: int)		1003
+nim	disarmReadWatch	cps/eventloop.html#disarmReadWatch,EventLoop,SocketHandle	proc disarmReadWatch(loop: EventLoop; fd: SocketHandle)		1018
+nim	enterFrameRead	cps/eventloop.html#enterFrameRead.t,EventLoop,SocketHandle	template enterFrameRead(loop: EventLoop; fd: SocketHandle)		1023
+nim	disarmOwned	cps/eventloop.html#disarmOwned,EventLoop,SocketHandle	proc disarmOwned(loop: EventLoop; fd: SocketHandle)		1029
+nim	disarm	cps/eventloop.html#disarm,EventLoop,SocketHandle	proc disarm(loop: EventLoop; fd: SocketHandle)		1035
+nim	disarm	cps/eventloop.html#disarm,EventLoop,int	proc disarm(loop: EventLoop; fd: int)		1040
+nim	scheduleCallback	cps/eventloop.html#scheduleCallback,EventLoop,sinkproc)	proc scheduleCallback(loop: EventLoop; cb: sink proc () {.closure.})		1063
+nim	scheduleCallback	cps/eventloop.html#scheduleCallback,sinkproc)	proc scheduleCallback(cb: sink proc () {.closure.})		1070
+nim	nextReactorTurn	cps/eventloop.html#nextReactorTurn	proc nextReactorTurn(): auto		1153
+nim	drainCrossThreadQueue	cps/eventloop.html#drainCrossThreadQueue,EventLoop	proc drainCrossThreadQueue(loop: EventLoop)		1253
+nim	enableCrossThreadWake	cps/eventloop.html#enableCrossThreadWake,EventLoop	proc enableCrossThreadWake(loop: EventLoop)		1274
+nim	disableCrossThreadWake	cps/eventloop.html#disableCrossThreadWake,EventLoop	proc disableCrossThreadWake(loop: EventLoop)		1280
+nim	userIoHandleCount	cps/eventloop.html#userIoHandleCount,EventLoop	proc userIoHandleCount(loop: EventLoop): int		1307
+nim	tick	cps/eventloop.html#tick,EventLoop	proc tick(loop: EventLoop)		1741
+nim	poll	cps/eventloop.html#poll,EventLoop	proc poll(loop: EventLoop): bool		1745
+nim	hasUserIoWork	cps/eventloop.html#hasUserIoWork,EventLoop	proc hasUserIoWork(loop: EventLoop): bool		1749
+nim	pendingTimerCount	cps/eventloop.html#pendingTimerCount,EventLoop	proc pendingTimerCount(loop: EventLoop): int		1755
+nim	hasWork	cps/eventloop.html#hasWork,EventLoop	proc hasWork(loop: EventLoop): bool		1759
+nim	runForever	cps/eventloop.html#runForever,EventLoop	proc runForever(loop: EventLoop)		1767
+nim	runForever	cps/eventloop.html#runForever	proc runForever()		1773
+nim	stop	cps/eventloop.html#stop,EventLoop	proc stop(loop: EventLoop)		1777
+nim	shutdownGracefully	cps/eventloop.html#shutdownGracefully,EventLoop,int	proc shutdownGracefully(loop: EventLoop; drainTimeoutMs: int = 1000)		1781
+nim	getStats	cps/eventloop.html#getStats,EventLoop	proc getStats(loop: EventLoop): LoopStats		1795
+nim	resetStats	cps/eventloop.html#resetStats,EventLoop	proc resetStats(loop: EventLoop)		1799
+nim	cpsSleep	cps/eventloop.html#cpsSleep,int	proc cpsSleep(ms: int): CpsVoidFuture		1811
+nim	sleepOrSignal	cps/eventloop.html#sleepOrSignal,int,CpsVoidFuture	proc sleepOrSignal(ms: int; signal: CpsVoidFuture): CpsVoidFuture		1871
+nim	cpsYield	cps/eventloop.html#cpsYield	proc cpsYield(): CpsVoidFuture		1933
+nim	blockOn	cps/eventloop.html#blockOn,RuntimeHandle,CpsFuture[T]	proc blockOn[T](handle: RuntimeHandle; fut: CpsFuture[T]): T		1974
+nim	blockOn	cps/eventloop.html#blockOn,RuntimeHandle,CpsVoidFuture	proc blockOn(handle: RuntimeHandle; fut: CpsVoidFuture)		2002
+nim	runCpsOn	cps/eventloop.html#runCpsOn,RuntimeHandle,CpsFuture[T]	proc runCpsOn[T](handle: RuntimeHandle; fut: CpsFuture[T]): T		2028
+nim	runCpsOn	cps/eventloop.html#runCpsOn,RuntimeHandle,CpsVoidFuture	proc runCpsOn(handle: RuntimeHandle; fut: CpsVoidFuture)		2032
+nim	runOn	cps/eventloop.html#runOn.t,RuntimeHandle,untyped	template runOn(handle: RuntimeHandle; expr: untyped): untyped		2036
+nim	runCps	cps/eventloop.html#runCps,CpsFuture[T]	proc runCps[T](fut: CpsFuture[T]): T		2042
+nim	runCps	cps/eventloop.html#runCps,CpsVoidFuture	proc runCps(fut: CpsVoidFuture)		2049
+nim	waitAll	cps/eventloop.html#waitAll,openArray[CpsFuture[T]]	proc waitAll[T](futures: openArray[CpsFuture[T]]): CpsVoidFuture		2135
+nim	waitAll	cps/eventloop.html#waitAll,openArray[CpsVoidFuture]	proc waitAll(futures: openArray[CpsVoidFuture]): CpsVoidFuture		2139
+nim	waitAllOrTimeout	cps/eventloop.html#waitAllOrTimeout,openArray[CpsFuture[T]],int	proc waitAllOrTimeout[T](futures: openArray[CpsFuture[T]]; timeoutMs: int): CpsVoidFuture		2143
+nim	waitAllOrTimeout	cps/eventloop.html#waitAllOrTimeout,openArray[CpsVoidFuture],int	proc waitAllOrTimeout(futures: openArray[CpsVoidFuture]; timeoutMs: int): CpsVoidFuture		2148
+nim	waitAllOrSignal	cps/eventloop.html#waitAllOrSignal,openArray[CpsFuture[T]],int,CpsVoidFuture	proc waitAllOrSignal[T](futures: openArray[CpsFuture[T]]; timeoutMs: int;\n                   signal: CpsVoidFuture): CpsVoidFuture		2153
+nim	waitAllOrSignal	cps/eventloop.html#waitAllOrSignal,openArray[CpsVoidFuture],int,CpsVoidFuture	proc waitAllOrSignal(futures: openArray[CpsVoidFuture]; timeoutMs: int;\n                signal: CpsVoidFuture): CpsVoidFuture		2159
+nim	waitAll	cps/eventloop.html#waitAll	proc waitAll(): CpsVoidFuture		2165
+nim	waitAll	cps/eventloop.html#waitAll,CpsFuture[T],varargs[CpsFuture[T]]	proc waitAll[T](first: CpsFuture[T]; rest: varargs[CpsFuture[T]]): CpsVoidFuture		2169
+nim	waitAll	cps/eventloop.html#waitAll,CpsVoidFuture,varargs[CpsVoidFuture]	proc waitAll(first: CpsVoidFuture; rest: varargs[CpsVoidFuture]): CpsVoidFuture		2173
+nim	Task	cps/eventloop.html#Task	type Task		2182
+nim	VoidTask	cps/eventloop.html#VoidTask	type VoidTask		2189
+nim	finished	cps/eventloop.html#finished,Task[T]	proc finished[T](t: Task[T]): bool		2196
+nim	read	cps/eventloop.html#read,Task[T]	proc read[T](t: Task[T]): T		2198
+nim	addCallback	cps/eventloop.html#addCallback,Task[T],proc)	proc addCallback[T](t: Task[T]; cb: proc () {.closure.})		2199
+nim	hasError	cps/eventloop.html#hasError,Task[T]	proc hasError[T](t: Task[T]): bool		2203
+nim	getError	cps/eventloop.html#getError,Task[T]	proc getError[T](t: Task[T]): ref CatchableError		2205
+nim	finished	cps/eventloop.html#finished,VoidTask	proc finished(t: VoidTask): bool		2209
+nim	addCallback	cps/eventloop.html#addCallback,VoidTask,proc)	proc addCallback(t: VoidTask; cb: proc () {.closure.})		2210
+nim	hasError	cps/eventloop.html#hasError,VoidTask	proc hasError(t: VoidTask): bool		2214
+nim	getError	cps/eventloop.html#getError,VoidTask	proc getError(t: VoidTask): ref CatchableError		2216
+nim	cancel	cps/eventloop.html#cancel,Task[T]	proc cancel[T](t: Task[T])		2220
+nim	cancel	cps/eventloop.html#cancel,VoidTask	proc cancel(t: VoidTask)		2222
+nim	isCancelled	cps/eventloop.html#isCancelled,Task[T]	proc isCancelled[T](t: Task[T]): bool		2224
+nim	isCancelled	cps/eventloop.html#isCancelled,VoidTask	proc isCancelled(t: VoidTask): bool		2226
+nim	tryMigrateTo	cps/eventloop.html#tryMigrateTo,Task[T],RuntimeHandle	proc tryMigrateTo[T](t: Task[T]; handle: RuntimeHandle): bool		2227
+nim	tryMigrateTo	cps/eventloop.html#tryMigrateTo,VoidTask,RuntimeHandle	proc tryMigrateTo(t: VoidTask; handle: RuntimeHandle): bool		2230
+nim	migrateTo	cps/eventloop.html#migrateTo,Task[T],RuntimeHandle	proc migrateTo[T](t: Task[T]; handle: RuntimeHandle)		2233
+nim	migrateTo	cps/eventloop.html#migrateTo,VoidTask,RuntimeHandle	proc migrateTo(t: VoidTask; handle: RuntimeHandle)		2236
+nim	spawnOn	cps/eventloop.html#spawnOn,RuntimeHandle,CpsFuture[T],string	proc spawnOn[T](handle: RuntimeHandle; fut: CpsFuture[T]; name: string = ""): Task[T]		2240
+nim	spawnOn	cps/eventloop.html#spawnOn,RuntimeHandle,CpsVoidFuture,string	proc spawnOn(handle: RuntimeHandle; fut: CpsVoidFuture; name: string = ""): VoidTask		2257
+nim	spawn	cps/eventloop.html#spawn,CpsFuture[T],string	proc spawn[T](fut: CpsFuture[T]; name: string = ""): Task[T]		2272
+nim	spawn	cps/eventloop.html#spawn,CpsVoidFuture,string	proc spawn(fut: CpsVoidFuture; name: string = ""): VoidTask		2276
+nim	allTasks	cps/eventloop.html#allTasks,openArray[Task[T]]	proc allTasks[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]]		2280
+nim	allTasks	cps/eventloop.html#allTasks,openArray[VoidTask]	proc allTasks(tasks: openArray[VoidTask]): CpsVoidFuture		2326
+nim	runCps	cps/eventloop.html#runCps,Task[T]	proc runCps[T](t: Task[T]): T		2365
+nim	runCps	cps/eventloop.html#runCps,VoidTask	proc runCps(t: VoidTask)		2369
+nimgrp	disarm	cps/eventloop.html#disarm-procs-all	proc		1035
+nimgrp	waitallortimeout	cps/eventloop.html#waitAllOrTimeout-procs-all	proc		2143
+nimgrp	geteventloop	cps/eventloop.html#getEventLoop-procs-all	proc		496
+nimgrp	spawnon	cps/eventloop.html#spawnOn-procs-all	proc		2240
+nimgrp	trymigrateto	cps/eventloop.html#tryMigrateTo-procs-all	proc		2227
+nimgrp	blockon	cps/eventloop.html#blockOn-procs-all	proc		1974
+nimgrp	unregister	cps/eventloop.html#unregister-procs-all	proc		996
+nimgrp	runcps	cps/eventloop.html#runCps-procs-all	proc		2042
+nimgrp	registerread	cps/eventloop.html#registerRead-procs-all	proc		955
+nimgrp	migrateto	cps/eventloop.html#migrateTo-procs-all	proc		2233
+nimgrp	addcallback	cps/eventloop.html#addCallback-procs-all	proc		2199
+nimgrp	alltasks	cps/eventloop.html#allTasks-procs-all	proc		2280
+nimgrp	finished	cps/eventloop.html#finished-procs-all	proc		2196
+nimgrp	waitall	cps/eventloop.html#waitAll-procs-all	proc		2135
+nimgrp	registerwrite	cps/eventloop.html#registerWrite-procs-all	proc		974
+nimgrp	schedulecallback	cps/eventloop.html#scheduleCallback-procs-all	proc		1063
+nimgrp	runforever	cps/eventloop.html#runForever-procs-all	proc		1767
+nimgrp	spawn	cps/eventloop.html#spawn-procs-all	proc		2272
+nimgrp	iscancelled	cps/eventloop.html#isCancelled-procs-all	proc		252
+nimgrp	cancel	cps/eventloop.html#cancel-procs-all	proc		241
+nimgrp	haserror	cps/eventloop.html#hasError-procs-all	proc		2203
+nimgrp	geterror	cps/eventloop.html#getError-procs-all	proc		2205
+nimgrp	runcpson	cps/eventloop.html#runCpsOn-procs-all	proc		2028
+nimgrp	waitallorsignal	cps/eventloop.html#waitAllOrSignal-procs-all	proc		2153

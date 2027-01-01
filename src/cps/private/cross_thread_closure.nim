@@ -43,17 +43,23 @@ proc prepareCrossThreadClosure*[T](cb: var T) {.inline.} =
 
 proc takeClosureTask*[T](cb: var T): OwnedClosureTask {.inline.} =
   ## Move a Nim closure pair into a ref-count-neutral message.
-  static: assert sizeof(T) == sizeof(OwnedClosureTask)
   prepareCrossThreadClosure(cb)
+  # Erase only the representation. A typed assignment here would create
+  # a managed reference on the publishing thread.
   copyMem(addr result, addr cb, sizeof(result))
-  zeroMem(addr cb, sizeof(cb))
+  wasMoved(cb)
+
+proc restoreClosure[T](task: var OwnedClosureTask, cb: var T) {.inline.} =
+  # Both invocation and release take the pair into an empty owner-local
+  # variable. Clear the message before invoking any reentrant code.
+  static: assert sizeof(T) == sizeof(OwnedClosureTask)
+  copyMem(addr cb, addr task, sizeof(cb))
+  wasMoved(task)
 
 proc runClosureTask*[T](task: var OwnedClosureTask, _: typedesc[T]) {.inline.} =
   ## Reconstitute and run the closure on its receiving owner thread.
   var cb: T
-  copyMem(addr cb, addr task, sizeof(cb))
-  task.fn = nil
-  task.env = nil
+  restoreClosure(task, cb)
   cb()
 
 proc callBorrowedClosure*(task: var OwnedClosureTask) {.inline.} =
@@ -69,9 +75,7 @@ proc releaseClosureTask*[T](task: var OwnedClosureTask,
                             _: typedesc[T]) {.inline.} =
   ## Release a closure without invoking it, on its original owner worker.
   var cb: T
-  copyMem(addr cb, addr task, sizeof(cb))
-  task.fn = nil
-  task.env = nil
+  restoreClosure(task, cb)
 
 type
   RemoteBorrow* = object

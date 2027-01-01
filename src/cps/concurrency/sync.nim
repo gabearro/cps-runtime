@@ -34,9 +34,9 @@ template withOptLock(lock: var SpinLock, mt: bool, body: untyped) =
 proc claimNextWaiter(waiters: var Deque[CpsVoidFuture]): CpsVoidFuture {.inline.} =
   ## Reserve the permit for the oldest waiter whose cancellation has not won.
   while waiters.len > 0:
-    let candidate = waiters.popFirst()
+    var candidate = waiters.popFirst()
     if candidate.tryClaimHandoff():
-      return candidate
+      return move(candidate)
 
 proc newWaiter(mt: bool): CpsVoidFuture {.inline.} =
   # A release, close or cancellation check can happen on a different worker
@@ -286,7 +286,6 @@ proc set*(ev: AsyncEvent) =
   withOptLock(ev.lock, ev.mtEnabled):
     ev.flag = true
     waitersToWake = move(ev.waiters)
-    ev.waiters = @[]
   for w in waitersToWake:
     complete(w)
 
@@ -306,7 +305,6 @@ proc close*(ev: AsyncEvent) =
   withOptLock(ev.lock, ev.mtEnabled):
     ev.closed = true
     pending = move(ev.waiters)
-    ev.waiters = @[]
   if pending.len == 0: return
   let err = newException(SyncClosed, "Event is closed")
   for f in pending:

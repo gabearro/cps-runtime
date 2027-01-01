@@ -4,13 +4,13 @@ nim	IoError	cps/io/streams.html#IoError	type IoError		13
 nim	ConnectionClosedError	cps/io/streams.html#ConnectionClosedError	object ConnectionClosedError		14
 nim	TimeoutError	cps/io/streams.html#TimeoutError	object TimeoutError		15
 nim	AsyncStream	cps/io/streams.html#AsyncStream	type AsyncStream		17
-nim	read	cps/io/streams.html#read,AsyncStream,int	proc read(s: AsyncStream; size: int): CpsFuture[string]		44
-nim	write	cps/io/streams.html#write,AsyncStream,string	proc write(s: AsyncStream; data: string): CpsVoidFuture		57
-nim	writeBorrowed	cps/io/streams.html#writeBorrowed,AsyncStream,pointer,int	proc writeBorrowed(s: AsyncStream; data: pointer; size: int): CpsVoidFuture		67
-nim	writevBorrowed	cps/io/streams.html#writevBorrowed,AsyncStream,pointer,int,pointer,int	proc writevBorrowed(s: AsyncStream; first: pointer; firstLen: int; second: pointer;\n               secondLen: int): CpsVoidFuture		84
-nim	close	cps/io/streams.html#close,AsyncStream	proc close(s: AsyncStream)		102
-nim	BufferStream	cps/io/streams.html#BufferStream	type BufferStream		118
-nim	newBufferStream	cps/io/streams.html#newBufferStream	proc newBufferStream(): BufferStream		173
-nim	signalEof	cps/io/streams.html#signalEof,BufferStream	proc signalEof(bs: BufferStream)		185
-nim	PrefixedStream	cps/io/streams.html#PrefixedStream	type PrefixedStream		196
-nim	newPrefixedStream	cps/io/streams.html#newPrefixedStream,AsyncStream,string	proc newPrefixedStream(inner: AsyncStream; prefix: string): PrefixedStream		217
+nim	read	cps/io/streams.html#read,AsyncStream,int	proc read(s: AsyncStream; size: int): CpsFuture[string]		46
+nim	write	cps/io/streams.html#write,AsyncStream,string	proc write(s: AsyncStream; data: string): CpsVoidFuture		59
+nim	writeBorrowed	cps/io/streams.html#writeBorrowed,AsyncStream,pointer,int	proc writeBorrowed(s: AsyncStream; data: pointer; size: int): CpsVoidFuture		69
+nim	writevBorrowed	cps/io/streams.html#writevBorrowed,AsyncStream,pointer,int,pointer,int	proc writevBorrowed(s: AsyncStream; first: pointer; firstLen: int; second: pointer;\n               secondLen: int): CpsVoidFuture		86
+nim	close	cps/io/streams.html#close,AsyncStream	proc close(s: AsyncStream)		104
+nim	BufferStream	cps/io/streams.html#BufferStream	type BufferStream		120
+nim	newBufferStream	cps/io/streams.html#newBufferStream	proc newBufferStream(): BufferStream		179
+nim	signalEof	cps/io/streams.html#signalEof,BufferStream	proc signalEof(bs: BufferStream)		191
+nim	PrefixedStream	cps/io/streams.html#PrefixedStream	type PrefixedStream		202
+nim	newPrefixedStream	cps/io/streams.html#newPrefixedStream,AsyncStream,string	proc newPrefixedStream(inner: AsyncStream; prefix: string): PrefixedStream		228

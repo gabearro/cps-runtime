@@ -208,6 +208,35 @@ assumes callbacks return and the amount of further work is finite.
   the call returns.
 - Blocking system calls belong in the blocking pool, not on a reactor thread.
 
+## Value ownership
+
+Version 3 changes the last parameter of the following procedures. Code
+that names their full procedure types must use the corresponding sink type.
+Direct calls retain their argument names. Void success has no payload.
+
+| Procedures | Last parameter |
+| --- | --- |
+| Typed `complete`, `completedFuture`, `completedLocalFuture` | `val: sink T` |
+| Typed and void future `fail`, `failedFuture`, `failedVoidFuture`, `failedLocalFuture`, `failedLocalVoidFuture` | `err: sink ref CatchableError` |
+
+A temporary or a last use may transfer directly. A value the caller keeps
+using needs a copy. For a move-only payload, pass a fresh value or explicitly
+`move` an owned variable. Treat it as consumed even if the future was already
+settled, the send was cancelled or the channel rejected the value.
+Use `readBorrowed()` to inspect a move-only result while the future is alive.
+`completeOwned` and `completedFutureOwned` remain available.
+
+A directly awaited child can return a sink parameter through the caller's
+inline slot when its frame is unique after unwinding. A captured binding,
+deferred action or suspended call may require a separate value. Never take
+an input away from a cleanup action or a retained reader. Do not move from
+a literal passed by address. The small `nodestroy` wrappers transfer their
+one argument through writable storage into normal destructor-managed code.
+
+Moving a reference does not make its target thread-safe. Follow
+[cross-thread message ownership](#cross-thread-message-ownership) when
+publishing to a worker or completing a future from another thread.
+
 ## Reading a completed future
 
 Use `fut.read()` when the caller needs its own value. To inspect a result
@@ -234,6 +263,21 @@ Cancel an unused timer through its handle. The loop releases cancelled
 entries at the ends of the timer heap as it polls. A timer that remains
 inside the heap can stay there until it reaches the root or the heap is
 compacted. The compaction threshold decreases again after a burst.
+
+A timer handle and its queue entry independently own the same cancellation
+state. The state uses a shared allocation and an atomic count even under
+ARC and ORC. Moving a queue entry through the inbox or heap transfers its
+handle. Copying a handle retains the state. Replacement can reuse a retired
+state only on the reactor when the caller holds its last handle. Earlier
+copies stay cancelled. Heap cleanup detaches entries before releasing
+callbacks whose destructors can schedule new work.
+
+Use Nim's generic `deepCopy` on a fresh aggregate of timer handles.
+For a populated sequence, clear or destroy its old contents first. The
+Nim 2.4.4 generic deep-copy routine overwrites that destination without
+destroying its earlier sequence storage or timer handles. Direct
+`deepCopy(destinationHandle, sourceHandle)` uses the handle's overload
+and releases the old state.
 
 ## Socket waits and writes
 
@@ -492,6 +536,7 @@ nimble test
 nimble testReactorMms
 nimble testMtMms
 nimble testMms
+nim c -r --mm:arc -d:release -d:nimAllocStats benchmarks/bench_ownership.nim
 nim c -r --mm:arc -d:release -d:nimAllocStats benchmarks/bench_reactor_paths.nim
 nim c -r --mm:arc -d:release benchmarks/bench_reactor_fairness.nim 128 96 36557
 benchmarks/bench_reactor_fairness 76 196 0 posted
@@ -515,6 +560,11 @@ tests. Run the entire suite or pass one case name after the file name,
 for example `nim c -r tests/io/test_io_syscalls.nim poolStartup`.
 The portable `tests/mt/test_mt_reactor_pool.nim` also covers a failed
 setup followed by a fresh startup.
+
+The ownership benchmark counts payload copy hooks and Nim allocations.
+Compare the 4,096-iteration rows with the same compiler and memory manager.
+Retained inputs and independent reads serve as positive controls. The
+counts include construction of the payload and the receiving objects.
 
 The reactor benchmark reports elapsed nanoseconds and allocations for
 ready awaits, buffered reads, callbacks, timers and loopback TCP. Compare

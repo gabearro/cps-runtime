@@ -5,10 +5,10 @@ nim	FrameWait	cps/private/frame_wait.html#FrameWait	object FrameWait		15
 nim	FrameChoice	cps/private/frame_wait.html#FrameChoice	object FrameChoice		19
 nim	FrameSignal	cps/private/frame_wait.html#FrameSignal	object FrameSignal		25
 nim	FrameStop	cps/private/frame_wait.html#FrameStop	type FrameStop		31
-nim	OwnedFrameWait	cps/private/frame_wait.html#OwnedFrameWait	object OwnedFrameWait		40
-nim	observing	cps/private/frame_wait.html#observing,FrameSignal	proc observing(signal: FrameSignal): bool		45
-nim	stopped	cps/private/frame_wait.html#stopped,FrameSignal	proc stopped(signal: FrameSignal): bool		49
-nim	defineStopCheck	cps/private/frame_wait.html#defineStopCheck.t,untyped,FrameSignal	template defineStopCheck(name: untyped; input: FrameSignal)		55
-nim	retireIfFinished	cps/private/frame_wait.html#retireIfFinished,FrameStop	proc retireIfFinished(stop: FrameStop)		72
-nim	armOwned	cps/private/frame_wait.html#armOwned,OwnedFrameWait[T],Continuation,FrameResume,FrameStop,F	proc armOwned[T, F](op: OwnedFrameWait[T]; frame: Continuation; resume: FrameResume;\n               slot: var FrameStop; output: F): CpsVoidFuture		100
-nim	armFrame	cps/private/frame_wait.html#armFrame.t,untyped,untyped,untyped,untyped	template armFrame(op, frame, resume, fallback: untyped)		110
+nim	OwnedFrameWait	cps/private/frame_wait.html#OwnedFrameWait	object OwnedFrameWait		42
+nim	observing	cps/private/frame_wait.html#observing,FrameSignal	proc observing(signal: FrameSignal): bool		47
+nim	stopped	cps/private/frame_wait.html#stopped,FrameSignal	proc stopped(signal: FrameSignal): bool		51
+nim	defineStopCheck	cps/private/frame_wait.html#defineStopCheck.t,untyped,FrameSignal	template defineStopCheck(name: untyped; input: FrameSignal)		57
+nim	retireIfFinished	cps/private/frame_wait.html#retireIfFinished,FrameStop	proc retireIfFinished(stop: FrameStop)		74
+nim	armOwned	cps/private/frame_wait.html#armOwned,OwnedFrameWait[T],Continuation,FrameResume,FrameStop,F	proc armOwned[T, F](op: OwnedFrameWait[T]; frame: Continuation; resume: FrameResume;\n               slot: var FrameStop; output: F): CpsVoidFuture		102
+nim	armFrame	cps/private/frame_wait.html#armFrame.t,untyped,untyped,untyped,untyped	template armFrame(op, frame, resume, fallback: untyped)		115

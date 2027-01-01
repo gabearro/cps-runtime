@@ -3,13 +3,11 @@
 
 from std/importutils import privateAccess
 
-proc leaveActiveFailure*(failure: ref CatchableError) =
-  ## Detach a failure from the current exception chain before propagating it.
+proc detachFailure(current: ref Exception, failure: ref CatchableError) =
   # Nim links active exceptions through "up". Reraising one of these
   # objects overwrites its link (C) or skips the corresponding push (C++).
   # Start at its original parent. The caller still owns the entire chain.
   privateAccess(Exception)
-  let current = getCurrentException()
   var cursor {.cursor.} = current
   var ahead {.cursor.} = current
   while cursor != nil:
@@ -22,11 +20,16 @@ proc leaveActiveFailure*(failure: ref CatchableError) =
     if ahead != nil: ahead = ahead.up
     if cursor == ahead: break
 
+proc leaveActiveFailure*(failure: ref CatchableError) {.inline.} =
+  ## Detach a failure from the current exception chain before propagating it.
+  detachFailure(getCurrentException(), failure)
+
 template deliverFailure*(failure, body: untyped) =
   ## Preserve the surrounding exception on normal callback completion.
   block:
     let enclosing = getCurrentException()
-    leaveActiveFailure(failure)
+    # One retained reference protects both the traversal and restoration.
+    detachFailure(enclosing, failure)
     body
     setCurrentException(enclosing)
 

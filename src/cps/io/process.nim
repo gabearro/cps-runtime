@@ -11,6 +11,7 @@ import std/[posix, os, nativesockets]
 import ../runtime
 import ../eventloop
 import ./streams
+import ./private/read_result
 
 proc c_setenv(name: cstring, value: cstring, overwrite: cint): cint {.
   importc: "setenv", header: "<stdlib.h>".}
@@ -74,12 +75,8 @@ proc pipeStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
       else:
         fut.fail(newException(streams.AsyncIoError, "Pipe read failed: " & osErrorMsg(err)))
         return
-    elif n == 0:
-      fut.complete("")  # EOF — child closed the pipe
-      return
     else:
-      buf.setLen(n)
-      fut.complete(buf)
+      fut.completeOwned(takeReadBuffer(move(buf), n))
 
   tryRecv()
   result = fut
@@ -377,10 +374,9 @@ proc readAll(s: AsyncStream): CpsFuture[string] =
       if readFut.hasError():
         fut.fail(readFut.getError())
         return
-      let chunk = readFut.read()
+      let chunk {.cursor.} = readFut.readBorrowed()
       if chunk.len == 0:
-        # EOF
-        fut.complete(collected)
+        fut.completeOwned(move(collected))
       else:
         collected.add(chunk)
         readLoop()
@@ -412,7 +408,8 @@ proc exec*(command: string, args: seq[string] = @[],
   else:
     p.stdinStream.close()
 
-  # Read stdout and stderr concurrently
+  # Read stdout and stderr concurrently. Keep each accumulator private
+  # to its own callbacks until it has published a finished result.
   let stdoutFut = readAll(p.stdoutStream)
   let stderrFut = readAll(p.stderrStream)
   let waitFut = p.wait()
@@ -430,8 +427,8 @@ proc exec*(command: string, args: seq[string] = @[],
       elif waitFut.hasError():
         fut.fail(waitFut.getError())
       else:
-        let res = (exitCode: waitFut.read(), stdout: stdoutFut.read(), stderr: stderrFut.read())
-        fut.complete(res)
+        fut.completeOwned((exitCode: waitFut.read(), stdout: stdoutFut.read(),
+                           stderr: stderrFut.read()))
 
   stdoutFut.addCallback(proc() = checkDone())
   stderrFut.addCallback(proc() = checkDone())
@@ -449,7 +446,8 @@ proc execOutput*(command: string, args: seq[string] = @[]): CpsFuture[string] =
     if execFut.hasError():
       fut.fail(execFut.getError())
       return
-    let r = execFut.read()
+    # Keep the tuple owned by execFut. On success only stdout escapes.
+    let r {.cursor.} = execFut.readBorrowed()
     if r.exitCode != 0:
       fut.fail(newException(ProcessError,
         "Command '" & command & "' exited with code " & $r.exitCode &

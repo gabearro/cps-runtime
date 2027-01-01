@@ -8,9 +8,10 @@ nim	clearClosureReturnRoute	cps/private/cross_thread_closure.html#clearClosureRe
 nim	currentClosureReturnRoute	cps/private/cross_thread_closure.html#currentClosureReturnRoute	proc currentClosureReturnRoute(): ClosureReturnRoute		32
 nim	prepareCrossThreadClosure	cps/private/cross_thread_closure.html#prepareCrossThreadClosure,T	proc prepareCrossThreadClosure[T](cb: var T)		36
 nim	takeClosureTask	cps/private/cross_thread_closure.html#takeClosureTask,T	proc takeClosureTask[T](cb: var T): OwnedClosureTask		44
-nim	runClosureTask	cps/private/cross_thread_closure.html#runClosureTask,OwnedClosureTask,typedesc[T]	proc runClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		51
-nim	callBorrowedClosure	cps/private/cross_thread_closure.html#callBorrowedClosure,OwnedClosureTask	proc callBorrowedClosure(task: var OwnedClosureTask)		59
-nim	releaseClosureTask	cps/private/cross_thread_closure.html#releaseClosureTask,OwnedClosureTask,typedesc[T]	proc releaseClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		68
-nim	RemoteBorrow	cps/private/cross_thread_closure.html#RemoteBorrow	object RemoteBorrow		77
-nim	withRemoteBorrow	cps/private/cross_thread_closure.html#withRemoteBorrow.t,RemoteBorrow,untyped	template withRemoteBorrow(scope: var RemoteBorrow; body: untyped)		84
-nim	borrowUntilPinnedReturn	cps/private/cross_thread_closure.html#borrowUntilPinnedReturn,int	proc borrowUntilPinnedReturn(owner: int): bool		93
+nim	runClosureTask	cps/private/cross_thread_closure.html#runClosureTask,OwnedClosureTask,typedesc[T]	proc runClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		59
+nim	callBorrowedClosure	cps/private/cross_thread_closure.html#callBorrowedClosure,OwnedClosureTask	proc callBorrowedClosure(task: var OwnedClosureTask)		65
+nim	releaseClosureTask	cps/private/cross_thread_closure.html#releaseClosureTask,OwnedClosureTask,typedesc[T]	proc releaseClosureTask[T](task: var OwnedClosureTask; _: typedesc[T])		74
+nim	RemoteBorrow	cps/private/cross_thread_closure.html#RemoteBorrow	object RemoteBorrow		81
+nim	withRemoteBorrow	cps/private/cross_thread_closure.html#withRemoteBorrow.t,RemoteBorrow,untyped	template withRemoteBorrow(scope: var RemoteBorrow; body: untyped)		88
+nim	withoutRemoteBorrow	cps/private/cross_thread_closure.html#withoutRemoteBorrow.t,untyped	template withoutRemoteBorrow(body: untyped)		97
+nim	borrowUntilPinnedReturn	cps/private/cross_thread_closure.html#borrowUntilPinnedReturn,int	proc borrowUntilPinnedReturn(owner: int): bool		107

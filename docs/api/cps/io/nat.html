@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/io/nat</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -347,14 +356,14 @@ A private WAN address is evidence of another hop, not the address of the next ga
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../transform.html">../transform</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="../private/darwin_gateway.html">../private/darwin_gateway</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="udp.html">udp</a>, <a class="reference external" href="tcp.html">tcp</a>, <a class="reference external" href="buffered.html">buffered</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../transform.html">../transform</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/xorshift.html">../private/xorshift</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="udp.html">udp</a>, <a class="reference external" href="tcp.html">tcp</a>, <a class="reference external" href="buffered.html">buffered</a>
   </dl>
 </div>
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="Ipv6FirewallStatus">
-  <dt><pre><a href="nat.html#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <dt><pre><a href="#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
   <span class="Identifier">ifsUnknown</span><span class="Other">,</span> <span class="Identifier">ifsUnsupported</span><span class="Other">,</span> <span class="Identifier">ifsDisabled</span><span class="Other">,</span> <span class="Identifier">ifsProhibited</span><span class="Other">,</span> <span class="Identifier">ifsEnabled</span></pre></dt>
   <dd>
 
@@ -363,8 +372,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="Ipv6Pinhole">
-  <dt><pre><a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
-  <span class="Identifier">proto</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a>
+  <dt><pre><a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">proto</span><span class="Operator">*</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a>
   <span class="Identifier">internalPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint16</span>
   <span class="Identifier">internalClient</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">lifetime</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint32</span></pre></dt>
@@ -375,7 +384,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="MappingProto">
-  <dt><pre><a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <dt><pre><a href="#MappingProto"><span class="Identifier">MappingProto</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
   <span class="Identifier">mpTcp</span><span class="Other">,</span> <span class="Identifier">mpUdp</span></pre></dt>
   <dd>
 
@@ -384,7 +393,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="NatError">
-  <dt><pre><a href="nat.html#NatError"><span class="Identifier">NatError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">streams</span><span class="Other">.</span><span class="Identifier">AsyncIoError</span></pre></dt>
+  <dt><pre><a href="#NatError"><span class="Identifier">NatError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">streams</span><span class="Other">.</span><span class="Identifier">AsyncIoError</span></pre></dt>
   <dd>
 
     Error during NAT traversal.
@@ -392,23 +401,23 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="NatManager">
-  <dt><pre><a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
-  <span class="Identifier">protocol</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#NatProtocol"><span class="Identifier">NatProtocol</span></a>
+  <dt><pre><a href="#NatManager"><span class="Identifier">NatManager</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">protocol</span><span class="Operator">*</span><span class="Other">:</span> <a href="#NatProtocol"><span class="Identifier">NatProtocol</span></a>
   <span class="Identifier">gatewayIp</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">localIp</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">externalIp</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">innerWanIp</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>        <span class="Comment">## Address on the first router, even after chaining</span>
   <span class="Identifier">upstreamNotice</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
-  <span class="Identifier">available</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">set</span><span class="Other">[</span><a href="nat.html#NatProtocol"><span class="Identifier">NatProtocol</span></a><span class="Other">]</span>
+  <span class="Identifier">available</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">set</span><span class="Other">[</span><a href="#NatProtocol"><span class="Identifier">NatProtocol</span></a><span class="Other">]</span>
   <span class="Identifier">probeErrors</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">array</span><span class="Other">[</span><span class="Identifier">NatProtocol</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">]</span>
   <span class="Identifier">discoveryError</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>    <span class="Comment">## Most recent failure, empty on success</span>
-  <span class="Identifier">mappings</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span>
-  <span class="Identifier">firewallStatus</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a>
+  <span class="Identifier">mappings</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span>
+  <span class="Identifier">firewallStatus</span><span class="Operator">*</span><span class="Other">:</span> <a href="#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a>
   <span class="Identifier">firewallError</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
-  <span class="Identifier">pinholes</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">]</span>
+  <span class="Identifier">pinholes</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">]</span>
   <span class="Identifier">mappingsStale</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>       <span class="Comment">## Set true on epoch regression (gateway rebooted)</span>
   <span class="Identifier">shutdownError</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>     <span class="Comment">## Unconfirmed cleanup, empty on successful shutdown</span>
-  <span class="Identifier">outerMgr</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a>
+  <span class="Identifier">outerMgr</span><span class="Operator">*</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a>
   <span class="Identifier">doubleNat</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>           <span class="Comment">## True if double-NAT was detected</span></pre></dt>
   <dd>
 
@@ -417,13 +426,13 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="NatMapping">
-  <dt><pre><a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
-  <span class="Identifier">proto</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a>
+  <dt><pre><a href="#NatMapping"><span class="Identifier">NatMapping</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">proto</span><span class="Operator">*</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a>
   <span class="Identifier">internalPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint16</span>
   <span class="Identifier">externalPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint16</span>
   <span class="Identifier">lifetime</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint32</span>          <span class="Comment">## Granted lifetime in seconds</span>
   <span class="Identifier">createdAt</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">float</span>          <span class="Comment">## epochTime when mapping was created/renewed</span>
-  <span class="Identifier">natProto</span><span class="Operator">*</span><span class="Other">:</span> <a href="nat.html#NatProtocol"><span class="Identifier">NatProtocol</span></a>     <span class="Comment">## Which NAT protocol was used</span>
+  <span class="Identifier">natProto</span><span class="Operator">*</span><span class="Other">:</span> <a href="#NatProtocol"><span class="Identifier">NatProtocol</span></a>     <span class="Comment">## Which NAT protocol was used</span>
   <span class="Identifier">pcpNonce</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">array</span><span class="Other">[</span><span class="DecNumber">12</span><span class="Other">,</span> <span class="Identifier">byte</span><span class="Other">]</span></pre></dt>
   <dd>
 
@@ -432,7 +441,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="NatProtocol">
-  <dt><pre><a href="nat.html#NatProtocol"><span class="Identifier">NatProtocol</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <dt><pre><a href="#NatProtocol"><span class="Identifier">NatProtocol</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
   <span class="Identifier">npNone</span><span class="Other">,</span>                   <span class="Comment">## No NAT protocol available</span>
   <span class="Identifier">npNatPmp</span><span class="Other">,</span>                 <span class="Comment">## NAT-PMP (RFC 6886)</span>
   <span class="Identifier">npPcp</span><span class="Other">,</span>                    <span class="Comment">## PCP (RFC 6887)</span>
@@ -444,7 +453,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="PinholeStatus">
-  <dt><pre><a href="nat.html#PinholeStatus"><span class="Identifier">PinholeStatus</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <dt><pre><a href="#PinholeStatus"><span class="Identifier">PinholeStatus</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
   <span class="Identifier">phUnknown</span><span class="Other">,</span> <span class="Identifier">phAbsent</span><span class="Other">,</span> <span class="Identifier">phWorking</span><span class="Other">,</span> <span class="Identifier">phNotWorking</span></pre></dt>
   <dd>
 
@@ -453,7 +462,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="RouterMapping">
-  <dt><pre><a href="nat.html#RouterMapping"><span class="Identifier">RouterMapping</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <dt><pre><a href="#RouterMapping"><span class="Identifier">RouterMapping</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
   <span class="Identifier">client</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">description</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">protocol</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">remote</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">externalPort</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">internalPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Identifier">enabled</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
@@ -465,8 +474,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="RouterMappingList">
-  <dt><pre><a href="nat.html#RouterMappingList"><span class="Identifier">RouterMappingList</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
-  <span class="Identifier">entries</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="nat.html#RouterMapping"><span class="Identifier">RouterMapping</span></a><span class="Other">]</span>
+  <dt><pre><a href="#RouterMappingList"><span class="Identifier">RouterMappingList</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">entries</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#RouterMapping"><span class="Identifier">RouterMapping</span></a><span class="Other">]</span>
   <span class="Identifier">notice</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span></pre></dt>
   <dd>
 
@@ -481,7 +490,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   <h1><a class="toc-backref" href="#10">Consts</a></h1>
   <dl class="item">
     <div id="NatPreference">
-  <dt><pre><a href="nat.html#NatPreference"><span class="Identifier">NatPreference</span></a> <span class="Other">=</span> <span class="Other">[</span><span class="DecNumber">npPcp</span><span class="Other">,</span> <span class="DecNumber">npNatPmp</span><span class="Other">,</span> <span class="DecNumber">npUpnpIgd</span><span class="Other">]</span></pre></dt>
+  <dt><pre><a href="#NatPreference"><span class="Identifier">NatPreference</span></a> <span class="Other">=</span> <span class="Other">[</span><span class="DecNumber">npPcp</span><span class="Other">,</span> <span class="DecNumber">npNatPmp</span><span class="Other">,</span> <span class="DecNumber">npUpnpIgd</span><span class="Other">]</span></pre></dt>
   <dd>
 
 
@@ -496,9 +505,9 @@ A private WAN address is evidence of another hop, not the address of the next ga
   <dl class="item">
     <div id="addMapping-procs-all">
   <div id="addMapping,NatManager,MappingProto,uint16,uint16,uint32">
-  <dt><pre><span class="Keyword">proc</span> <a href="#addMapping%2CNatManager%2CMappingProto%2Cuint16%2Cuint16%2Cuint32"><span class="Identifier">addMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#addMapping%2CNatManager%2CMappingProto%2Cuint16%2Cuint16%2Cuint32"><span class="Identifier">addMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                 <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span> <span class="Identifier">lifetime</span><span class="Other">:</span> <span class="Identifier">uint32</span> <span class="Other">=</span> <span class="DecNumber">7200</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <a href="#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
                   <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
                   <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -511,9 +520,9 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="addPinhole-procs-all">
   <div id="addPinhole,NatManager,MappingProto,uint16,string,uint32">
-  <dt><pre><span class="Keyword">proc</span> <a href="#addPinhole%2CNatManager%2CMappingProto%2Cuint16%2Cstring%2Cuint32"><span class="Identifier">addPinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#addPinhole%2CNatManager%2CMappingProto%2Cuint16%2Cstring%2Cuint32"><span class="Identifier">addPinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                 <span class="Identifier">localAddress</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">lifetime</span> <span class="Other">=</span> <span class="DecNumber">7200'u32</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
                    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -526,8 +535,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="checkPinhole-procs-all">
   <div id="checkPinhole,NatManager,Ipv6Pinhole">
-  <dt><pre><span class="Keyword">proc</span> <a href="#checkPinhole%2CNatManager%2CIpv6Pinhole"><span class="Identifier">checkPinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">hole</span><span class="Other">:</span> <a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="nat.html#PinholeStatus"><span class="Identifier">PinholeStatus</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#checkPinhole%2CNatManager%2CIpv6Pinhole"><span class="Identifier">checkPinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">hole</span><span class="Other">:</span> <a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#PinholeStatus"><span class="Identifier">PinholeStatus</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -539,7 +548,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="checkPmpEpoch-procs-all">
   <div id="checkPmpEpoch,NatManager,uint32">
-  <dt><pre><span class="Keyword">proc</span> <a href="#checkPmpEpoch%2CNatManager%2Cuint32"><span class="Identifier">checkPmpEpoch</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">epoch</span><span class="Other">:</span> <span class="Identifier">uint32</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#checkPmpEpoch%2CNatManager%2Cuint32"><span class="Identifier">checkPmpEpoch</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">epoch</span><span class="Other">:</span> <span class="Identifier">uint32</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -551,7 +560,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="deleteAllMappings-procs-all">
   <div id="deleteAllMappings,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#deleteAllMappings%2CNatManager"><span class="Identifier">deleteAllMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#deleteAllMappings%2CNatManager"><span class="Identifier">deleteAllMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -563,8 +573,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="deleteMapping-procs-all">
   <div id="deleteMapping,NatManager,NatMapping">
-  <dt><pre><span class="Keyword">proc</span> <a href="#deleteMapping%2CNatManager%2CNatMapping"><span class="Identifier">deleteMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">mapping</span><span class="Other">:</span> <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#deleteMapping%2CNatManager%2CNatMapping"><span class="Identifier">deleteMapping</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">mapping</span><span class="Other">:</span> <a href="#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -576,8 +586,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="deletePinhole-procs-all">
   <div id="deletePinhole,NatManager,Ipv6Pinhole">
-  <dt><pre><span class="Keyword">proc</span> <a href="#deletePinhole%2CNatManager%2CIpv6Pinhole"><span class="Identifier">deletePinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">hole</span><span class="Other">:</span> <a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#deletePinhole%2CNatManager%2CIpv6Pinhole"><span class="Identifier">deletePinhole</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">hole</span><span class="Other">:</span> <a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -589,8 +599,9 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="discover-procs-all">
   <div id="discover,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#discover%2CNatManager"><span class="Identifier">discover</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#discover%2CNatManager"><span class="Identifier">discover</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -601,9 +612,9 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="discoverIpv6Firewall-procs-all">
   <div id="discoverIpv6Firewall,NatManager,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#discoverIpv6Firewall%2CNatManager%2Cint"><span class="Identifier">discoverIpv6Firewall</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">1800</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="nat.html#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span>
-    <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#discoverIpv6Firewall%2CNatManager%2Cint"><span class="Identifier">discoverIpv6Firewall</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">1800</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
+    <a href="#Ipv6FirewallStatus"><span class="Identifier">Ipv6FirewallStatus</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
 
@@ -614,7 +625,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="getDefaultGateway-procs-all">
   <div id="getDefaultGateway">
-  <dt><pre><span class="Keyword">proc</span> <a href="#getDefaultGateway"><span class="Identifier">getDefaultGateway</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#getDefaultGateway"><span class="Identifier">getDefaultGateway</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Return the active IPv4 gateway, or an empty string when unavailable.
@@ -625,7 +636,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="getExternalIp-procs-all">
   <div id="getExternalIp,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#getExternalIp%2CNatManager"><span class="Identifier">getExternalIp</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#getExternalIp%2CNatManager"><span class="Identifier">getExternalIp</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Get the discovered external IP address.
@@ -682,7 +693,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="id-procs-all">
   <div id="id,Ipv6Pinhole">
-  <dt><pre><span class="Keyword">proc</span> <a href="#id%2CIpv6Pinhole"><span class="Identifier">id</span></a><span class="Other">(</span><span class="Identifier">hole</span><span class="Other">:</span> <a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">uint16</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#id%2CIpv6Pinhole"><span class="Identifier">id</span></a><span class="Other">(</span><span class="Identifier">hole</span><span class="Other">:</span> <a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">uint16</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Read-only identifier assigned by the gateway. Zero is a valid ID.
@@ -704,7 +715,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="isActive-procs-all">
   <div id="isActive,Ipv6Pinhole">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isActive%2CIpv6Pinhole"><span class="Identifier">isActive</span></a><span class="Other">(</span><span class="Identifier">hole</span><span class="Other">:</span> <a href="nat.html#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isActive%2CIpv6Pinhole"><span class="Identifier">isActive</span></a><span class="Other">(</span><span class="Identifier">hole</span><span class="Other">:</span> <a href="#Ipv6Pinhole"><span class="Identifier">Ipv6Pinhole</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -713,7 +724,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
   </dd>
 </div>
 <div id="isActive,NatMapping">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isActive%2CNatMapping"><span class="Identifier">isActive</span></a><span class="Other">(</span><span class="Identifier">mapping</span><span class="Other">:</span> <a href="nat.html#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isActive%2CNatMapping"><span class="Identifier">isActive</span></a><span class="Other">(</span><span class="Identifier">mapping</span><span class="Other">:</span> <a href="#NatMapping"><span class="Identifier">NatMapping</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -748,7 +759,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="isShuttingDown-procs-all">
   <div id="isShuttingDown,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#isShuttingDown%2CNatManager"><span class="Identifier">isShuttingDown</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#isShuttingDown%2CNatManager"><span class="Identifier">isShuttingDown</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -760,8 +771,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="listRouterMappings-procs-all">
   <div id="listRouterMappings,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#listRouterMappings%2CNatManager"><span class="Identifier">listRouterMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="nat.html#RouterMappingList"><span class="Identifier">RouterMappingList</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#listRouterMappings%2CNatManager"><span class="Identifier">listRouterMappings</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#RouterMappingList"><span class="Identifier">RouterMappingList</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -785,7 +796,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="natPmpBuildMappingRequest-procs-all">
   <div id="natPmpBuildMappingRequest,MappingProto,uint16,uint16,uint32">
-  <dt><pre><span class="Keyword">proc</span> <a href="#natPmpBuildMappingRequest%2CMappingProto%2Cuint16%2Cuint16%2Cuint32"><span class="Identifier">natPmpBuildMappingRequest</span></a><span class="Other">(</span><span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#natPmpBuildMappingRequest%2CMappingProto%2Cuint16%2Cuint16%2Cuint32"><span class="Identifier">natPmpBuildMappingRequest</span></a><span class="Other">(</span><span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                                <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span> <span class="Identifier">lifetime</span><span class="Other">:</span> <span class="Identifier">uint32</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -813,8 +824,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 <div id="newNatManager-procs-all">
   <div id="newNatManager,string,int,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#newNatManager%2Cstring%2Cint%2Cstring"><span class="Identifier">newNatManager</span></a><span class="Other">(</span><span class="Identifier">gatewayIp</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">maxDepth</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
-                   <span class="Identifier">outerGatewayIp</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">onlyProtocol</span> <span class="Other">=</span> <span class="Identifier">npNone</span><span class="Other">)</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                   <span class="Identifier">outerGatewayIp</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">onlyProtocol</span> <span class="Other">=</span> <span class="Identifier">npNone</span><span class="Other">)</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     By default use the active IPv4 gateway. onlyProtocol pins discovery and mapping to one protocol for diagnostics or a fixed configuration. An explicit upstream address overrides advertised WAN route information.
@@ -886,7 +897,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="pcpBuildMapRequest-procs-all">
   <div id="pcpBuildMapRequest,string,MappingProto,uint16,uint16,uint32,array[,byte]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#pcpBuildMapRequest%2Cstring%2CMappingProto%2Cuint16%2Cuint16%2Cuint32%2Carray%5B%2Cbyte%5D"><span class="Identifier">pcpBuildMapRequest</span></a><span class="Other">(</span><span class="Identifier">localIp</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#pcpBuildMapRequest%2Cstring%2CMappingProto%2Cuint16%2Cuint16%2Cuint32%2Carray%5B%2Cbyte%5D"><span class="Identifier">pcpBuildMapRequest</span></a><span class="Other">(</span><span class="Identifier">localIp</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span>
                         <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span> <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                         <span class="Identifier">lifetime</span><span class="Other">:</span> <span class="Identifier">uint32</span><span class="Other">;</span> <span class="Identifier">nonce</span><span class="Other">:</span> <span class="Identifier">array</span><span class="Other">[</span><span class="DecNumber">12</span><span class="Other">,</span> <span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -914,8 +925,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="probeProtocol-procs-all">
   <div id="probeProtocol,NatManager,NatProtocol,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#probeProtocol%2CNatManager%2CNatProtocol%2Cint"><span class="Identifier">probeProtocol</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">via</span><span class="Other">:</span> <a href="nat.html#NatProtocol"><span class="Identifier">NatProtocol</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">3500</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <span class="Identifier">bool</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#probeProtocol%2CNatManager%2CNatProtocol%2Cint"><span class="Identifier">probeProtocol</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">via</span><span class="Other">:</span> <a href="#NatProtocol"><span class="Identifier">NatProtocol</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">3500</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
+    <span class="Identifier">bool</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
             <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span>
             <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -928,8 +939,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="shutdown-procs-all">
   <div id="shutdown,NatManager,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#shutdown%2CNatManager%2Cbool"><span class="Identifier">shutdown</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">graceful</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#shutdown%2CNatManager%2Cbool"><span class="Identifier">shutdown</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">;</span> <span class="Identifier">graceful</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -942,7 +953,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 <div id="soapAddPortMapping-procs-all">
   <div id="soapAddPortMapping,string,uint16,MappingProto,uint16,string,string,uint32">
   <dt><pre><span class="Keyword">proc</span> <a href="#soapAddPortMapping%2Cstring%2Cuint16%2CMappingProto%2Cuint16%2Cstring%2Cstring%2Cuint32"><span class="Identifier">soapAddPortMapping</span></a><span class="Other">(</span><span class="Identifier">serviceType</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
-                        <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
+                        <span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">;</span> <span class="Identifier">internalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
                         <span class="Identifier">internalIp</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">description</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
                         <span class="Identifier">lifetime</span><span class="Other">:</span> <span class="Identifier">uint32</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -957,7 +968,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
 <div id="soapDeletePortMapping-procs-all">
   <div id="soapDeletePortMapping,string,uint16,MappingProto">
   <dt><pre><span class="Keyword">proc</span> <a href="#soapDeletePortMapping%2Cstring%2Cuint16%2CMappingProto"><span class="Identifier">soapDeletePortMapping</span></a><span class="Other">(</span><span class="Identifier">serviceType</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">externalPort</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span>
-                           <span class="Identifier">proto</span><span class="Other">:</span> <a href="nat.html#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+                           <span class="Identifier">proto</span><span class="Other">:</span> <a href="#MappingProto"><span class="Identifier">MappingProto</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -981,7 +992,8 @@ A private WAN address is evidence of another hop, not the address of the next ga
 </div>
 <div id="startRenewal-procs-all">
   <div id="startRenewal,NatManager">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startRenewal%2CNatManager"><span class="Identifier">startRenewal</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="nat.html#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startRenewal%2CNatManager"><span class="Identifier">startRenewal</span></a><span class="Other">(</span><span class="Identifier">mgr</span><span class="Other">:</span> <a href="#NatManager"><span class="Identifier">NatManager</span></a><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsVoidFuture"><span class="Identifier">CpsVoidFuture</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
@@ -1022,7 +1034,7 @@ A private WAN address is evidence of another hop, not the address of the next ga
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-27 08:36:00 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:53:17 UTC</small>
       </div>
     </div>
   </div>

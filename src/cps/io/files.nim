@@ -7,6 +7,7 @@
 import ../runtime
 import ../eventloop
 import ./streams
+import ./private/read_result
 
 const FileChunkSize = 32768  # 32KB chunks
 
@@ -34,11 +35,8 @@ proc fileStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
     let bytesRead = readBuffer(fs.file, addr buf[0], size)
     if bytesRead < 0:
       fut.fail(newException(streams.AsyncIoError, "File read failed"))
-    elif bytesRead == 0:
-      fut.complete("")  # EOF
     else:
-      buf.setLen(bytesRead)
-      fut.complete(buf)
+      fut.completeOwned(takeReadBuffer(move(buf), bytesRead))
   )
   result = fut
 
@@ -96,21 +94,27 @@ proc asyncReadFile*(path: string): CpsFuture[string] =
     return fut
 
   let fileSize = getFileSize(f)
-  var resultData = newStringOfCap(if fileSize > 0: fileSize.int else: FileChunkSize)
+  # Reserve room for the EOF probe. Expanding by another full chunk to
+  # discover EOF could double the storage retained by the completed future.
+  let reserved = if fileSize > 0 and fileSize < high(int): fileSize.int + 1
+                 else: FileChunkSize
+  var resultData = newStringOfCap(reserved)
   let loop = getEventLoop()
 
   proc readChunk() =
     let offset = resultData.len
-    resultData.setLen(offset + FileChunkSize)
-    let bytesRead = readBuffer(f, addr resultData[offset], FileChunkSize)
+    # Treat the initial size only as a hint. Files can grow or shrink.
+    let size = if offset < reserved: min(FileChunkSize, reserved - offset)
+               else: FileChunkSize
+    resultData.setLen(offset + size)
+    let bytesRead = readBuffer(f, addr resultData[offset], size)
     if bytesRead < 0:
       resultData.setLen(offset)
       f.close()
       fut.fail(newException(streams.AsyncIoError, "File read failed"))
     elif bytesRead == 0:
-      resultData.setLen(offset)
       f.close()
-      fut.complete(resultData)
+      fut.completeOwned(takeReadBuffer(move(resultData), offset))
     else:
       resultData.setLen(offset + bytesRead)
       loop.scheduleCallback(readChunk)

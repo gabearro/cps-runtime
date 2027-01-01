@@ -14,6 +14,7 @@ when defined(posix):
 import ../eventloop
 from ../eventloop {.all.} as frameInputLoop import hasTimerState
 import ../io/[streams, timeouts]
+import ../io/private/read_result
 import ./platform
 
 type
@@ -138,11 +139,7 @@ proc continueRead(s: SocketStream, buffer: sink string): CpsFuture[string] =
       # Data removed from the socket belongs to this reader, including EOF.
       fut.endIoAttempt(true)
       s.reader = nil
-      if received >= buf.len - received:
-        buf.setLen(received)
-        fut.completeHandoff(move(buf))
-      else:
-        fut.completeHandoff(buf[0 ..< received])
+      fut.completeHandoff(takeReadBuffer(move(buf), received))
 
   loop.registerRead(s.fd, ready, failed)
   fut.addFailureCallback(proc() =
@@ -162,11 +159,7 @@ proc socketRead(stream: AsyncStream, size: int): CpsFuture[string] =
             else: newString(size)
   let n = s.receive(addr buf[0], size)
   if n >= 0:
-    # Retain at most twice the size of the result. A tiny reply or
-    # EOF should not keep a large receive buffer alive in a future.
-    buf.setLen(n)
-    if n >= size - n: return completedFutureOwned(move(buf))
-    return completedFuture(buf)
+    return completedFutureOwned(takeReadBuffer(move(buf), n))
   let err = osLastError()
   if not err.waitForIo():
     return failedFuture[string](newException(AsyncIoError, "Read failed: " & osErrorMsg(err)))
@@ -335,8 +328,7 @@ proc newReadWatch(): ReadWatch =
     watch.observer = nil
     watch.driver = nil
     let frame = move(watch.waiter)
-    let resume = continuation
-    continuation = nil
+    let resume = move(continuation)
     try:
       resume(frame, status)
     finally:
@@ -382,7 +374,7 @@ proc newReadWatch(): ReadWatch =
     finally:
       rt.endDispatcherBorrow(dispatchBorrow)
 
-  proc finish(status: ref CatchableError) =
+  proc finish(status: sink ref CatchableError) =
     let rt {.cursor.} = watch.reactor.ownerRuntime
     # A worker reactor owns this callback and cannot outlive its scheduler
     # join. Only an inactive reactor needs external dispatcher admission.
@@ -399,7 +391,7 @@ proc newReadWatch(): ReadWatch =
       watch.stream.releaseFrame()
       watch.stream = nil
       watch.reactor = nil
-      outcome = status
+      outcome = move(status)
       # The read slot and interest have already been released. By default
       # handle readiness before the next poll sees the level-triggered fd.
       # Workers still defer timer and close callbacks until cleanup finishes.
@@ -894,10 +886,16 @@ proc sendAvailable[T](s: SocketStream, data: T, sent: var int): SendOutcome {.in
       # next writable notification instead of probing a full send buffer.
       return
 
-proc continueWrite[T](s: SocketStream, data: T, offset: int): CpsVoidFuture =
+proc continueWrite[T](s: SocketStream, storage: sink T, offset: int): CpsVoidFuture =
   ## Only a blocked write needs to retain state and a resume closure.
   ## Owned strings are captured here. Borrowed spans keep their original
   ## contract: the caller holds the bytes until the write completes.
+  # Capture the owned allocation in the same environment as the retry.
+  # A vector only carries the caller's span descriptors.
+  when T is string:
+    let data = move(storage)
+  else:
+    let data = storage
   var sent = offset
   let fut = newCpsVoidFuture()
   fut.pinFutureRuntime()
@@ -931,28 +929,30 @@ proc continueWrite[T](s: SocketStream, data: T, offset: int): CpsVoidFuture =
   if fd != osInvalidSocket: loop.registerWrite(fd, resumeWrite, failed)
   fut
 
-proc incompleteWrite[T](s: SocketStream, data: T, offset: int, attempt: SendOutcome,
-                        pending: var CpsVoidFuture) {.noinline.} =
-  # A blocked write retains the original owner or borrowed ranges.
-  # A permanent failure never starts a second attempt.
-  if attempt.state == sendOk:
-    pending = s.continueWrite(data, offset)
-  else:
+proc needsWriteWait[T](s: SocketStream, data: T, sent: var int,
+                      pending: var CpsVoidFuture): bool {.inline.} =
+  # Probe before taking ownership. Immediate success leaves the operation
+  # slot empty. A permanent failure never starts a second attempt.
+  if unlikely(not s.ownsWrite()):
+    pending = failedVoidFuture(newException(ConnectionClosedError, "Socket handed off"))
+    return false
+  if unlikely(s.writer != nil) and not s.writer.finished:
+    pending = failedVoidFuture(newException(AsyncIoError, "Write already pending"))
+    return false
+  let attempt = s.sendAvailable(data, sent)
+  if unlikely(sent != data.len):
+    if attempt.state == sendOk: return true
     pending = failedVoidFuture(writeError(attempt))
 
 proc startWrite[T](s: SocketStream, data: T, pending: var CpsVoidFuture) {.inline.} =
-  if unlikely(not s.ownsWrite()):
-    pending = failedVoidFuture(newException(ConnectionClosedError, "Socket handed off"))
-    return
-  if unlikely(s.writer != nil) and not s.writer.finished:
-    pending = failedVoidFuture(newException(AsyncIoError, "Write already pending"))
-    return
   var sent = 0
-  let attempt = s.sendAvailable(data, sent)
-  # An error or EOF leaves an unsent suffix. Only this path needs a
-  # future. An empty write and a fully sent write both leave the slot nil.
-  if unlikely(sent != data.len):
-    s.incompleteWrite(data, sent, attempt, pending)
+  if unlikely(s.needsWriteWait(data, sent, pending)):
+    when T is string:
+      # The ordinary write hook borrows the caller's string. Own only the
+      # unsent bytes after returning to a caller free to mutate its copy.
+      pending = s.continueWrite(data.substr(sent), 0)
+    else:
+      pending = s.continueWrite(data, sent)
 
 proc writeAvailable[T](s: SocketStream, data: T): CpsVoidFuture {.inline.} =
   s.startWrite(data, result)
@@ -960,6 +960,19 @@ proc writeAvailable[T](s: SocketStream, data: T): CpsVoidFuture {.inline.} =
 
 proc socketWrite(stream: AsyncStream, data: string): CpsVoidFuture =
   SocketStream(stream).writeAvailable(data)
+
+let builtInWriteProc: typeof(default(AsyncStream).writeProc) = socketWrite
+
+proc writeStreamOwned*(stream: AsyncStream, data: sink string): CpsVoidFuture =
+  ## Flush detached storage. A built-in socket can retain the original
+  ## allocation across backpressure. Custom hooks still see ordinary write.
+  if stream == nil or stream.closed or stream.writeProc != builtInWriteProc:
+    return stream.write(data)
+  let s {.cursor.} = SocketStream(stream)
+  var sent = 0
+  if unlikely(s.needsWriteWait(data, sent, result)):
+    return s.continueWrite(move(data), sent)
+  if result == nil: result = cachedCompletedVoidFuture()
 
 proc socketWriteBorrowed(stream: AsyncStream, data: pointer, size: int): CpsVoidFuture =
   SocketStream(stream).writeAvailable(BorrowedSpan(data: data, len: size))

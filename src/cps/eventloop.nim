@@ -43,7 +43,8 @@ const NativeSockets =
   (defined(macosx) and nimIoselector in ["", "kqueue"])
 when NativeSockets:
   import ./private/socket_selector
-  from ./private/socket_selector {.all.} as socketOrder import refreshHandle, claimGrant, noteRearm
+  from ./private/socket_selector {.all.} as socketOrder import
+    refreshHandle, claimGrant, noteRearm, registerPending
   when defined(linux):
     import ./private/idle_wait
     from ./private/socket_selector {.all.} as socketWait import borrowSelector
@@ -74,20 +75,21 @@ type
   EventLoopRawProc* = proc(ctx: pointer) {.nimcall, gcsafe.}
     ## Unmanaged callback accepted by ``postRawToEventLoop``.
 
-  TimerState = ref object
+  TimerState = object
+    owners: Atomic[int]
     cancelled: Atomic[bool]
     deferred: uint8  # Only the reactor accesses this field.
 
   TimerHandle* = object
     ## Handle for a scheduled timer. Call cancel() to suppress callback.
-    state: TimerState
+    state: ptr TimerState
 
   # Heap entries move within this reactor. Only the cancellation state
   # needs a stable address shared with the holder of a TimerHandle.
   TimerEntry = object
     deadline: MonoTime
     callback: proc() {.closure.}
-    state: TimerState
+    handle: TimerHandle
 
   IoCallback = proc() {.closure.}
   IoRegistrationErrorHandler* = proc(message: string) {.closure.}
@@ -116,6 +118,7 @@ type
   EventLoop* {.cpsMtLoopAcyclic.} = ref object of RootObj
     selectorOwner: OwnedSelector
     timers: seq[TimerEntry]
+    spareTimerCallbacks: seq[IoCallback]
     timerHorizon: MonoTime
     timerRound: uint64
     servingDue, timersSplit: bool
@@ -158,6 +161,32 @@ type
       peerWait: PeerWait
       ownerWaiting: bool
 
+proc retainTimer(state: ptr TimerState) {.inline.} =
+  if state != nil: discard state.owners.fetchAdd(1, moRelaxed)
+
+proc `=deepCopy`(state: ptr TimerState): ptr TimerState =
+  # Deep copying an aggregate visits pointer fields directly, bypassing
+  # TimerHandle's ordinary copy hook. A handle always names one live timer.
+  retainTimer(state)
+  result = state
+
+proc releaseTimer(state: ptr TimerState) {.inline.} =
+  if state != nil and state.owners.fetchSub(1, moAcquireRelease) == 1:
+    deallocShared(state)
+
+proc `=destroy`(timer: TimerHandle) =
+  releaseTimer(timer.state)
+
+proc `=copy`(dest: var TimerHandle, src: TimerHandle) =
+  if dest.state == src.state: return
+  retainTimer(src.state)
+  releaseTimer(dest.state)
+  dest.state = src.state
+
+proc deepCopy*(dest: var TimerHandle, src: TimerHandle) =
+  ## Preserve the old owner's release when replacing a populated handle.
+  dest = src
+
 proc `=copy`(dest: var OwnedSelector, source: OwnedSelector) {.error.}
 
 proc `=destroy`(owner: var OwnedSelector) {.raises: [].} =
@@ -190,8 +219,8 @@ proc timerLess(loop: EventLoop, a, b: TimerEntry): bool {.inline.} =
   if unlikely(loop.timersSplit) and a.deadline <= loop.timerHorizon and
       b.deadline <= loop.timerHorizon:
     let later = loop.deferredTag()
-    let aLater = a.state.deferred == later
-    if aLater != (b.state.deferred == later): return not aLater
+    let aLater = a.handle.state.deferred == later
+    if aLater != (b.handle.state.deferred == later): return not aLater
   a.deadline < b.deadline
 
 # Runtime loop creation lock
@@ -208,10 +237,6 @@ proc ensureLoopInitLockReady() {.inline.} =
   else:
     while gLoopInitLockInit.load(moAcquire) != 2:
       cpuRelax()
-
-proc newTimerState(): TimerState {.inline.} =
-  new(result)
-  result.cancelled.store(false, moRelaxed)
 
 proc cancel*(h: TimerHandle) {.inline.} =
   ## Cancel a timer callback if it has not fired yet.
@@ -265,12 +290,15 @@ proc siftTimerDown(loop: EventLoop, start: int) {.inline.} =
 
 proc compactTimers(loop: EventLoop) =
   loop.timerRemovalsBeforeScan = 0
+  # Capture destructors may register timers or recursively poll. Detach
+  # them during filtering and keep the scratch buffer local across release.
+  var retired = move(loop.spareTimerCallbacks)
   var write = 0
   for read in 0 ..< loop.timers.len:
-    let state {.cursor.} = loop.timers[read].state
+    let state = loop.timers[read].handle.state
     if state != nil and state.cancelled.load(moAcquire):
-      loop.timers[read].callback = nil
-      loop.timers[read].state = nil
+      retired.add(move(loop.timers[read].callback))
+      reset(loop.timers[read].handle)
     else:
       if write != read:
         loop.timers[write] = move(loop.timers[read])
@@ -282,15 +310,17 @@ proc compactTimers(loop: EventLoop) =
   for parent in countdown((write shr 1) - 1, 0):
     loop.siftTimerDown(parent)
   loop.timerCompactAt = max(MinTimerCompactAt, write * 2)
+  retired.setLen(0)
+  loop.spareTimerCallbacks = move(retired)
 
 proc timerHeapPush(loop: EventLoop, entry: sink TimerEntry) {.inline.} =
   if unlikely(loop.servingDue) and entry.deadline <= loop.timerHorizon:
-    entry.state.deferred = loop.deferredTag()
+    entry.handle.state.deferred = loop.deferredTag()
     loop.timersSplit = true
   else:
     # A replaced timer may reuse a retired cancellation handle.
-    entry.state.deferred = 0
-  loop.timers.add(entry)
+    entry.handle.state.deferred = 0
+  loop.timers.add(move(entry))
   var i = loop.timers.len - 1
   while i > 0:
     let p = (i - 1) shr 1
@@ -323,13 +353,25 @@ proc trimCancelledTimerTail(loop: EventLoop) {.inline.} =
   # timers that are later than an active root.
   var keep = loop.timers.len
   while keep > 0:
-    let state {.cursor.} = loop.timers[keep - 1].state
+    let state = loop.timers[keep - 1].handle.state
     if state == nil or not state.cancelled.load(moAcquire): break
     dec keep
   if keep < loop.timers.len:
     let removed = loop.timers.len - keep
     loop.timerRemovalsBeforeScan = max(0, loop.timerRemovalsBeforeScan - removed)
-    loop.timers.setLen(keep)
+    # setLen destroys elements before publishing the shorter length.
+    # Reentrant cleanup must see the shortened heap, even for one timer.
+    if removed == 1:
+      var callback = move(loop.timers[keep].callback)
+      loop.timers.setLen(keep)
+      reset(callback)
+    else:
+      var retired = move(loop.spareTimerCallbacks)
+      for i in keep ..< loop.timers.len:
+        retired.add(move(loop.timers[i].callback))
+      loop.timers.setLen(keep)
+      retired.setLen(0)
+      loop.spareTimerCallbacks = move(retired)
 
 proc removeCancelledRoot(loop: EventLoop) {.noinline.} =
   # The owner has just observed a cancelled root. Keep heap repair and
@@ -340,7 +382,7 @@ proc removeCancelledRoot(loop: EventLoop) {.noinline.} =
   if limit >= 4 and loop.timerRemovalsBeforeScan == 0:
     var offset = 1
     while offset < limit:
-      let next {.cursor.} = loop.timers[offset].state
+      let next = loop.timers[offset].handle.state
       if next == nil or not next.cancelled.load(moAcquire): break
       inc offset
     if offset == limit:
@@ -356,7 +398,7 @@ proc removeCancelledRoot(loop: EventLoop) {.noinline.} =
 
 proc pruneCancelledTimerRoots(loop: EventLoop) {.inline.} =
   while loop.timers.len > 0:
-    let state {.cursor.} = loop.timers[0].state
+    let state = loop.timers[0].handle.state
     if state == nil or not state.cancelled.load(moAcquire): break
     loop.removeCancelledRoot()
 
@@ -377,7 +419,7 @@ proc runLoopCallback(loop: EventLoop, cb: proc() {.closure.}): bool {.inline.} =
 proc endTimerRound(loop: EventLoop) {.inline.} =
   if loop.servingDue and (loop.timers.len == 0 or
       loop.timers[0].deadline > loop.timerHorizon or
-      (loop.timersSplit and loop.timers[0].state.deferred == loop.deferredTag())):
+      (loop.timersSplit and loop.timers[0].handle.state.deferred == loop.deferredTag())):
     # No member of the initial cohort remains. Deferred timers have
     # earlier deadlines than all future work, so the existing heap is
     # already ordered by deadline alone. No merge or rescan is needed.
@@ -397,7 +439,7 @@ proc fireDueTimers(loop: EventLoop, now: MonoTime, limited: bool): int {.noinlin
     if limited and result > 0 and endBatch(result, started): break
     let fired = loop.timerHeapPop()
     # Cancellation may have arrived after pruning, before the pop.
-    if fired.state == nil or not fired.state.cancelled.load(moAcquire):
+    if not fired.handle.isCancelled():
       if loop.runLoopCallback(fired.callback):
         inc result
     loop.pruneCancelledTimerRoots()
@@ -612,46 +654,60 @@ proc shouldProxyToReactor*(loop: EventLoop): bool {.inline.} =
     loop.crossThreadQueue.isInitialized() and
     loop.wakePipeWrite != SocketHandle(-1)
 
-proc postTimer(loop: EventLoop, deadline: MonoTime, timerState: TimerState,
-               cb: sink proc() {.closure.}) =
-  # Local registration needs no closure for posting to another reactor.
-  var pending = move(cb)
+template postToOwner(loop: EventLoop, owner, body: untyped) =
+  # Only this loop drains its inbox. Borrow the loop during delivery
+  # instead of retaining the reactor's ARC/ORC reference on a producer.
+  # A discarded post never dereferences the address.
+  let destination = cast[pointer](loop)
   loop.postToEventLoop(proc() {.closure, gcsafe.} =
     {.cast(gcsafe).}:
-      let entry = TimerEntry(deadline: deadline, callback: move(pending), state: timerState)
-      loop.timerHeapPush(entry)
-      when defined(debugTimers):
-        echo "[timer] queued(mt) len=", loop.timers.len
+      let owner {.cursor.} = cast[EventLoop](destination)
+      body
   )
+
+proc postTimer(loop: EventLoop, entry: sink TimerEntry) =
+  # Local registration needs no closure for posting to another reactor.
+  var pending = move(entry)
+  loop.postToOwner(owner):
+    owner.timerHeapPush(move(pending))
+    when defined(debugTimers):
+      echo "[timer] queued(mt) len=", owner.timers.len
+
+proc armTimer(loop: EventLoop, state: ptr TimerState, deadline: MonoTime,
+              cb: sink proc() {.closure.}) {.inline.} =
+  # Reserve both references before publication. The caller and the queue
+  # can drop their handles on different threads even under ARC and ORC.
+  # A heap swap or a move through the inbox needs no further retain.
+  state.owners.store(2, moRelaxed)
+  state.cancelled.store(false, moRelaxed)
+  var entry = TimerEntry(deadline: deadline, callback: move(cb),
+                         handle: TimerHandle(state: state))
+  if loop.shouldProxyToReactor():
+    loop.postTimer(move(entry))
+  else:
+    loop.timerHeapPush(move(entry))
+    when defined(debugTimers):
+      echo "[timer] queued len=", loop.timers.len
 
 proc registerTimerAt*(loop: EventLoop, deadline: MonoTime,
                       cb: sink proc() {.closure.}): TimerHandle {.discardable.} =
   ## Register a one-shot timer at an absolute monotonic deadline.
-  let timerState = newTimerState()
-  # Construct the handle before posting. The worker must not retain or
-  # access the closure environment after transferring it to the reactor.
-  result = TimerHandle(state: timerState)
-  if loop.shouldProxyToReactor():
-    loop.postTimer(deadline, timerState, move(cb))
-  else:
-    let entry = TimerEntry(deadline: deadline, callback: move(cb), state: timerState)
-    loop.timerHeapPush(entry)
-    when defined(debugTimers):
-      echo "[timer] queued len=", loop.timers.len
+  result.state = cast[ptr TimerState](allocShared0(sizeof(TimerState)))
+  loop.armTimer(result.state, deadline, move(cb))
 
 proc replaceTimerAt*(loop: EventLoop, handle: var TimerHandle, deadline: MonoTime,
                      cb: sink proc() {.closure.}) =
   ## Replace a timer owned by this caller. Any copy of the previous
   ## handle stays cancelled, even if its old deadline is still queued.
   handle.cancel()
-  when declared(isUniqueRef):
-    # The heap, any posted registration or a retained handle would keep
-    # another reference. Only an unobserved, retired state can be reset.
-    if handle.state != nil and loop.isCurrentThreadOwner() and isUniqueRef(handle.state):
-      handle.state.cancelled.store(false, moRelaxed)
-      loop.timerHeapPush(TimerEntry(deadline: deadline, callback: move(cb), state: handle.state))
-      return
-  handle = loop.registerTimerAt(deadline, move(cb))
+  # The heap, any posted registration or a retained handle would keep
+  # another reference. Only an unobserved, retired state can be reset.
+  if handle.state == nil or not loop.isCurrentThreadOwner() or
+      handle.state.owners.load(moAcquire) != 1:
+    # Publish to the caller's slot first. Heap compaction can run a
+    # destructor that replaces the very same timer during armTimer.
+    handle = TimerHandle(state: cast[ptr TimerState](allocShared0(sizeof(TimerState))))
+  loop.armTimer(handle.state, deadline, move(cb))
 
 proc registerTimer*(loop: EventLoop, delayMs: int,
                     cb: sink proc() {.closure.}): TimerHandle {.discardable.} =
@@ -722,12 +778,24 @@ when NativeSockets:
     loop.selector.unregisterForReplacement(fd)
 
 proc registerHandleSafe(loop: EventLoop, fd: SocketHandle, events: set[Event],
-                        cb: IoCallback, frame = false): ref CatchableError =
-  template registration(): IoRegistration =
-    when KeepOwnedInterest:
-      IoRegistration(callback: cb, registeredAt: loop.ioBatch, deferredSlot: -ord(frame))
+                        cb: sink IoCallback, frame = false): ref CatchableError =
+  var pending = IoRegistration(callback: move(cb))
+  when KeepOwnedInterest:
+    pending.deferredSlot = -ord(frame)
+    # Keep a retired callback through a failed MOD and its retry. Its
+    # destructor may install a new watch which cleanup must not remove.
+    var old: IoCallback
+  when NativeSockets:
+    var replacement: ReplacementGrant
+  template install() =
+    # Unregistering the previous callback can enter another poll.
+    # Capture the generation at installation, including on retry.
+    pending.registeredAt = loop.ioBatch
+    when NativeSockets:
+      loop.selector.registerPending(fd, events, pending, replacement)
     else:
-      IoRegistration(callback: cb, registeredAt: loop.ioBatch)
+      # std/selectors takes a value, with no transfer-on-success API.
+      loop.selector.registerHandle(fd, events, pending)
   loop.parkServicingRead()
   # A close can remove kernel interest without clearing the selector's
   # data. For an active interest always revalidate in the kernel.
@@ -739,24 +807,22 @@ proc registerHandleSafe(loop: EventLoop, fd: SocketHandle, events: set[Event],
     if posix.fcntl(cint(int(fd)), F_GETFD) < 0:
       return newException(IOSelectorsException, osErrorMsg(osLastError()))
   try:
-    when NativeSockets:
-      var replacement: ReplacementGrant
     if loop.selector.contains(fd):
       when KeepOwnedInterest:
-        var item = addr loop.selector.getData(fd)
+        let item = addr loop.selector.getData(fd)
         if item.deferredSlot > 0:
           loop.forgetDisarm(item[])
           when NativeSockets:
             # Several deferred readers can resume in FIFO order. An earlier
             # entry still owns the same native filter and callback.
-            if frame and cb != nil and events == {Event.Read} and
-                item.callback == cb and loop.selector.readInterest(fd):
+            if frame and pending.callback != nil and events == {Event.Read} and
+                item.callback == pending.callback and loop.selector.readInterest(fd):
               item.deferredSlot = -1
               item.registeredAt = loop.ioBatch
               loop.selector.noteRearm(fd)
               return
-          var old = move(item.callback)
-          if frame and old != nil and old != cb:
+          old = move(item.callback)
+          if frame and old != nil and old != pending.callback:
             # Releasing another callback can poll this loop. Reserve the
             # existing filter, with no callable target, until cleanup ends.
             # A nested replacement or unregister takes precedence.
@@ -765,17 +831,14 @@ proc registerHandleSafe(loop: EventLoop, fd: SocketHandle, events: set[Event],
             if not loop.selector.contains(fd) or
                 loop.selector.getData(fd).registeredAt != high(uint64):
               return newException(IOSelectorsException, "Read changed during registration")
-            item = addr loop.selector.getData(fd)
-          try:
-            item[] = registration()
-            loop.selector.updateHandle(fd, events)
-          finally:
-            reset(old)
+          loop.selector.updateHandle(fd, events)
+          pending.registeredAt = loop.ioBatch
+          loop.selector.getData(fd) = move(pending)
           return
         when NativeSockets:
           # Reissuing an identical watch must not repeatedly move a
           # ready descriptor to the end of the kernel's ready queue.
-          if cb != nil and item.callback == cb and
+          if pending.callback != nil and item.callback == pending.callback and
               loop.selector.readInterest(fd) == (events == {Event.Read}):
             loop.selector.refreshHandle(fd)
             item.registeredAt = loop.ioBatch
@@ -785,14 +848,12 @@ proc registerHandleSafe(loop: EventLoop, fd: SocketHandle, events: set[Event],
       else: loop.unregisterLocal(fd)
       if loop.selector.contains(fd):
         return newException(IOSelectorsException, "Read changed during registration")
-    when NativeSockets:
-      loop.selector.registerHandle(fd, events, registration(), replacement)
-    else:
-      loop.selector.registerHandle(fd, events, registration())
+    install()
   except CatchableError:
     loop.unregisterLocal(fd)
+    when NativeSockets: replacement = default(ReplacementGrant)
     try:
-      loop.selector.registerHandle(fd, events, registration())
+      install()
     except CatchableError as err:
       # No callback was installed. A socket operation must resolve now,
       # even when this registration was posted from another thread.
@@ -801,64 +862,71 @@ proc registerHandleSafe(loop: EventLoop, fd: SocketHandle, events: set[Event],
 proc postIoRegistration(loop: EventLoop, fd: SocketHandle,
                         events: set[Event], cb: sink IoCallback,
                         onError: sink IoRegistrationErrorHandler) =
-  # Transfer the callback to the reactor before copying it. The selector
+  # Transfer the callback directly to the reactor. The selector
   # is level-triggered, including for bytes that arrived before registration.
   # A separate ready-queue copy could outlive replacement or unregister.
   var pending = move(cb)
   var failure = move(onError)
-  loop.postToEventLoop(proc() {.closure, gcsafe.} =
-    {.cast(gcsafe).}:
-      let installed = move(pending)
-      let err = registerHandleSafe(loop, fd, events, installed)
-      if err != nil and failure != nil: failure(err.msg)
-  )
+  loop.postToOwner(owner):
+    let err = registerHandleSafe(owner, fd, events, move(pending))
+    if err != nil and failure != nil: failure(err.msg)
 
-proc installRead(loop: EventLoop, fd: SocketHandle, cb: IoCallback, frame: bool) {.noinline.} =
-  let failure = registerHandleSafe(loop, fd, {Event.Read}, cb, frame)
+proc installRead(loop: EventLoop, fd: SocketHandle, cb: sink IoCallback, frame: bool) {.noinline.} =
+  let failure = registerHandleSafe(loop, fd, {Event.Read}, move(cb), frame)
   if failure != nil: raise failure
 
-proc installWatch(loop: EventLoop, fd: SocketHandle, cb: IoCallback, frame: static bool) {.inline.} =
-  ## Install a read on its reactor. Raises on failure. Handle it
-  ## before publishing the waiter. Off-reactor callers use registerRead.
+template installWatch(loop: EventLoop, fd: SocketHandle, cb: IoCallback,
+                      frame, owned: static bool) =
+  # A reusable watch borrows the callback for comparison. Identical
+  # rearms need no retain. Owned registrations transfer on installation.
+  template takeCallback(): untyped =
+    when owned: move(cb)
+    else: cb
   assert not loop.shouldProxyToReactor()
   # A resumed continuation may immediately ask for a different watch.
   # Expose its old registration to the ordinary fast path first.
   loop.parkServicingRead()
-  when NativeSockets:
-    # An inline reader usually rearms the very descriptor it just
-    # consumed. The deferred list owns a live, inactive registration
-    # until rearm, unregister or a blocking wait removes its entry.
-    let i = loop.deferredDisarms.high
-    if i >= 0 and loop.deferredDisarms[i] == fd and loop.selector.readInterest(fd):
-      let item = addr loop.selector.getData(fd)
-      assert item.deferredSlot == i + 1
-      let replacing = item.callback != cb
-      when frame:
-        if unlikely(replacing and item.callback != nil):
-          loop.installRead(fd, cb, true)
-          return
-      loop.deferredDisarms.setLen(i)
-      item.deferredSlot = (if frame: -1 else: 0)
-      item.registeredAt = loop.ioBatch
-      if replacing: item.callback = cb
-      loop.selector.noteRearm(fd)
-      return
-  loop.installRead(fd, cb, frame)
+  block installed:
+    when NativeSockets:
+      # An inline reader usually rearms the very descriptor it just
+      # consumed. The deferred list owns a live, inactive registration
+      # until rearm, unregister or a blocking wait removes its entry.
+      let i = loop.deferredDisarms.high
+      if i >= 0 and loop.deferredDisarms[i] == fd and loop.selector.readInterest(fd):
+        let item = addr loop.selector.getData(fd)
+        assert item.deferredSlot == i + 1
+        let replacing = item.callback != cb
+        when frame:
+          if unlikely(replacing and item.callback != nil):
+            loop.installRead(fd, takeCallback(), true)
+            break installed
+        loop.deferredDisarms.setLen(i)
+        item.deferredSlot = (if frame: -1 else: 0)
+        item.registeredAt = loop.ioBatch
+        # A retired capture can unregister or replace this slot. Finish
+        # the grant update before allowing its destructor to poll.
+        loop.selector.noteRearm(fd)
+        if replacing:
+          var old = move(item.callback)
+          item.callback = takeCallback()
+          reset(old)
+        break installed
+    loop.installRead(fd, takeCallback(), frame)
 
 proc armReadWatch*(loop: EventLoop, fd: SocketHandle, cb: proc() {.closure.}) =
   ## Install a read on its reactor. The callback decides when to disarm.
-  loop.installWatch(fd, cb, false)
+  loop.installWatch(fd, cb, false, false)
 
 proc armFrameRead*(loop: EventLoop, fd: SocketHandle, cb: proc() {.closure.}) {.inline.} =
   ## Pair with enterFrameRead at callback entry, before running user code.
   ## On backends without retained interest it performs the disarm.
-  loop.installWatch(fd, cb, true)
+  loop.installWatch(fd, cb, true, false)
 
 proc rearmFrameRead*(loop: EventLoop, fd: SocketHandle, cb: proc() {.closure.},
                      started: MonoTime) {.inline.} =
   ## Preserve the exact deadline stamp at the end of the read. The
   ## callback follows the same enterFrameRead contract as armFrameRead.
-  loop.installWatch(fd, cb, true)
+  loop.installWatch(fd, cb, true, false)
   loop.rearmStamp = started.ticks
 
 proc continueFrameRead*(loop: EventLoop, fd: SocketHandle, started: MonoTime): bool {.inline.} =
@@ -882,7 +950,7 @@ proc rearmReadWatch*(loop: EventLoop, fd: SocketHandle, cb: proc() {.closure.},
 proc registerOwnedRead*(loop: EventLoop, fd: SocketHandle,
                         cb: sink proc() {.closure.}) {.inline.} =
   ## Install a one-shot read on the owning reactor.
-  loop.armReadWatch(fd, cb)
+  loop.installWatch(fd, cb, false, true)
 
 proc registerRead*(loop: EventLoop, fd: SocketHandle, cb: sink proc() {.closure.},
                    onError: sink IoRegistrationErrorHandler) =
@@ -909,7 +977,7 @@ proc registerWrite*(loop: EventLoop, fd: SocketHandle, cb: sink proc() {.closure
   if loop.shouldProxyToReactor():
     postIoRegistration(loop, fd, {Event.Write}, move(cb), move(onError))
   else:
-    let err = registerHandleSafe(loop, fd, {Event.Write}, cb)
+    let err = registerHandleSafe(loop, fd, {Event.Write}, move(cb))
     if err != nil and onError != nil: onError(err.msg)
 
 proc registerWrite*(loop: EventLoop, fd: SocketHandle, cb: sink proc() {.closure.}) =
@@ -922,10 +990,8 @@ proc registerWrite*(loop: EventLoop, fd: int, cb: sink proc() {.closure.}) =
 
 proc postUnregister(loop: EventLoop, fd: SocketHandle) =
   # Keep the posted closure off the owner-thread close and disarm paths.
-  loop.postToEventLoop(proc() {.closure, gcsafe.} =
-    {.cast(gcsafe).}:
-      loop.unregisterLocal(fd)
-  )
+  loop.postToOwner(owner):
+    owner.unregisterLocal(fd)
 
 proc unregister*(loop: EventLoop, fd: SocketHandle) =
   ## Remove the socket registration from the event loop.
@@ -991,10 +1057,8 @@ proc flushDeferredDisarms(loop: EventLoop) {.inline.} =
 proc postReady(loop: EventLoop, cb: sink proc() {.closure.}) =
   # Only cross-thread scheduling needs a second closure.
   var pending = move(cb)
-  loop.postToEventLoop(proc() {.closure, gcsafe.} =
-    {.cast(gcsafe).}:
-      loop.readyQueue.addLast(move(pending))
-  )
+  loop.postToOwner(owner):
+    owner.readyQueue.addLast(move(pending))
 
 proc scheduleCallback*(loop: EventLoop, cb: sink proc() {.closure.}) =
   ## Queue a callback for execution on the event-loop thread.
@@ -1254,6 +1318,12 @@ template callIo(loop: EventLoop, fd: int, batch: uint64, cb: IoCallback) =
     if loop.selector.contains(fd) and loop.selector.getData(fd).registeredAt < batch:
       loop.unregisterLocal(SocketHandle(fd))
 
+proc invokePersistent(loop: EventLoop, fd: int, batch: uint64,
+                      cb: sink IoCallback) {.inline.} =
+  # A persistent watch stays installed. Keep an independent owner
+  # until return in case a nested poll replaces or removes the watch.
+  loop.callIo(fd, batch, cb)
+
 when KeepOwnedInterest:
   proc releaseRead(loop: EventLoop) {.noinline.} =
     # If the callback left the read consumed, defer it now. Detach the
@@ -1386,10 +1456,9 @@ proc dispatchIo(loop: EventLoop, turn: IoTurn, single = false): IoService {.warn
           loop.unregisterLocal(SocketHandle(fd))
           removedStale = true
         continue
-    let cb = item.callback
-    if cb != nil:
+    if item.callback != nil:
       when NativeSockets: loop.selector.claimGrant(fd)
-      loop.callIo(fd, batch, cb)
+      loop.invokePersistent(fd, batch, item.callback)
       inc result.callbacks
 
 when defined(posix):
@@ -1459,11 +1528,16 @@ proc fillReady(loop: EventLoop, timeoutNs: int64, size: int): int {.inline.} =
     else:
       loop.selector.selectInto(waitMillis(timeoutNs), dest)
   if unlikely(loop.pendingEvents != 0):
+    # Only unmanaged readiness tokens are displaced. Callback ownership
+    # stays in the selector until each event is validated for delivery.
     var fresh {.noinit.}: array[MaxIoBatch, IoEvent]
     result = fetch(fresh.toOpenArray(0, size - 1))
     for i in 0 ..< result: loop.readyEvents[i] = fresh[i]
   else:
-    result = fetch(loop.readyEvents[].toOpenArray(0, size - 1))
+    # Nim 2.0 cannot lower a sliced ref array as a var openArray.
+    # The loop keeps the storage alive through the synchronous wait.
+    let storage = addr loop.readyEvents[]
+    result = fetch(storage[].toOpenArray(0, size - 1))
   if result > 0:
     inc loop.ioBatch
     loop.pendingEvents = result
@@ -1989,10 +2063,12 @@ type PendingInputs[F] = object
   first: F
   rest: seq[F]
 
-proc pendingInputs[F](futures: openArray[F]): PendingInputs[F] =
+proc pendingInputs[F](futures: openArray[F], first: F = default(F)): PendingInputs[F] =
   # Take a snapshot before registering any callback. Inline delivery
   # can modify the caller's array. The common zero- and one-input cases
-  # need no sequence storage.
+  # need no sequence storage, including the varargs overloads.
+  if first != nil and not first.finished:
+    result.first = first
   for i in 0 ..< futures.len:
     let fut {.cursor.} = futures[i]
     if fut != nil and not fut.finished:
@@ -2006,9 +2082,19 @@ proc pendingInputs[F](futures: openArray[F]): PendingInputs[F] =
 proc onLastInput(resultFut: CpsVoidFuture): proc() {.closure.} =
   result = proc() = resultFut.complete()
 
-proc waitAllImpl[F](futures: openArray[F]): CpsVoidFuture =
+proc attachInputs[F](pending: PendingInputs[F], cb: sink IoCallback) =
+  # Every outstanding listener needs its own reference. The final
+  # registration takes the original, even if delivery happens inline.
+  if pending.rest.len == 0:
+    pending.first.addCallback(move(cb))
+  else:
+    pending.first.addCallback(cb)
+    for i in 0 ..< pending.rest.high:
+      pending.rest[i].addCallback(cb)
+    pending.rest[^1].addCallback(move(cb))
+
+proc waitAllImpl[F](pending: sink PendingInputs[F]): CpsVoidFuture =
   ## Shared implementation for typed/void waitAll openArray overloads.
-  let pending = pendingInputs(futures)
   if pending.first == nil:
     return completedVoidFuture()
 
@@ -2024,15 +2110,11 @@ proc waitAllImpl[F](futures: openArray[F]): CpsVoidFuture =
     result = proc() =
       let prev = st.remaining.fetchSub(1, moAcquireRelease)
       if prev == 1:
-        let rf = st.result
-        st.result = nil
+        let rf = move(st.result)
         if rf != nil:
           rf.complete()
 
-  let cb = makeCallback(state)
-  pending.first.addCallback(cb)
-  for fut in pending.rest:
-    fut.addCallback(cb)
+  pending.attachInputs(makeCallback(state))
   result = resultFut
 
 proc waitAllOrSignalImpl[F](futures: openArray[F], timeoutMs: int,
@@ -2048,18 +2130,15 @@ proc waitAllOrSignalImpl[F](futures: openArray[F], timeoutMs: int,
 
   result = newCpsVoidFuture()
   let state = armSignalWait(result, max(timeoutMs, 0), signal, pending.rest.len + 1)
-  let onInput = waitCallback(state, wtInputs)
-  pending.first.addCallback(onInput)
-  for fut in pending.rest:
-    fut.addCallback(onInput)
+  pending.attachInputs(waitCallback(state, wtInputs))
 
 proc waitAll*[T](futures: openArray[CpsFuture[T]]): CpsVoidFuture =
   ## Returns a void future that completes when all non-nil typed futures complete.
-  waitAllImpl(futures)
+  waitAllImpl(pendingInputs(futures))
 
 proc waitAll*(futures: openArray[CpsVoidFuture]): CpsVoidFuture =
   ## Returns a future that completes when all non-nil void futures complete.
-  waitAllImpl(futures)
+  waitAllImpl(pendingInputs(futures))
 
 proc waitAllOrTimeout*[T](futures: openArray[CpsFuture[T]],
                           timeoutMs: int): CpsVoidFuture {.inline.} =
@@ -2089,19 +2168,11 @@ proc waitAll*(): CpsVoidFuture {.inline.} =
 
 proc waitAll*[T](first: CpsFuture[T], rest: varargs[CpsFuture[T]]): CpsVoidFuture {.inline.} =
   ## Varargs convenience overload for typed futures.
-  var futures = newSeqOfCap[CpsFuture[T]](rest.len + 1)
-  futures.add(first)
-  for fut in rest:
-    futures.add(fut)
-  waitAll(futures)
+  waitAllImpl(pendingInputs(rest, first))
 
 proc waitAll*(first: CpsVoidFuture, rest: varargs[CpsVoidFuture]): CpsVoidFuture {.inline.} =
   ## Varargs convenience overload for void futures.
-  var futures = newSeqOfCap[CpsVoidFuture](rest.len + 1)
-  futures.add(first)
-  for fut in rest:
-    futures.add(fut)
-  waitAll(futures)
+  waitAllImpl(pendingInputs(rest, first))
 
 # ============================================================
 # Tasks - concurrent units of work
@@ -2212,7 +2283,7 @@ proc allTasks*[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]] =
   ## Thread-safe: uses atomic counter in MT mode.
   let count = tasks.len
   if count == 0:
-    return completedFuture(newSeq[T]())
+    return completedFutureOwned(newSeq[T]())
   let fut = newCpsFuture[seq[T]]()
   var results = newSeq[T](count)
   if currentRuntimeIsMt():
@@ -2229,7 +2300,9 @@ proc allTasks*[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]] =
           let failedAny = counter.failed.load(moAcquire)
           freeAtomicCounter(counter)
           if not failedAny:
-            fut.complete(results)
+            # Only the last callback can publish. Its acquire observes
+            # every slot write, and no earlier callback touches them again.
+            fut.completeOwned(move(results))
     for i in 0 ..< count:
       let taskFut = tasks[i].future
       taskFut.addCallback(makeCallback(taskFut, i))
@@ -2244,7 +2317,7 @@ proc allTasks*[T](tasks: openArray[Task[T]]): CpsFuture[seq[T]] =
           results[idx] = taskFut.read()
           dec remaining
           if remaining == 0:
-            fut.complete(results)
+            fut.completeOwned(move(results))
     for i in 0 ..< count:
       let taskFut = tasks[i].future
       taskFut.addCallback(makeCallback(taskFut, i))

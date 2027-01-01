@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/mt/reactorpool</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -101,9 +110,9 @@
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>Sharded reactor pool.</p>
 <p>Each thread owns its runtime, selector, callbacks, and connections. This keeps the normal I/O path thread-local while allowing a process to scale across cores. A minimal wake descriptor is used only to stop each shard; the data path never touches the MT callback queue.</p>
 <p>Reactor pools support regular ARC and ORC because managed values never cross reactor threads. The memory manager is still selected for the whole executable; do not combine a non-atomic reactor-pool build with the shared work-stealing MT runtime.</p>
@@ -112,26 +121,26 @@ Shut down reactorpool and release its runtime resources.</p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../private/atomic_parker.html">../private/atomic_parker</a>, <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>
+    <a class="reference external" href="../private/atomic_parker.html">../private/atomic_parker</a>, <a class="reference external" href="../private/worker_caches.html">../private/worker_caches</a>, <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>
   </dl>
 </div>
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="ReactorPool">
-  <dt><pre><a href="reactorpool.html#ReactorPool"><span class="Identifier">ReactorPool</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#ReactorPool"><span class="Identifier">ReactorPool</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="ReactorSetup">
-  <dt><pre><a href="reactorpool.html#ReactorSetup"><span class="Identifier">ReactorSetup</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">shardId</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span class="Identifier">nimcall</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span></span>.}</pre></dt>
+  <dt><pre><a href="#ReactorSetup"><span class="Identifier">ReactorSetup</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">shardId</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span class="Identifier">nimcall</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span></span>.}</pre></dt>
   <dd>
-    
+
     Setup must construct shard-owned state and must not capture GC-managed values. This permits isolated reactor pools to use ARC safely.
-    
+
   </dd>
 </div>
 
@@ -142,61 +151,61 @@ Shut down reactorpool and release its runtime resources.</p>
   <dl class="item">
     <div id="join-procs-all">
   <div id="join,ReactorPool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#join%2CReactorPool"><span class="Identifier">join</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="reactorpool.html#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#join%2CReactorPool"><span class="Identifier">join</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Wait for every reactor thread to exit.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="runReactorPool-procs-all">
   <div id="runReactorPool,ReactorSetup,int,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#runReactorPool%2CReactorSetup%2Cint%2Cbool"><span class="Identifier">runReactorPool</span></a><span class="Other">(</span><span class="Identifier">setup</span><span class="Other">:</span> <a href="reactorpool.html#ReactorSetup"><span class="Identifier">ReactorSetup</span></a><span class="Other">;</span> <span class="Identifier">numReactors</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#runReactorPool%2CReactorSetup%2Cint%2Cbool"><span class="Identifier">runReactorPool</span></a><span class="Other">(</span><span class="Identifier">setup</span><span class="Other">:</span> <a href="#ReactorSetup"><span class="Identifier">ReactorSetup</span></a><span class="Other">;</span> <span class="Identifier">numReactors</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                     <span class="Identifier">pinReactors</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Start and join a long-running sharded reactor service.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="shutdown-procs-all">
   <div id="shutdown,ReactorPool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#shutdown%2CReactorPool"><span class="Identifier">shutdown</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="reactorpool.html#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#shutdown%2CReactorPool"><span class="Identifier">shutdown</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 
 </div>
 <div id="startReactorPool-procs-all">
   <div id="startReactorPool,ReactorSetup,int,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startReactorPool%2CReactorSetup%2Cint%2Cbool"><span class="Identifier">startReactorPool</span></a><span class="Other">(</span><span class="Identifier">setup</span><span class="Other">:</span> <a href="reactorpool.html#ReactorSetup"><span class="Identifier">ReactorSetup</span></a><span class="Other">;</span> <span class="Identifier">numReactors</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
-                      <span class="Identifier">pinReactors</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="reactorpool.html#ReactorPool"><span class="Identifier">ReactorPool</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startReactorPool%2CReactorSetup%2Cint%2Cbool"><span class="Identifier">startReactorPool</span></a><span class="Other">(</span><span class="Identifier">setup</span><span class="Other">:</span> <a href="#ReactorSetup"><span class="Identifier">ReactorSetup</span></a><span class="Other">;</span> <span class="Identifier">numReactors</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+                      <span class="Identifier">pinReactors</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#ReactorPool"><span class="Identifier">ReactorPool</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Start one independent event-loop thread per requested reactor.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="stop-procs-all">
   <div id="stop,ReactorPool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#stop%2CReactorPool"><span class="Identifier">stop</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="reactorpool.html#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#stop%2CReactorPool"><span class="Identifier">stop</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="#ReactorPool"><span class="Identifier">ReactorPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Request stop and wake every selector so its thread observes the request.
-    
+
   </dd>
 </div>
 
@@ -211,10 +220,10 @@ Shut down reactorpool and release its runtime resources.</p>
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:59 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:54:09 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

@@ -1,0 +1,14 @@
+nimTitle	lease_progress	cps/private/lease_progress.html	module cps/private/lease_progress		0
+nim	ReactorProgress	cps/private/lease_progress.html#ReactorProgress	object ReactorProgress		7
+nim	SpareTurn	cps/private/lease_progress.html#SpareTurn	object SpareTurn		11
+nim	preferOwner	cps/private/lease_progress.html#preferOwner	Admission.preferOwner		16
+nim	confirmedWait	cps/private/lease_progress.html#confirmedWait	Admission.confirmedWait		16
+nim	excessWork	cps/private/lease_progress.html#excessWork	Admission.excessWork		16
+nim	Admission	cps/private/lease_progress.html#Admission	enum Admission		16
+nim	publish	cps/private/lease_progress.html#publish,ptr.ReactorProgress,uint64,int,bool	proc publish(progress: ptr ReactorProgress; batch: uint64; outstanding: int;\n        executing: bool)		24
+nim	resetProgress	cps/private/lease_progress.html#resetProgress,ReactorProgress	proc resetProgress(p: var ReactorProgress)		33
+nim	snapshot	cps/private/lease_progress.html#snapshot,ReactorProgress	proc snapshot(p: var ReactorProgress): uint64		39
+nim	adaptive	cps/private/lease_progress.html#adaptive,SpareTurn	proc adaptive(turn: SpareTurn): bool		44
+nim	stillExcess	cps/private/lease_progress.html#stillExcess,ReactorProgress,SpareTurn,uint64	proc stillExcess(p: var ReactorProgress; turn: SpareTurn; state: uint64): bool		53
+nim	consider	cps/private/lease_progress.html#consider,ReactorProgress,SpareTurn,bool,uint64	proc consider(p: var ReactorProgress; turn: var SpareTurn; witnessed: bool;\n         state: uint64): Admission		58
+nim	debit	cps/private/lease_progress.html#debit,ReactorProgress,SpareTurn,uint64	proc debit(p: var ReactorProgress; turn: var SpareTurn; state: uint64)		77

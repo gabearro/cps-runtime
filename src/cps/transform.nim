@@ -116,16 +116,18 @@ proc finishInput[T](frame: Continuation, input: var T, reply: var CpsPoll[T]) {.
   except CatchableError as err:
     reply.future = failedFuture[T](err)
 
+
+
 proc deliverPoll[T](fut: CpsFuture[T], initial: ptr CpsPoll[T], value: sink T) {.inline.} =
   if fut == nil: initial[].value = move(value)
   else: completeOwned(fut, move(value))
 
-proc failPoll(env: auto, err: ref CatchableError) {.inline.} =
+proc failPoll(env: auto, err: sink ref CatchableError) {.inline.} =
   if env.fut == nil:
-    when env.fut is CpsVoidFuture: env.fut = failedVoidFuture(err)
-    else: env.fut = failedFuture[typeof(read(env.fut))](err)
+    when env.fut is CpsVoidFuture: env.fut = failedVoidFuture(move(err))
+    else: env.fut = failedFuture[typeof(read(env.fut))](move(err))
   else:
-    fail(env.fut, err)
+    fail(env.fut, move(err))
 
 # Only procedures with defers carry this state. Actions are plain functions
 # taking the frame explicitly, avoiding a frame -> closure -> frame cycle.
@@ -152,13 +154,13 @@ proc drainDeferred(env: auto, first: int) =
   if failure != nil:
     raise failure
 
-proc failDeferred(env: auto, err: ref CatchableError) =
-  var failure = err
+proc failDeferred(env: auto, err: sink ref CatchableError) =
+  var failure = move(err)
   try:
     drainDeferred(env, 0)
   except CatchableError as cleanupError:
     failure = cleanupError
-  failPoll(env, failure)
+  failPoll(env, move(failure))
 
 template completeDeferred(env, value: untyped) =
   block:
@@ -224,9 +226,9 @@ proc watchDeferredCancellation(env: auto) =
   # Install once, only when suspending with live cleanup actions.
   if env.cpsDeferred.watching or env.cpsDeferred.first.action == nil: return
   env.cpsDeferred.watching = true
-  let stop = deferredObserver(env)
-  if env.fut.isLocalFast: env.fut.addFailureCallback(stop)
-  else: env.fut.addCallback(stop)
+  var stop = deferredObserver(env)
+  if env.fut.isLocalFast: env.fut.addFailureCallback(move(stop))
+  else: env.fut.addCallback(move(stop))
 
 proc enterDeferred[Action](state: var DeferredState[Action]): bool =
   var active = state.active.load(moAcquire)
@@ -1346,8 +1348,8 @@ proc selectCall(source: NimNode, allowVoid: bool): NimNode {.compileTime.} =
     result = quote do:
       block:
         var `dest`: `response`
-        let pending = `call`
-        if pending != nil: `dest`.future = pending
+        var pending = `call`
+        if pending != nil: `dest`.future = move(pending)
         move(`dest`)
     return
 
@@ -1819,8 +1821,9 @@ macro cps*(prc: untyped): untyped =
         if typ.kind in {nnkCommand, nnkBracketExpr} and typ.len == 2 and
             typ[0].eqIdent("sink"):
           typ = typ[1]
-          # Only transfer the input on a final, direct return of that binding.
-          if polling and futureCtorMode == fcmShared and typ == innerResultType and
+          # A direct return of this binding may use the caller's result
+          # slot. Check frame and cleanup eligibility after lowering defers.
+          if typ == innerResultType and
               body.len > 0 and body[^1].kind == nnkReturnStmt and nameNode == body[^1][0]:
             finalInput = capturedField(name)
         elif typ.kind == nnkEmpty and identDef[^1].kind != nnkEmpty:
@@ -1957,6 +1960,10 @@ macro cps*(prc: untyped): untyped =
 
   body = lowerDefers(body, root = true)
   let hasDefers = deferredBodies.len > 0
+  # A directly awaited wrapper and an explicit poll can both supply an
+  # inline slot. After suspension publishWait has already installed a future.
+  let pairedSteps = paired and localDecls.len == 0
+  let lazyOutput = pairedSteps or (polling and futureCtorMode == fcmShared)
   # A local callback may keep a returned binding independently of the
   # frame. Exclude these procedures from moving out of a unique frame.
   proc storesCallback(n: NimNode): bool =
@@ -1964,13 +1971,11 @@ macro cps*(prc: untyped): untyped =
       return true
     n.anyIt(storesCallback(it))
   let shareLocals = storesCallback(body)
-  if hasDefers or shareLocals: finalInput = nil
-  # The same ownership test works for a final, direct return of an await
-  # binding. Delay the move until the last step has unwound; an escaping
-  # closure can still need that local value after the initial call returns.
-  if not hasDefers and not shareLocals and not isVoid and futureCtorMode == fcmShared and
-      (polling or (paired and localDecls.len == 0)) and body.len != 0 and
-      body[^1].kind == nnkReturnStmt and body[^1][0].kind == nnkIdent:
+  if not lazyOutput or isVoid or hasDefers or shareLocals:
+    finalInput = nil
+  elif body.len != 0 and body[^1].kind == nnkReturnStmt and body[^1][0].kind == nnkIdent:
+    # A directly returned await binding can use the same test as a sink
+    # parameter. Check uniqueness after the runner and its closures unwind.
     let returned = body[^1][0]
     for stmt in body:
       if stmt.kind in {nnkVarSection, nnkLetSection}:
@@ -2435,9 +2440,6 @@ macro cps*(prc: untyped): untyped =
   if segments.anyIt(it.hasAwait and it.awaitTarget == ""):
     envFields.add newIdentDefs(ident"cpsWaitStop", bindSym"FrameStop")
   if finalInput != nil: envFields.add newIdentDefs(ident"returnInput", bindSym"bool")
-  # Install any deferred cancellation observer only after publishWait.
-  let pairedSteps = paired and localDecls.len == 0
-  let lazyOutput = pairedSteps or (polling and futureCtorMode == fcmShared)
   if hasDefers:
     let actionType = if "gcsafe" in seenStepPragmas: bindSym"SafeDeferredAction"
                      else: bindSym"DeferredAction"
@@ -2591,14 +2593,23 @@ macro cps*(prc: untyped): untyped =
       result.add n[^2].copyNimTree()
       result.add visit(n[^1])
     else:
-      # default(Type) has no address. Only during type inference, substitute
-      # the corresponding pointer type instead of taking an rvalue's address.
-      if inferTypes and n.kind == nnkCommand and n.len == 2 and
-         n[0].kind == nnkIdent and $n[0] == "addr":
-        return nnkCall.newTree(
-          ident"default",
-          nnkPtrTy.newTree(nnkCall.newTree(ident"typeof", visit(n[1])))
-        )
+      # Erase an explicit move in a type-only expression. The generated
+      # runtime step retains the actual move on its writable frame slot.
+      if inferTypes and n.kind in {nnkCall, nnkCommand}:
+        if n.len == 2 and n[0].eqIdent("move") and
+            n[1].kind == nnkIdent and $n[1] in names:
+          return visit(n[1])
+        if n.len == 1 and n[0].kind == nnkDotExpr and n[0][1].eqIdent("move") and
+            n[0][0].kind == nnkIdent and $n[0][0] in names:
+          return visit(n[0][0])
+        if n.len == 2 and n[0].kind == nnkDotExpr and
+            n[0][0].eqIdent("system") and n[0][1].eqIdent("move"):
+          return visit(n[1])
+        if n.len == 2 and n[0].eqIdent("addr"):
+          return nnkCall.newTree(
+            ident"default",
+            nnkPtrTy.newTree(nnkCall.newTree(ident"typeof", visit(n[1])))
+          )
       result = n.copyNimNode()
       for child in n:
         result.add visit(child)
@@ -2891,11 +2902,11 @@ macro cps*(prc: untyped): untyped =
   proc rejectAwait(cause: NimNode): NimNode =
     if segments[activeStep].caught == "":
       return newCall(failSym, completionTarget, cause)
-    let failure = genSym(nskLet, "failure")
-    let publish = handoff(newCall(failSym, completionTarget, failure))
+    let failure = genSym(nskVar, "failure")
+    let publish = handoff(newCall(failSym, completionTarget, newCall(bindSym"move", failure)))
     quote do:
       block:
-        let `failure` = `cause`
+        var `failure` = `cause`
         `publish`
 
   proc jump(target: int): NimNode =
@@ -3215,8 +3226,10 @@ macro cps*(prc: untyped): untyped =
     returnValue = nil
     let storage = if isVoid: newStmtList()
                   else: nnkVarSection.newTree(newIdentDefs(value, innerResultType.copyNimTree()))
+    # Only the generated staging slot is ours. Any source binding that
+    # a finally or a captured callback still observes stays intact.
     let finish = rewrite(nnkReturnStmt.newTree(
-      if isVoid: newEmptyNode() else: value), names)
+      if isVoid: newEmptyNode() else: newCall(bindSym"move", value)), names)
     body = quote do:
       `storage`
       block `early`:
@@ -3916,9 +3929,9 @@ macro cps*(prc: untyped): untyped =
   # Dispatch can run the continuation on another worker immediately.
   # Retain the result first and transfer the environment without a caller
   # alias that ORC would otherwise release on the submitting thread.
-  let wrapperFuture = genSym(nskLet, "cpsResult")
+  let wrapperFuture = genSym(nskVar, "cpsResult")
   wrapperBody.add quote do:
-    let `wrapperFuture` = `envLocal`.fut
+    var `wrapperFuture` = `envLocal`.fut
   if polling and lazyOutput:
     wrapperBody.add quote do:
       discard `runSym`(move(`envLocal`))
@@ -3933,10 +3946,10 @@ macro cps*(prc: untyped): untyped =
         discard `runSym`(move(`envLocal`))
   if polling:
     wrapperBody.add quote do:
-      result.future = `wrapperFuture`
+      result.future = move(`wrapperFuture`)
   else:
     wrapperBody.add quote do:
-      return `wrapperFuture`
+      return move(`wrapperFuture`)
 
   let wrapperProc = newProc(name = procName, params = buildWrapperParams(), body = wrapperBody)
   appendPragmas(wrapperProc, wrapperPragmas)

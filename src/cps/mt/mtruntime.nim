@@ -15,6 +15,7 @@ import std/[locks, atomics, sysatomics, os, cpuinfo]
 import ../runtime
 from ../runtime {.all.} as waitRuntime import
   initRunCpsTargets, rememberWorkerDispatcher, bindAdmittedCancellation,
+  usesRuntimeQueue, usesWorkerQueue,
   beginSchedulerBorrow, endSchedulerBorrow, dispatcherBorrowActive,
   closeSchedulerBorrows, beginWakeBorrow, endWakeBorrow, closeWakeBorrows
 import ../eventloop
@@ -114,7 +115,7 @@ template withSchedulerBorrow(rt: CpsRuntime, body: untyped) =
   ## A same-runtime worker cannot outlive join. External and cross-runtime
   ## publishers acquire the per-runtime retirement gate before borrowing the
   ## type-erased scheduler pointer. No gate is taken on the owner hot path.
-  if (isSchedulerWorker and currentRuntimePointer() == cast[pointer](rt)) or
+  if (isSchedulerWorker and currentEventLoopRuntimePtr == cast[pointer](rt)) or
       rt.dispatcherBorrowActive():
     body
   elif rt.beginSchedulerBorrow():
@@ -339,7 +340,7 @@ proc takeSchedulerTask[T](cb: var T): SchedulerTask {.inline.} =
   ## Transfer a compatible Nim closure pair without creating an RC edge.
   static: assert sizeof(T) == sizeof(SchedulerTask)
   copyMem(addr result, addr cb, sizeof(result))
-  zeroMem(addr cb, sizeof(cb))
+  wasMoved(cb)
 
 proc closureWorker[T](cb: var T, workerCount: int): int {.inline.} =
   ## Closures sharing an environment must be released on one ORC owner.
@@ -380,7 +381,7 @@ proc makeIoShardWakeDispatcher(rt: CpsRuntime):
             loop.tryWakeSelector()
       # A worker owns its own loop until it exits and needs no shared gate.
       # Cross-worker and foreign wakes can overlap that owner's teardown.
-      if isSchedulerWorker and currentRuntimePointer() == rtPtr and
+      if isSchedulerWorker and currentEventLoopRuntimePtr == rtPtr and
           currentWorkerId == workerId:
         wakeShard()
       elif rt.beginWakeBorrow():
@@ -398,12 +399,11 @@ proc makeCallbackDispatcher(rt: CpsRuntime): proc(cb: sink proc() {.closure.}) {
         let sched {.cursor.} = asScheduler(rt)
         if sched != nil:
           let workerId =
-            if isSchedulerWorker and currentRuntimePointer() == rtPtr:
+            if isSchedulerWorker and currentEventLoopRuntimePtr == rtPtr:
               currentWorkerId
             else:
               closureWorker(cb, rt.ioShardCount)
-          var task = takeSchedulerTask(cb)
-          discard sched.schedulePinned(workerId, move(task))
+          discard sched.schedulePinned(workerId, takeSchedulerTask(cb))
 
 proc makeContinuationDispatcher(rt: CpsRuntime):
     proc(c: sink Continuation) {.closure, gcsafe.} =
@@ -427,16 +427,14 @@ proc makePinnedCallbackDispatcher(rt: CpsRuntime): proc(workerId: int, cb: sink 
           let loop {.cursor.} = asEventLoop(rt)
           if loop == nil or not loop.mtActive:
             return false
-          var task = takeClosureTask(cb)
-          loop.postOwnedToEventLoop(task)
+          loop.postOwnedToEventLoop(takeClosureTask(cb))
           return true
         return false
       withSchedulerBorrow(rt):
         let sched {.cursor.} = asScheduler(rt)
         if sched == nil:
           return false
-        var task = takeSchedulerTask(cb)
-        return sched.schedulePinned(workerId, move(task))
+        return sched.schedulePinned(workerId, takeSchedulerTask(cb))
 
 proc makeAdmittedCancellationDispatcher(rt: CpsRuntime): proc(workerId: int, cb: sink proc() {.closure.}): bool {.closure, gcsafe.} =
   let rtPtr = cast[pointer](rt)
@@ -446,8 +444,7 @@ proc makeAdmittedCancellationDispatcher(rt: CpsRuntime): proc(workerId: int, cb:
       withSchedulerBorrow(rt):
         let sched {.cursor.} = asScheduler(rt)
         if sched == nil: return false
-        var task = takeSchedulerTask(cb)
-        return sched.scheduleAcceptedPinned(workerId, move(task))
+        return sched.scheduleAcceptedPinned(workerId, takeSchedulerTask(cb))
 
 proc makeClosureReleaseDispatcher(rt: CpsRuntime):
     proc(workerId: int, task: OwnedClosureTask): bool {.closure, gcsafe.} =
@@ -494,12 +491,11 @@ proc makeYieldDispatcher(rt: CpsRuntime): proc(cb: sink proc() {.closure, gcsafe
           # the calling reactor shard instead of hashing its fresh closure onto
           # an unrelated worker and hopping the local future back afterwards.
           let workerId =
-            if isSchedulerWorker and currentRuntimePointer() == rtPtr:
+            if isSchedulerWorker and currentEventLoopRuntimePtr == rtPtr:
               currentWorkerId
             else:
               closureWorker(cb, rt.ioShardCount)
-          var task = takeSchedulerTask(cb)
-          if sched.schedulePinned(workerId, move(task)): return
+          if sched.schedulePinned(workerId, move(cb)): return
       # An unqueued yield has no other producer of its completion.
       raise newException(CancellationError, "worker stopped accepting yields")
 
@@ -609,14 +605,16 @@ proc ioShardCount*(rt: CpsRuntime): int {.inline.} =
 
 proc ioShardLoop*(rt: CpsRuntime, shardId: int): EventLoop =
   ## Return the calling worker's I/O loop for diagnostics and tests.
-  let shards = asIoShardSet(rt)
-  if shards == nil or shardId < 0 or shardId >= shards.loops.len:
-    raise newException(IndexDefect, "I/O shard index out of bounds")
   if not isSchedulerWorker or
-      currentRuntimePointer() != cast[pointer](rt) or
+      currentEventLoopRuntimePtr != cast[pointer](rt) or
       currentWorkerId != shardId:
     raise newException(ValueError,
       "I/O shard loops are only borrowable from their owning worker")
+  # The runtime retains the set through worker join. Never change its
+  # main-thread reference count on a scheduler worker.
+  let shards {.cursor.} = asIoShardSet(rt)
+  if shards == nil or shardId < 0 or shardId >= shards.loops.len:
+    raise newException(IndexDefect, "I/O shard index out of bounds")
   cast[EventLoop](shards.loops[shardId])
 
 proc startMtIoShards*(rt: CpsRuntime, setup: MtIoSetup,
@@ -644,7 +642,8 @@ proc startMtIoShards*(rt: CpsRuntime, setup: MtIoSetup,
   var setupCount: int
   var state: ptr MtIoStartState
   try:
-    let sched = asScheduler(rt)
+    # The admission borrow above owns the lifetime through the last post.
+    let sched {.cursor.} = asScheduler(rt)
     if sched == nil or rt.ioShardCount <= 0:
       raise newException(ValueError, "MT runtime has no I/O shards")
 
@@ -800,13 +799,15 @@ proc spawnBlockingOn*[T](handle: RuntimeHandle,
   let rt {.cursor.} = cast[CpsRuntime](runtimeFromHandle(handle))
   if rt == nil or rt.flavor != rfMultiThread:
     raise newException(ValueError, "MT runtime not initialized for this handle")
+  if isSchedulerWorker and currentEventLoopRuntimePtr != cast[pointer](rt):
+    raise newException(ValueError, "blocking work must return to its owning runtime")
   let poolPtr = acquireBlockingPool(rt)
   if poolPtr == nil:
     raise newException(ValueError, "MT runtime is shutting down")
   defer: releaseBlockingPool(rt)
   let pool {.cursor.} = cast[ThreadPool](poolPtr)
 
-  let fut = newCpsFuture[T]()
+  var fut = newCpsFuture[T]()
   fut.bindFutureRuntime(toHandle(rt))
   fut.ensureShared()
   GC_ref(fut)
@@ -815,15 +816,15 @@ proc spawnBlockingOn*[T](handle: RuntimeHandle,
   job.runtime = cast[pointer](rt)
   job.future = cast[pointer](fut)
   job.ownerWorker = if isSchedulerWorker: currentWorkerId else: -1
-  var body = move(bodyArg)
-  job.body = takeClosureTask(body)
+  job.body = takeClosureTask(bodyArg)
   if not pool.submitRawJob(cast[pointer](job)):
     fut.fail(newException(CatchableError, "blocking pool is shutting down"))
     if job.ownerWorker >= 0:
       cleanupBlockingJob[T](cast[pointer](job), job.ownerWorker)
     else:
       cleanupMainBlockingJob[T](cast[pointer](job))
-  result = fut
+  # The job holds a separate root until owner-side cleanup.
+  result = move(fut)
 
 proc spawnBlockingOn*(handle: RuntimeHandle,
                       bodyArg: sink BlockingVoidProc): CpsVoidFuture =
@@ -831,13 +832,15 @@ proc spawnBlockingOn*(handle: RuntimeHandle,
   let rt {.cursor.} = cast[CpsRuntime](runtimeFromHandle(handle))
   if rt == nil or rt.flavor != rfMultiThread:
     raise newException(ValueError, "MT runtime not initialized for this handle")
+  if isSchedulerWorker and currentEventLoopRuntimePtr != cast[pointer](rt):
+    raise newException(ValueError, "blocking work must return to its owning runtime")
   let poolPtr = acquireBlockingPool(rt)
   if poolPtr == nil:
     raise newException(ValueError, "MT runtime is shutting down")
   defer: releaseBlockingPool(rt)
   let pool {.cursor.} = cast[ThreadPool](poolPtr)
 
-  let fut = newCpsVoidFuture()
+  var fut = newCpsVoidFuture()
   fut.bindFutureRuntime(toHandle(rt))
   fut.ensureShared()
   GC_ref(fut)
@@ -846,15 +849,14 @@ proc spawnBlockingOn*(handle: RuntimeHandle,
   job.runtime = cast[pointer](rt)
   job.future = cast[pointer](fut)
   job.ownerWorker = if isSchedulerWorker: currentWorkerId else: -1
-  var body = move(bodyArg)
-  job.body = takeClosureTask(body)
+  job.body = takeClosureTask(bodyArg)
   if not pool.submitRawJob(cast[pointer](job)):
     fut.fail(newException(CatchableError, "blocking pool is shutting down"))
     if job.ownerWorker >= 0:
       cleanupBlockingVoidJob(cast[pointer](job), job.ownerWorker)
     else:
       cleanupMainBlockingVoidJob(cast[pointer](job))
-  result = fut
+  result = move(fut)
 
 proc spawnBlocking*[T](body: sink BlockingProc[T]): CpsFuture[T] =
   ## Schedule blocking for asynchronous execution.
@@ -939,8 +941,12 @@ proc shutdownMtRuntime*(rt: CpsRuntime) =
       GC_unref(loop)
 
     rt.continuationDispatcher = nil
-    rt.callbackDispatcher = nil
-    rt.pinnedCallbackDispatcher = nil
+    # A submitter holding the runtime may reach either native field after
+    # the last worker has retired. The closed admission gate rejects the
+    # call. Clearing the closure first would race its load on that thread.
+    # Custom dispatchers are detached after their producers have stopped.
+    if not rt.usesRuntimeQueue(): rt.callbackDispatcher = nil
+    if not rt.usesWorkerQueue(): rt.pinnedCallbackDispatcher = nil
     rt.bindAdmittedCancellation(nil)
     rt.closureReleaseDispatcher = nil
     rt.ownedClosureDispatcher = nil

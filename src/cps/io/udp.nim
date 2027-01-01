@@ -13,6 +13,7 @@ import ../eventloop
 import ../private/socket_release
 import ../private/platform except AF_INET, AF_INET6, IPPROTO_UDP
 import ./streams
+import ./private/read_result
 
 when defined(bsd) and not defined(openbsd) and not declared(SO_NOSIGPIPE):
   var SO_NOSIGPIPE {.importc, header: "<sys/socket.h>".}: cint
@@ -172,8 +173,9 @@ proc extractEndpoint*(sa: ptr SockAddr, saLen: SockLen): (string, int) =
     return ("", 0)
   hostStr.setLen(hostStr.cstring.len)
   portStr.setLen(portStr.cstring.len)
-  try: (hostStr, parseInt(portStr))
-  except ValueError: (hostStr, 0)
+  let port = try: parseInt(portStr)
+             except ValueError: 0
+  (move(hostStr), port)
 
 proc parseSockaddr(sa: ptr SockAddr, saLen: SockLen): (string, int) =
   result = extractEndpoint(sa, saLen)
@@ -219,10 +221,12 @@ proc releaseWait(op: PendingSend, loop: EventLoop) =
     op.fd.close()
     op.fd = osInvalidSocket
 
-proc sendLater[T](sock: UdpSocket, data: T, dest: Sockaddr_storage,
-                  length: SockLen, context: string): CpsVoidFuture =
+proc sendLater[T](sock: UdpSocket, payload: sink T, dest: Sockaddr_storage,
+                  length: SockLen, message: sink string): CpsVoidFuture =
   # Keep the payload only on the would-block path. A separate writable
   # registration must never replace a receive handler on the same socket.
+  let data = move(payload)
+  let context = move(message)
   let loop = getEventLoop()
   let fut = newCpsVoidFuture()
   fut.pinFutureRuntime()
@@ -250,10 +254,10 @@ proc sendLater[T](sock: UdpSocket, data: T, dest: Sockaddr_storage,
   fut.addCallback(proc() =
     if sock.closed: return # Close detached the entire queue.
     op.releaseWait(loop)
-    let last = sock.sends.pop()
+    var last = sock.sends.pop()
     if op.slot < sock.sends.len:
-      sock.sends[op.slot] = last
       last.slot = op.slot
+      sock.sends[op.slot] = move(last)
   )
   when defined(posix):
     # At most one extra descriptor per socket. Concurrent blocked sends
@@ -313,8 +317,9 @@ proc receivePacket(sock: UdpSocket, buf: var string, sa: var Sockaddr_storage,
 
 proc packet(data: sink string, n: int, sa: var Sockaddr_storage,
             length: SockLen): Datagram =
-  let (ip, port) = parseSockaddr(cast[ptr SockAddr](addr sa), length)
-  result = Datagram(data: data[0 ..< n], address: ip, port: port)
+  var endpoint = parseSockaddr(cast[ptr SockAddr](addr sa), length)
+  result = Datagram(data: takeReadBuffer(move(data), n),
+                    address: move(endpoint[0]), port: endpoint[1])
 
 proc receiveLater(sock: UdpSocket, storage: sink string): CpsFuture[Datagram] =
   let fut = newCpsFuture[Datagram]()

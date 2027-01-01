@@ -16,42 +16,54 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/private/platform</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
+  <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
+</li>
+<li>
   <details open>
     <summary><a class="reference reference-toplevel" href="#10" id="60">Consts</a></summary>
     <ul class="simple simple-toc-section">
@@ -64,7 +76,11 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#12" id="62">Procs</a></summary>
     <ul class="simple simple-toc-section">
-      <ul class="simple nested-toc-section">closePipeFd
+      <ul class="simple nested-toc-section">allowedCpuIds
+  <li><a class="reference" href="#allowedCpuIds" title="allowedCpuIds(): seq[int]">allowedCpuIds(): seq[int]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">closePipeFd
   <li><a class="reference" href="#closePipeFd%2CSocketHandle" title="closePipeFd(fd: SocketHandle)">closePipeFd(fd: SocketHandle)</a></li>
 
 </ul>
@@ -104,6 +120,18 @@
   <li><a class="reference" href="#isWouldBlock%2COSErrorCode" title="isWouldBlock(err: OSErrorCode): bool">isWouldBlock(err: OSErrorCode): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">networkRxQueueCount
+  <li><a class="reference" href="#networkRxQueueCount" title="networkRxQueueCount(): int">networkRxQueueCount(): int</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">pinCurrentThreadToCpu
+  <li><a class="reference" href="#pinCurrentThreadToCpu%2Cint" title="pinCurrentThreadToCpu(cpu: int): bool">pinCurrentThreadToCpu(cpu: int): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">prepareTcpClose
+  <li><a class="reference" href="#prepareTcpClose%2CSocketHandle" title="prepareTcpClose(fd: SocketHandle)">prepareTcpClose(fd: SocketHandle)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">resolvConfPath
   <li><a class="reference" href="#resolvConfPath" title="resolvConfPath(): string">resolvConfPath(): string</a></li>
 
@@ -136,14 +164,17 @@
     </ul>
   </details>
 </li>
+<li>
+  <a class="reference reference-toplevel" href="#19" id="69">Exports</a>
+</li>
 
 </ul>
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>CPS Platform Abstraction Layer</p>
 <p>Cross-platform abstractions for POSIX-specific APIs used throughout the CPS runtime. On POSIX (macOS/Linux), these delegate to std/posix. On Windows, they use WinSock2 / Win32 equivalents.</p>
 <p>Provides:</p>
@@ -155,11 +186,17 @@
 </ul>
 <p>On POSIX, this module re-exports std/posix (except close) so that all POSIX symbols (Sockaddr_in, inet_pton, EAGAIN, etc.) are available to importers. On Windows, equivalent symbols are provided directly.</p>
 </p>
-    <div class="section" id="10">
+    <div class="section" id="6">
+  <h1><a class="toc-backref" href="#6">Imports</a></h1>
+  <dl class="item">
+    <a class="reference external" href="worker_caches.html">worker_caches</a>
+  </dl>
+</div>
+<div class="section" id="10">
   <h1><a class="toc-backref" href="#10">Consts</a></h1>
   <dl class="item">
     <div id="SocketAttemptLimit">
-  <dt><pre><a href="platform.html#SocketAttemptLimit"><span class="Identifier">SocketAttemptLimit</span></a> <span class="Other">=</span> <span class="DecNumber">8</span></pre></dt>
+  <dt><pre><a href="#SocketAttemptLimit"><span class="Identifier">SocketAttemptLimit</span></a> <span class="Other">=</span> <span class="DecNumber">8</span></pre></dt>
   <dd>
 
 
@@ -172,13 +209,24 @@
 <div class="section" id="12">
   <h1><a class="toc-backref" href="#12">Procs</a></h1>
   <dl class="item">
-    <div id="closePipeFd-procs-all">
+    <div id="allowedCpuIds-procs-all">
+  <div id="allowedCpuIds">
+  <dt><pre><span class="Keyword">proc</span> <a href="#allowedCpuIds"><span class="Identifier">allowedCpuIds</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">int</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Return the CPUs available to this process's affinity/cgroup mask.
+
+  </dd>
+</div>
+
+</div>
+<div id="closePipeFd-procs-all">
   <div id="closePipeFd,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#closePipeFd%2CSocketHandle"><span class="Identifier">closePipeFd</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Close a wake pipe file descriptor.
-    
+
   </dd>
 </div>
 
@@ -198,7 +246,7 @@
 <div id="createWakePipe-procs-all">
   <div id="createWakePipe">
   <dt><pre><span class="Keyword">proc</span> <a href="#createWakePipe"><span class="Identifier">createWakePipe</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Other">(</span><span class="Identifier">SocketHandle</span><span class="Other">,</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Create a nonblocking, close-on-exec pair before publishing either end.
@@ -212,9 +260,9 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#duplicateSocket%2CSocketHandle%2Ccint"><span class="Identifier">duplicateSocket</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">lowerBound</span><span class="Other">:</span> <span class="Identifier">cint</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">cint</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Duplicate the socket at or above the lower bound with close-on-exec set. Return -1 on failure.
-    
+
   </dd>
 </div>
 
@@ -223,9 +271,9 @@
   <div id="getProcessId">
   <dt><pre><span class="Keyword">proc</span> <a href="#getProcessId"><span class="Identifier">getProcessId</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Get the current process ID.
-    
+
   </dd>
 </div>
 
@@ -234,9 +282,9 @@
   <div id="hostsFilePath">
   <dt><pre><span class="Keyword">func</span> <a href="#hostsFilePath"><span class="Identifier">hostsFilePath</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Path to the system hosts file.
-    
+
   </dd>
 </div>
 
@@ -245,9 +293,9 @@
   <div id="isEPipe,OSErrorCode">
   <dt><pre><span class="Keyword">proc</span> <a href="#isEPipe%2COSErrorCode"><span class="Identifier">isEPipe</span></a><span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">OSErrorCode</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     True if the error indicates a broken pipe / connection reset.
-    
+
   </dd>
 </div>
 
@@ -257,9 +305,9 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#isInProgress%2COSErrorCode"><span class="Identifier">isInProgress</span></a><span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">OSErrorCode</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     True if the error indicates a connect() is in progress. Includes EWOULDBLOCK/WSAEWOULDBLOCK — some BSD implementations return it for non-blocking connect().
-    
+
   </dd>
 </div>
 
@@ -269,9 +317,9 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#isInterrupted%2COSErrorCode"><span class="Identifier">isInterrupted</span></a><span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">OSErrorCode</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     True if the error indicates a syscall was interrupted (EINTR).
-    
+
   </dd>
 </div>
 
@@ -281,9 +329,44 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#isWouldBlock%2COSErrorCode"><span class="Identifier">isWouldBlock</span></a><span class="Other">(</span><span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">OSErrorCode</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     True if the error indicates a non-blocking operation would block.
-    
+
+  </dd>
+</div>
+
+</div>
+<div id="networkRxQueueCount-procs-all">
+  <div id="networkRxQueueCount">
+  <dt><pre><span class="Keyword">proc</span> <a href="#networkRxQueueCount"><span class="Identifier">networkRxQueueCount</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">IOError</span><span class="Other">]</span><span class="Other">,</span>
+                                  <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span>
+                                  <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Return the largest receive-queue count exposed by an active interface. A zero result means queue topology is unavailable and callers should retain their platform-neutral default.
+
+  </dd>
+</div>
+
+</div>
+<div id="pinCurrentThreadToCpu-procs-all">
+  <div id="pinCurrentThreadToCpu,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#pinCurrentThreadToCpu%2Cint"><span class="Identifier">pinCurrentThreadToCpu</span></a><span class="Other">(</span><span class="Identifier">cpu</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Pin the calling Linux thread to one allowed logical CPU.
+
+  </dd>
+</div>
+
+</div>
+<div id="prepareTcpClose-procs-all">
+  <div id="prepareTcpClose,SocketHandle">
+  <dt><pre><span class="Keyword">proc</span> <a href="#prepareTcpClose%2CSocketHandle"><span class="Identifier">prepareTcpClose</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+
+    Half-close after all writers stop. Drain a bounded amount of unread input so a reset on close does not discard the final response.
+
   </dd>
 </div>
 
@@ -292,9 +375,9 @@
   <div id="resolvConfPath">
   <dt><pre><span class="Keyword">func</span> <a href="#resolvConfPath"><span class="Identifier">resolvConfPath</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Path to the DNS resolver config. Empty on Windows (no resolv.conf).
-    
+
   </dd>
 </div>
 
@@ -315,9 +398,9 @@
   <div id="wakePipeDrain,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#wakePipeDrain%2CSocketHandle"><span class="Identifier">wakePipeDrain</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Read all pending bytes from the wake pipe.
-    
+
   </dd>
 </div>
 
@@ -326,9 +409,9 @@
   <div id="wakePipeSignal,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#wakePipeSignal%2CSocketHandle"><span class="Identifier">wakePipeSignal</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Write 1 byte to the wake pipe to unblock the reactor's select(). Best-effort: if the pipe is full or closed, the reactor is already signaled (or shutting down).
-    
+
   </dd>
 </div>
 
@@ -353,6 +436,12 @@
 
   </dl>
 </div>
+<div class="section" id="19">
+  <h1><a class="toc-backref" href="#19">Exports</a></h1>
+  <dl class="item">
+    <a href="worker_caches.html#tryRegisterThreadCache,DropCache"><span class="Identifier">tryRegisterThreadCache</span></a>
+  </dl>
+</div>
 
   </div>
 </div>
@@ -360,10 +449,10 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:27:10 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:54:43 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

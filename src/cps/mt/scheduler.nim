@@ -165,34 +165,38 @@ proc remoteReleaseMarker() {.nimcall, gcsafe.} = discard
 proc returnedInvokeMarker() {.nimcall, gcsafe.} = discard
 proc wakeWorkerIfParked(s: ptr SchedulerObj, workerId: int) {.inline, gcsafe.}
 
-proc takeTask(task: var SchedulerTask): OwnedSchedulerTask {.inline.} =
-  ## SchedulerTask is Nim's two-word closure pair. Transfer it without an RC
-  ## edge so ORC never records a cycle root on the producer thread.
-  result = takeClosureTask(task)
-
 proc takeContinuation(c: var Continuation): OwnedSchedulerTask {.inline.} =
   result.fn = cast[pointer](continuationTaskMarker)
   result.env = cast[pointer](c)
-  zeroMem(addr c, sizeof(c))
-
-proc releaseContinuation(task: var OwnedSchedulerTask) {.inline.} =
-  var c: Continuation
-  copyMem(addr c, addr task.env, sizeof(c))
-  task.fn = nil
-  task.env = nil
+  wasMoved(c)
 
 proc pushPinned(ws: ptr WorkerState, task: sink OwnedSchedulerTask,
                 raw = false) {.inline.} =
-  var item = PinnedItem(task: task, raw: raw)
+  var item = PinnedItem(task: move(task), raw: raw)
   enqueue(ws.pinnedQueue, allocNode(item))
 
+proc wrapRemote(task: var OwnedSchedulerTask, source: int) {.inline.} =
+  let remote = allocMessage(RemoteClosure)
+  remote.task = move(task)
+  remote.sourceWorker = source
+  task = OwnedSchedulerTask(
+    fn: cast[pointer](remoteInvokeMarker), env: cast[pointer](remote))
+
 when not compileOption("gc", "atomicArc"):
-  proc prepareCpuReturn(task: var OwnedSchedulerTask, source: int) {.inline.} =
-    let remote = allocMessage(RemoteClosure)
-    remote.task = task
-    remote.sourceWorker = source
+  proc wrapExternal(task: var OwnedSchedulerTask) {.inline.} =
+    let route = currentClosureReturnRoute()
+    if route.release == nil: return
+    route.retain(route.ctx)
+    let returned = allocMessage(ReturnedClosure)
+    returned.task = move(task)
+    returned.route = route
     task = OwnedSchedulerTask(
-      fn: cast[pointer](remoteInvokeMarker), env: cast[pointer](remote))
+      fn: cast[pointer](returnedInvokeMarker), env: cast[pointer](returned))
+
+proc returnExternal(returned: ptr ReturnedClosure) {.inline.} =
+  returned.route.release(returned.route.ctx, returned.route.owner,
+                         move(returned.task))
+  freeMessage(returned)
 
 proc forRelease(task: OwnedSchedulerTask): OwnedSchedulerTask {.inline.} =
   # A closure's code pointer owns nothing. Its environment carries the
@@ -210,14 +214,13 @@ proc runBorrowed(s: ptr SchedulerObj, source: int,
       discard
   # A static callback may still post borrowed replies. It has no
   # captured graph to retire after the borrow scope has finished.
-  var releaseTask = forRelease(task)
-  task = default(OwnedSchedulerTask)
+  var releaseTask = forRelease(move(task))
   if releaseTask.env == nil: return
   let ws = s.workers[source]
   # Replies that borrow this closure must precede its release in the
   # same FIFO. Keep the bounded return path nonblocking on saturation.
   if scope.orderedRelease or not ws.injectQueue.tryEnqueue(releaseTask):
-    ws.pushPinned(releaseTask)
+    ws.pushPinned(move(releaseTask))
   s.wakeWorkerIfParked(source)
 
 proc runTask(s: ptr SchedulerObj,
@@ -225,13 +228,12 @@ proc runTask(s: ptr SchedulerObj,
   if task.fn == cast[pointer](continuationTaskMarker):
     var c: Continuation
     copyMem(addr c, addr task.env, sizeof(c))
-    task.fn = nil
-    task.env = nil
+    wasMoved(task)
     discard runUntilSuspend(move(c))
   elif task.fn == cast[pointer](remoteInvokeMarker):
     let remote = cast[ptr RemoteClosure](task.env)
     let source = remote.sourceWorker
-    task = remote.task
+    task = move(remote.task)
     freeMessage(remote)
     if source == currentWorkerId:
       try:
@@ -244,15 +246,12 @@ proc runTask(s: ptr SchedulerObj,
     releaseClosureTask(task, SchedulerTask)
   elif task.fn == cast[pointer](returnedInvokeMarker):
     let returned = cast[ptr ReturnedClosure](task.env)
-    task.fn = nil
-    task.env = nil
+    wasMoved(task)
     try:
       callBorrowedClosure(returned.task)
     except CatchableError:
       discard
-    returned.route.release(returned.route.ctx, returned.route.owner,
-                           returned.task)
-    freeMessage(returned)
+    returnExternal(returned)
   else:
     try:
       runClosureTask(task, SchedulerTask)
@@ -272,17 +271,14 @@ proc popLocal(ws: ptr WorkerState): OwnedSchedulerTask {.inline.} =
 
 proc popInjected(ws: ptr WorkerState): OwnedSchedulerTask {.inline.} =
   ## Pop from this worker's lock-free MPSC injection shard.
-  var task: OwnedSchedulerTask
-  if ws.injectQueue.tryDequeue(task):
-    result = task
-  else:
+  if not ws.injectQueue.tryDequeue(result):
     result = default(OwnedSchedulerTask)
 
 proc popPinned(ws: ptr WorkerState, raw: var bool): OwnedSchedulerTask {.inline.} =
   var item: PinnedItem
   if not ws.pinnedQueue.tryTake(item): return
   raw = item.raw
-  result = item.task
+  result = move(item.task)
 
 proc localPinnedLen(ws: ptr WorkerState): uint {.inline.} =
   # Each cursor may wrap. The outstanding count always fits in uint,
@@ -330,9 +326,11 @@ proc pushLocalPinned(ws: ptr WorkerState,
 proc activeOwnerQueue(rt: CpsRuntime, target: int): ptr SchedulerObj {.inline.} =
   # Only an active participant in this scheduler's drain barrier may
   # publish a completion after new submissions close. During teardown
-  # workerIdx has been cleared and there are no remaining turns.
+  # workerIdx has been cleared and there are no remaining turns. Check
+  # the physical binding before borrowing the scheduler slot. A temporary
+  # withRuntime binding gives no protection against a foreign worker join.
   if rt == nil or not isSchedulerWorker or workerIdx < 0 or target < 0 or
-      currentRuntimePointer() != cast[pointer](rt) or
+      currentEventLoopRuntimePtr != cast[pointer](rt) or
       rt.schedulerPtr == nil: return nil
   let sched {.cursor.} = cast[Scheduler](cast[pointer](rt.schedulerPtr))
   let obj = sched.obj
@@ -947,9 +945,7 @@ proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
   # shutdownScheduler invalidates the scheduler handle after all workers join.
   # Leave the rejected sink argument with the caller's thread for destruction.
   if obj == nil or obj.retiredHere(): return
-  var ownedArg = move(taskArg)
-  prepareCrossThreadClosure(ownedArg)
-  var task = takeTask(ownedArg)
+  var task = takeClosureTask(taskArg)
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
     # The deque owns the raw pair. While local it can be invoked and
     # released directly. A successful thief knows the owner from its victim.
@@ -968,7 +964,7 @@ proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
       when not compileOption("gc", "atomicArc"):
         # A shard does not retain the origin of its producer.
         if obj.numWorkers > 1:
-          prepareCpuReturn(task, workerIdx)
+          wrapRemote(task, workerIdx)
       let start = (workerIdx + 1) mod obj.numWorkers
       if obj.tryEnqueueInjectTask(task, start):
         discard
@@ -979,37 +975,25 @@ proc schedule*(s: Scheduler, taskArg: sink SchedulerTask) =
     # External thread - lock-free sharded push + exact-worker wake.
     # enqueueInjectTaskBlocking already wakes a worker on success.
     when not compileOption("gc", "atomicArc"):
-      let route = currentClosureReturnRoute()
-      if route.release != nil:
-        route.retain(route.ctx)
-        let returned = allocMessage(ReturnedClosure)
-        returned.task = task
-        returned.route = route
-        task = OwnedSchedulerTask(
-          fn: cast[pointer](returnedInvokeMarker),
-          env: cast[pointer](returned))
+      wrapExternal(task)
     if not obj.enqueueInjectTaskBlocking(task):
       if task.fn == cast[pointer](returnedInvokeMarker):
-        let returned = cast[ptr ReturnedClosure](task.env)
-        returned.route.release(returned.route.ctx, returned.route.owner,
-                               returned.task)
-        freeMessage(returned)
+        returnExternal(cast[ptr ReturnedClosure](task.env))
       else:
         releaseClosureTask(task, SchedulerTask)
 
 proc tryScheduleContinuation(s: Scheduler,
                              continuation: sink Continuation): bool =
-  var ownedContinuation = move(continuation)
-  if ownedContinuation == nil: return false
-  var task = takeContinuation(ownedContinuation)
+  if continuation == nil: return false
   let obj = s.obj
+  if obj != nil and obj.retiredHere():
+    # This scheduler worker is still the continuation's allocation owner.
+    # Leave the sink intact for its normal destructor.
+    return false
+  var task = takeContinuation(continuation)
   if obj == nil:
     # The scheduler owner is gone. Keep this owner-affine graph inert on an
     # external rejection path under every memory mode.
-    return false
-  if obj.retiredHere():
-    # This scheduler worker is still the continuation's allocation owner.
-    releaseContinuation(task)
     return false
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
     let ws = obj.workers[workerIdx]
@@ -1062,32 +1046,18 @@ proc schedulePinnedImpl(s: Scheduler, workerId: int,
   let ws = obj.workers[workerId]
   if ws == nil:
     return false
-  var task = move(taskArg)
-  prepareCrossThreadClosure(task)
-  var ownedTask = takeTask(task)
+  var ownedTask = takeClosureTask(taskArg)
   if isSchedulerWorker and currentSchedulerPtr == cast[pointer](obj):
     if workerIdx == workerId:
       # Owner callbacks must not change queues on overflow. A later
       # callback could otherwise run before an older deferred callback.
       ws.pushLocalPinned(ownedTask)
       return true
-    let remote = allocMessage(RemoteClosure)
-    remote.task = ownedTask
-    remote.sourceWorker = currentWorkerId
-    ownedTask = OwnedSchedulerTask(
-      fn: cast[pointer](remoteInvokeMarker), env: cast[pointer](remote))
-  elif not isSchedulerWorker or currentSchedulerPtr != cast[pointer](obj):
+    wrapRemote(ownedTask, currentWorkerId)
+  else:
     when not compileOption("gc", "atomicArc"):
-      let route = currentClosureReturnRoute()
-      if route.release != nil:
-        route.retain(route.ctx)
-        let returned = allocMessage(ReturnedClosure)
-        returned.task = ownedTask
-        returned.route = route
-        ownedTask = OwnedSchedulerTask(
-          fn: cast[pointer](returnedInvokeMarker),
-          env: cast[pointer](returned))
-  ws.pushPinned(ownedTask)
+      wrapExternal(ownedTask)
+  ws.pushPinned(move(ownedTask))
   obj.wakeWorkerIfParked(workerId)
   result = true
 
@@ -1123,8 +1093,7 @@ proc scheduleAdmittedCallback(s: Scheduler, target: int,
     # This closure was admitted on the recorded target, which owns its
     # captured graph. The publisher may belong to another runtime, whose
     # thread-local return route is not the registration's owner.
-    let task = takeClosureTask(cb)
-    ws.pushPinned(task)
+    ws.pushPinned(takeClosureTask(cb))
     result = true
   finally:
     release(obj.drainLock)
@@ -1184,8 +1153,7 @@ proc scheduleOwnedClosure*(s: Scheduler, workerId: int,
   if obj == nil or closure.fn == nil or obj.shutdown.load(moAcquire) or
      workerId < 0 or workerId >= obj.numWorkers:
     return false
-  var task = closure
-  obj.workers[workerId].pushPinned(task)
+  obj.workers[workerId].pushPinned(closure)
   obj.wakeWorkerIfParked(workerId)
   result = true
 

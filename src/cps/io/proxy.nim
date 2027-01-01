@@ -10,6 +10,7 @@ import std/[nativesockets, net, strutils]
 import ../runtime
 import ../eventloop
 import ../private/platform
+from ../private/socket_stream import writeStreamOwned
 import ./streams
 import ./tcp
 import ./buffered
@@ -127,7 +128,7 @@ proc socks4Handshake(stream: AsyncStream, reader: BufferedReader,
     req.add(char(0x00))
 
   # Send request, then read 8-byte response
-  let writeFut = stream.write(req)
+  let writeFut = stream.writeStreamOwned(move(req))
   writeFut.addCallback(proc() =
     if writeFut.hasError():
       fut.fail(writeFut.getError())
@@ -139,9 +140,8 @@ proc socks4Handshake(stream: AsyncStream, reader: BufferedReader,
         fut.fail(readFut.getError())
         return
 
-      let resp = readFut.read()
       # Response: VN(0x00) CD DSTPORT DSTIP
-      let cd = ord(resp[1])
+      let cd = ord(readFut.readBorrowed()[1])
       if cd == 0x5A:
         # Request granted
         fut.complete()
@@ -184,7 +184,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
     greeting.add(char(0x01))  # 1 method
     greeting.add(char(0x00))  # NO AUTH
 
-  let greetFut = stream.write(greeting)
+  let greetFut = stream.writeStreamOwned(move(greeting))
   greetFut.addCallback(proc() =
     if greetFut.hasError():
       fut.fail(greetFut.getError())
@@ -197,7 +197,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
         fut.fail(methodFut.getError())
         return
 
-      let methodResp = methodFut.read()
+      let methodResp {.cursor.} = methodFut.readBorrowed()
       if ord(methodResp[0]) != 0x05:
         fut.fail(newException(ProxyError, "SOCKS5 server returned invalid version: " & $ord(methodResp[0])))
         return
@@ -219,7 +219,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
           # IPv6
           connectReq.add(char(0x04))  # ATYP: IPv6
           var addr6: array[16, uint8]
-          if inet_pton(AF_INET6.cint, targetHost.cstring, cast[pointer](addr addr6[0])) != 1:
+          if inet_pton(toInt(Domain.AF_INET6), targetHost.cstring, cast[pointer](addr addr6[0])) != 1:
             fut.fail(newException(ProxyError, "Invalid IPv6 address: " & targetHost))
             return
           for i in 0 ..< 16:
@@ -228,7 +228,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
           # IPv4
           connectReq.add(char(0x01))  # ATYP: IPv4
           var addr4: InAddr
-          if inet_pton(AF_INET.cint, targetHost.cstring, addr addr4) != 1:
+          if inet_pton(toInt(Domain.AF_INET), targetHost.cstring, addr addr4) != 1:
             fut.fail(newException(ProxyError, "Invalid IPv4 address: " & targetHost))
             return
           let ipBytes = cast[array[4, uint8]](addr4)
@@ -247,7 +247,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
         connectReq.add(char((targetPort shr 8) and 0xFF))
         connectReq.add(char(targetPort and 0xFF))
 
-        let connFut = stream.write(connectReq)
+        let connFut = stream.writeStreamOwned(move(connectReq))
         connFut.addCallback(proc() =
           if connFut.hasError():
             fut.fail(connFut.getError())
@@ -261,7 +261,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
               fut.fail(hdrFut.getError())
               return
 
-            let hdr = hdrFut.read()
+            let hdr {.cursor.} = hdrFut.readBorrowed()
             let rep = ord(hdr[1])
             if rep != 0x00:
               let msg = case rep
@@ -294,7 +294,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
                 if lenFut.hasError():
                   fut.fail(lenFut.getError())
                   return
-                let domLen = ord(lenFut.read()[0])
+                let domLen = ord(lenFut.readBorrowed()[0])
                 let restFut = reader.readExact(domLen + 2)
                 restFut.addCallback(proc() =
                   if restFut.hasError():
@@ -338,7 +338,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
         authReq.add(char(auth.password.len.uint8))
         authReq.add(auth.password)
 
-        let authFut = stream.write(authReq)
+        let authFut = stream.writeStreamOwned(move(authReq))
         authFut.addCallback(proc() =
           if authFut.hasError():
             fut.fail(authFut.getError())
@@ -350,8 +350,7 @@ proc socks5Handshake(stream: AsyncStream, reader: BufferedReader,
               fut.fail(authRespFut.getError())
               return
 
-            let authResp = authRespFut.read()
-            if ord(authResp[1]) != 0x00:
+            if ord(authRespFut.readBorrowed()[1]) != 0x00:
               fut.fail(newException(ProxyError, "SOCKS5 authentication failed"))
               return
 
@@ -410,7 +409,7 @@ proc httpConnectHandshake(stream: AsyncStream, reader: BufferedReader,
 
   req.add("\r\n")
 
-  let writeFut = stream.write(req)
+  let writeFut = stream.writeStreamOwned(move(req))
   writeFut.addCallback(proc() =
     if writeFut.hasError():
       fut.fail(writeFut.getError())
@@ -423,7 +422,7 @@ proc httpConnectHandshake(stream: AsyncStream, reader: BufferedReader,
         fut.fail(lineFut.getError())
         return
 
-      let statusLine = lineFut.read()
+      let statusLine {.cursor.} = lineFut.readBorrowed()
       # Parse "HTTP/1.x 200 Connection established"
       let parts = statusLine.split(' ', 2)
       if parts.len < 2:
@@ -450,8 +449,7 @@ proc httpConnectHandshake(stream: AsyncStream, reader: BufferedReader,
           if hdrFut.hasError():
             fut.fail(hdrFut.getError())
             return
-          let line = hdrFut.read()
-          if line.len == 0:
+          if hdrFut.readBorrowed().len == 0:
             # Empty line — tunnel established
             fut.complete()
           else:
@@ -492,14 +490,14 @@ proc proxyStreamClose(s: AsyncStream) =
   let ps = ProxyStream(s)
   ps.innerStream.close()
 
-proc newProxyStream(innerStream: AsyncStream, reader: BufferedReader,
-                    targetHost: string, targetPort: int): ProxyStream =
+proc newProxyStream(innerStream: AsyncStream, reader: sink BufferedReader,
+                    targetHost: sink string, targetPort: int): ProxyStream =
   ## Create a ProxyStream wrapping a completed tunnel.
   ## The reader may still hold buffered data from the proxy handshake.
   result = ProxyStream(
     innerStream: innerStream,
-    reader: reader,
-    targetHost: targetHost,
+    reader: move(reader),
+    targetHost: move(targetHost),
     targetPort: targetPort,
     closed: false
   )
@@ -507,14 +505,12 @@ proc newProxyStream(innerStream: AsyncStream, reader: BufferedReader,
   result.writeProc = proxyStreamWrite
   result.closeProc = proxyStreamClose
 
-proc proxyTunnel*(stream: AsyncStream, proxy: ProxyConfig,
-                  targetHost: string, targetPort: int): CpsFuture[ProxyStream] =
-  ## Negotiate a single hop over an already connected transport. This is
-  ## also the entry point for HTTP CONNECT over a verified TLS connection
-  ## to an HTTPS proxy. The tunnel takes ownership of the supplied stream.
+proc startTunnel(stream: AsyncStream, proxy: ProxyConfig, host: sink string,
+                 targetPort: int): CpsFuture[ProxyStream] =
   let fut = newCpsFuture[ProxyStream]()
   fut.pinFutureRuntime()
-  let reader = newBufferedReader(stream)
+  var targetHost = move(host)
+  var reader = newBufferedReader(stream)
   let handshake = case proxy.kind
     of pkSocks4, pkSocks4a:
       socks4Handshake(stream, reader, targetHost, targetPort,
@@ -533,11 +529,20 @@ proc proxyTunnel*(stream: AsyncStream, proxy: ProxyConfig,
       stream.close()
       fut.fail(handshake.getError())
     elif fut.tryClaimHandoff():
-      fut.completeHandoff(newProxyStream(stream, reader, targetHost, targetPort))
+      # Only the winning handoff consumes the handshake state. The stream
+      # itself is still shared with the cancellation callback.
+      fut.completeHandoff(newProxyStream(stream, move(reader), move(targetHost), targetPort))
     else:
       stream.close()
   )
   fut
+
+proc proxyTunnel*(stream: AsyncStream, proxy: ProxyConfig,
+                  targetHost: string, targetPort: int): CpsFuture[ProxyStream] =
+  ## Negotiate a single hop over an already connected transport. This is
+  ## also the entry point for HTTP CONNECT over a verified TLS connection
+  ## to an HTTPS proxy. The tunnel takes ownership of the supplied stream.
+  startTunnel(stream, proxy, targetHost, targetPort)
 
 # ============================================================
 # High-level API: connect through a chain of proxies
@@ -563,8 +568,7 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
   fut.pinFutureRuntime()
 
   # Step 1: Connect to the first proxy (TCP)
-  let firstProxy = proxySeq[0]
-  let tcpFut = tcpConnect(firstProxy.host, firstProxy.port)
+  let tcpFut = tcpConnect(proxySeq[0].host, proxySeq[0].port)
 
   # Cancellation owns the pending dial or the connected socket until
   # the final tunnel is handed to the caller. Closing the raw transport
@@ -594,7 +598,6 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
     #   - We perform proxy[i]'s handshake on currentStream to reach that target
     #   - After handshake, currentStream becomes the tunnel
     proc doHop(hopIdx: int, currentStream: AsyncStream) =
-      let proxy = proxySeq[hopIdx]
       let isLastHop = hopIdx == proxySeq.len - 1
 
       # Determine what this hop connects to
@@ -607,7 +610,7 @@ proc proxyChainConnect*(proxies: openArray[ProxyConfig],
         hopTarget = proxySeq[hopIdx + 1].host
         hopPort = proxySeq[hopIdx + 1].port
 
-      let handshakeFut = proxyTunnel(currentStream, proxy, hopTarget, hopPort)
+      let handshakeFut = startTunnel(currentStream, proxySeq[hopIdx], move(hopTarget), hopPort)
 
       handshakeFut.addCallback(proc() =
         if fut.finished:

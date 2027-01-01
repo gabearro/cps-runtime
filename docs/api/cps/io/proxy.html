@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/io/proxy</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -137,72 +146,72 @@
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>CPS I/O Proxy</p>
 <p>Provides proxy protocol support (SOCKS4/4a, SOCKS5, HTTP CONNECT) as AsyncStream-compatible wrappers. Proxy connections are transparent — after handshake, reads/writes pass through directly to the underlying stream. Supports proxy chaining (connecting through multiple proxies in sequence).</p>
 </p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
-    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="tcp.html">tcp</a>, <a class="reference external" href="buffered.html">buffered</a>
+    <a class="reference external" href="../runtime.html">../runtime</a>, <a class="reference external" href="../eventloop.html">../eventloop</a>, <a class="reference external" href="../private/platform.html">../private/platform</a>, <a class="reference external" href="../private/socket_stream.html">../private/socket_stream</a>, <a class="reference external" href="streams.html">streams</a>, <a class="reference external" href="tcp.html">tcp</a>, <a class="reference external" href="buffered.html">buffered</a>
   </dl>
 </div>
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="ProxyAuth">
-  <dt><pre><a href="proxy.html#ProxyAuth"><span class="Identifier">ProxyAuth</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <dt><pre><a href="#ProxyAuth"><span class="Identifier">ProxyAuth</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
   <span class="Identifier">username</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">password</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="ProxyConfig">
-  <dt><pre><a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
-  <span class="Identifier">kind</span><span class="Operator">*</span><span class="Other">:</span> <a href="proxy.html#ProxyKind"><span class="Identifier">ProxyKind</span></a>
+  <dt><pre><a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">kind</span><span class="Operator">*</span><span class="Other">:</span> <a href="#ProxyKind"><span class="Identifier">ProxyKind</span></a>
   <span class="Identifier">host</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>              <span class="Comment">## Proxy server hostname/IP</span>
   <span class="Identifier">port</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>                 <span class="Comment">## Proxy server port</span>
-  <span class="Identifier">auth</span><span class="Operator">*</span><span class="Other">:</span> <a href="proxy.html#ProxyAuth"><span class="Identifier">ProxyAuth</span></a>           <span class="Comment">## Auth credentials (SOCKS5 user/pass, HTTP basic)</span></pre></dt>
+  <span class="Identifier">auth</span><span class="Operator">*</span><span class="Other">:</span> <a href="#ProxyAuth"><span class="Identifier">ProxyAuth</span></a>           <span class="Comment">## Auth credentials (SOCKS5 user/pass, HTTP basic)</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="ProxyError">
-  <dt><pre><a href="proxy.html#ProxyError"><span class="Identifier">ProxyError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncIoError"><span class="Identifier">AsyncIoError</span></a></pre></dt>
+  <dt><pre><a href="#ProxyError"><span class="Identifier">ProxyError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncIoError"><span class="Identifier">AsyncIoError</span></a></pre></dt>
   <dd>
-    
+
     Raised when proxy negotiation fails.
-    
+
   </dd>
 </div>
 <div id="ProxyKind">
-  <dt><pre><a href="proxy.html#ProxyKind"><span class="Identifier">ProxyKind</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <dt><pre><a href="#ProxyKind"><span class="Identifier">ProxyKind</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
   <span class="Identifier">pkSocks4</span><span class="Other">,</span>                 <span class="Comment">## SOCKS4 (IP-only)</span>
   <span class="Identifier">pkSocks4a</span><span class="Other">,</span>                <span class="Comment">## SOCKS4a (hostname support via domain name extension)</span>
   <span class="Identifier">pkSocks5</span><span class="Other">,</span>                 <span class="Comment">## SOCKS5 (full: IPv4, IPv6, domain, auth)</span>
   <span class="Identifier">pkHttpConnect</span>              <span class="Comment">## HTTP CONNECT tunnel</span></pre></dt>
   <dd>
-    
-    
-    
+
+
+
   </dd>
 </div>
 <div id="ProxyStream">
-  <dt><pre><a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a>
+  <dt><pre><a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a>
   <span class="Identifier">innerStream</span><span class="Operator">*</span><span class="Other">:</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a>
   <span class="Identifier">targetHost</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>
   <span class="Identifier">targetPort</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
   <dd>
-    
+
     A stream that wraps an inner stream (typically TcpStream) with a completed proxy tunnel. After handshake, reads and writes pass through transparently.
-    
+
   </dd>
 </div>
 
@@ -213,24 +222,24 @@
   <dl class="item">
     <div id="getUnderlyingFd-procs-all">
   <div id="getUnderlyingFd,ProxyStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#getUnderlyingFd%2CProxyStream"><span class="Identifier">getUnderlyingFd</span></a><span class="Other">(</span><span class="Identifier">ps</span><span class="Other">:</span> <a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ProxyError</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#getUnderlyingFd%2CProxyStream"><span class="Identifier">getUnderlyingFd</span></a><span class="Other">(</span><span class="Identifier">ps</span><span class="Other">:</span> <a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ProxyError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Get the socket handle from the deepest stream layer. Useful for TLS wrapping: TLS needs the raw fd for SSL_set_fd.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="getUnderlyingTcpStream-procs-all">
   <div id="getUnderlyingTcpStream,ProxyStream">
-  <dt><pre><span class="Keyword">proc</span> <a href="#getUnderlyingTcpStream%2CProxyStream"><span class="Identifier">getUnderlyingTcpStream</span></a><span class="Other">(</span><span class="Identifier">ps</span><span class="Other">:</span> <a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">)</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ProxyError</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#getUnderlyingTcpStream%2CProxyStream"><span class="Identifier">getUnderlyingTcpStream</span></a><span class="Other">(</span><span class="Identifier">ps</span><span class="Other">:</span> <a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">)</span><span class="Other">:</span> <a href="tcp.html#TcpStream"><span class="Identifier">TcpStream</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ProxyError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Get the deepest TcpStream in the proxy chain. Useful for TLS wrapping.
-    
+
   </dd>
 </div>
 
@@ -238,41 +247,42 @@
 <div id="httpProxy-procs-all">
   <div id="httpProxy,string,int,string,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#httpProxy%2Cstring%2Cint%2Cstring%2Cstring"><span class="Identifier">httpProxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">username</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span>
-               <span class="Identifier">password</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+               <span class="Identifier">password</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Create an HTTP CONNECT proxy config with optional basic auth.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="proxyChainConnect-procs-all">
   <div id="proxyChainConnect,openArray[ProxyConfig],string,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#proxyChainConnect%2CopenArray%5BProxyConfig%5D%2Cstring%2Cint"><span class="Identifier">proxyChainConnect</span></a><span class="Other">(</span><span class="Identifier">proxies</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
-                       <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#proxyChainConnect%2CopenArray%5BProxyConfig%5D%2Cstring%2Cint"><span class="Identifier">proxyChainConnect</span></a><span class="Other">(</span><span class="Identifier">proxies</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+                       <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     <p>Connect to <tt class="docutils literal"><span class="pre"><span class="Identifier">targetHost</span><span class="Punctuation">:</span><span class="Identifier">targetPort</span></span></tt> through a chain of proxies. Each proxy tunnels through the previous one, building a layered tunnel.</p>
 <p>Example chain: <a class="reference internal" href="#proxyA, proxyB">proxyA, proxyB</a> → connects to proxyA, then through proxyA to proxyB, then through proxyB to the target.</p>
 <p>Returns a ProxyStream that transparently reads/writes to the target.</p>
 
-    
+
   </dd>
 </div>
 
 </div>
 <div id="proxyConnect-procs-all">
   <div id="proxyConnect,ProxyConfig,string,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#proxyConnect%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyConnect</span></a><span class="Other">(</span><span class="Identifier">proxy</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
-    <a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#proxyConnect%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyConnect</span></a><span class="Other">(</span><span class="Identifier">proxy</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span>
+    <a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span>
+                            <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span>
                    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Connect through one proxy, with the same cancellation and socket ownership rules as a chain of proxies.
 
   </dd>
@@ -281,37 +291,38 @@
 </div>
 <div id="proxyTunnel-procs-all">
   <div id="proxyTunnel,AsyncStream,ProxyConfig,string,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#proxyTunnel%2CAsyncStream%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyTunnel</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a><span class="Other">;</span> <span class="Identifier">proxy</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
-                 <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="proxy.html#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#proxyTunnel%2CAsyncStream%2CProxyConfig%2Cstring%2Cint"><span class="Identifier">proxyTunnel</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="streams.html#AsyncStream"><span class="Identifier">AsyncStream</span></a><span class="Other">;</span> <span class="Identifier">proxy</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+                 <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><a href="#ProxyStream"><span class="Identifier">ProxyStream</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">RuntimeAffinityError</span><span class="Other">,</span> <span class="Identifier">IOSelectorsException</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
 
     Negotiate a single hop over an already connected transport. This is also the entry point for HTTP CONNECT over a verified TLS connection to an HTTPS proxy. The tunnel takes ownership of the supplied stream.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="socks4aProxy-procs-all">
   <div id="socks4aProxy,string,int,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socks4aProxy%2Cstring%2Cint%2Cstring"><span class="Identifier">socks4aProxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">userId</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#socks4aProxy%2Cstring%2Cint%2Cstring"><span class="Identifier">socks4aProxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">userId</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Create a SOCKS4a proxy config (supports hostnames).
-    
+
   </dd>
 </div>
 
 </div>
 <div id="socks4Proxy-procs-all">
   <div id="socks4Proxy,string,int,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#socks4Proxy%2Cstring%2Cint%2Cstring"><span class="Identifier">socks4Proxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">userId</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.
+  <dt><pre><span class="Keyword">proc</span> <a href="#socks4Proxy%2Cstring%2Cint%2Cstring"><span class="Identifier">socks4Proxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">userId</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Create a SOCKS4 proxy config.
-    
+
   </dd>
 </div>
 
@@ -319,12 +330,12 @@
 <div id="socks5Proxy-procs-all">
   <div id="socks5Proxy,string,int,string,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#socks5Proxy%2Cstring%2Cint%2Cstring%2Cstring"><span class="Identifier">socks5Proxy</span></a><span class="Other">(</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">username</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span>
-                 <span class="Identifier">password</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="proxy.html#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+                 <span class="Identifier">password</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <a href="#ProxyConfig"><span class="Identifier">ProxyConfig</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
-    
+
     Create a SOCKS5 proxy config with optional username/password auth.
-    
+
   </dd>
 </div>
 
@@ -339,10 +350,10 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:40 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:53:29 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

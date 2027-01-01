@@ -45,7 +45,8 @@ proc tryEnqueue*[T](q: var MpscRingQueue[T], value: var T): bool {.inline.} =
       var expected = pos
       if q.enqueuePos.compareExchange(expected, pos +% 1,
                                       moAcquireRelease, moRelaxed):
-        slot.value = move(value)
+        # No user sink may throw after reservation but before publication.
+        system.swap(slot.value, value)
         slot.sequence.store(pos +% 1, moRelease)
         return true
       pos = expected
@@ -60,9 +61,12 @@ proc tryDequeue*[T](q: var MpscRingQueue[T], value: var T): bool {.inline.} =
   let slot = addr q.slots[pos and q.mask]
   if slot.sequence.load(moAcquire) != pos +% 1:
     return false
+  var taken: T
   q.dequeuePos = pos +% 1
-  value = move(slot.value)
+  system.swap(taken, slot.value)
   slot.sequence.store(pos +% q.capacity, moRelease)
+  # Finish recycling the slot before retiring any previous output.
+  system.swap(value, taken)
   true
 
 proc isEmpty*[T](q: var MpscRingQueue[T]): bool {.inline.} =

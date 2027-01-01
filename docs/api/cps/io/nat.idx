@@ -1,54 +1,54 @@
 nimTitle	nat	cps/io/nat.html	module cps/io/nat		0
-nim	NatError	cps/io/nat.html#NatError	object NatError		32
-nim	npNone	cps/io/nat.html#npNone	NatProtocol.npNone		41
-nim	npNatPmp	cps/io/nat.html#npNatPmp	NatProtocol.npNatPmp		41
-nim	npPcp	cps/io/nat.html#npPcp	NatProtocol.npPcp		41
-nim	npUpnpIgd	cps/io/nat.html#npUpnpIgd	NatProtocol.npUpnpIgd		41
-nim	NatProtocol	cps/io/nat.html#NatProtocol	enum NatProtocol		41
-nim	mpTcp	cps/io/nat.html#mpTcp	MappingProto.mpTcp		47
-nim	mpUdp	cps/io/nat.html#mpUdp	MappingProto.mpUdp		47
-nim	MappingProto	cps/io/nat.html#MappingProto	enum MappingProto		47
-nim	ifsUnknown	cps/io/nat.html#ifsUnknown	Ipv6FirewallStatus.ifsUnknown		58
-nim	ifsUnsupported	cps/io/nat.html#ifsUnsupported	Ipv6FirewallStatus.ifsUnsupported		58
-nim	ifsDisabled	cps/io/nat.html#ifsDisabled	Ipv6FirewallStatus.ifsDisabled		58
-nim	ifsProhibited	cps/io/nat.html#ifsProhibited	Ipv6FirewallStatus.ifsProhibited		58
-nim	ifsEnabled	cps/io/nat.html#ifsEnabled	Ipv6FirewallStatus.ifsEnabled		58
-nim	Ipv6FirewallStatus	cps/io/nat.html#Ipv6FirewallStatus	enum Ipv6FirewallStatus		58
-nim	phUnknown	cps/io/nat.html#phUnknown	PinholeStatus.phUnknown		61
-nim	phAbsent	cps/io/nat.html#phAbsent	PinholeStatus.phAbsent		61
-nim	phWorking	cps/io/nat.html#phWorking	PinholeStatus.phWorking		61
-nim	phNotWorking	cps/io/nat.html#phNotWorking	PinholeStatus.phNotWorking		61
-nim	PinholeStatus	cps/io/nat.html#PinholeStatus	enum PinholeStatus		61
-nim	Ipv6Pinhole	cps/io/nat.html#Ipv6Pinhole	type Ipv6Pinhole		64
-nim	NatMapping	cps/io/nat.html#NatMapping	type NatMapping		74
-nim	NatManager	cps/io/nat.html#NatManager	type NatManager		86
-nim	isShuttingDown	cps/io/nat.html#isShuttingDown,NatManager	proc isShuttingDown(mgr: NatManager): bool		151
-nim	isActive	cps/io/nat.html#isActive,NatMapping	proc isActive(mapping: NatMapping): bool		155
-nim	getU16BE	cps/io/nat.html#getU16BE,string,int	proc getU16BE(data: string; offset: int): uint16		202
-nim	getU32BE	cps/io/nat.html#getU32BE,string,int	proc getU32BE(data: string; offset: int): uint32		206
-nim	checkPmpEpoch	cps/io/nat.html#checkPmpEpoch,NatManager,uint32	proc checkPmpEpoch(mgr: NatManager; epoch: uint32)		217
-nim	getLocalIp	cps/io/nat.html#getLocalIp	proc getLocalIp(): string		289
-nim	getLocalIpv6	cps/io/nat.html#getLocalIpv6	proc getLocalIpv6(): string		293
-nim	getDefaultGateway	cps/io/nat.html#getDefaultGateway	proc getDefaultGateway(): string		323
-nim	isPrivateIp	cps/io/nat.html#isPrivateIp,string	proc isPrivateIp(ip: string): bool		351
-nim	natPmpBuildExternalAddrRequest	cps/io/nat.html#natPmpBuildExternalAddrRequest	proc natPmpBuildExternalAddrRequest(): string		388
-nim	natPmpBuildMappingRequest	cps/io/nat.html#natPmpBuildMappingRequest,MappingProto,uint16,uint16,uint32	proc natPmpBuildMappingRequest(proto: MappingProto; internalPort: uint16;\n                          externalPort: uint16; lifetime: uint32): string		394
-nim	natPmpParseResponse	cps/io/nat.html#natPmpParseResponse,string	proc natPmpParseResponse(data: string): tuple[version: byte, opcode: byte,\n    resultCode: uint16, epoch: uint32, externalIp: string, internalPort: uint16,\n    externalPort: uint16, lifetime: uint32]		405
-nim	pcpBuildAnnounceRequest	cps/io/nat.html#pcpBuildAnnounceRequest,string	proc pcpBuildAnnounceRequest(localIp: string): string		470
-nim	pcpBuildMapRequest	cps/io/nat.html#pcpBuildMapRequest,string,MappingProto,uint16,uint16,uint32,array[,byte]	proc pcpBuildMapRequest(localIp: string; proto: MappingProto; internalPort: uint16;\n                   externalPort: uint16; lifetime: uint32;\n                   nonce: array[12, byte]): string		478
-nim	pcpParseResponse	cps/io/nat.html#pcpParseResponse,string	proc pcpParseResponse(data: string): tuple[version: byte, opcode: byte,\n                                      resultCode: byte, lifetime: uint32,\n                                      epoch: uint32, nonce: array[12, byte],\n                                      protocol: byte, internalPort: uint16,\n                                      externalPort: uint16, externalIp: string]		503
-nim	parseSsdpResponse	cps/io/nat.html#parseSsdpResponse,string	proc parseSsdpResponse(data: string): tuple[location: string, server: string,\n                                       st: string]		577
-nim	parseUpnpControlUrl	cps/io/nat.html#parseUpnpControlUrl,string	proc parseUpnpControlUrl(xml: string): tuple[controlUrl: string, serviceType: string]		666
-nim	parseSoapResponse	cps/io/nat.html#parseSoapResponse,string,string	proc parseSoapResponse(xml: string; tagName: string): string		671
-nim	parseUrlComponents	cps/io/nat.html#parseUrlComponents,string	proc parseUrlComponents(url: string): tuple[host: string, port: int, path: string,\n                                       isHttps: bool]		676
-nim	soapAddPortMapping	cps/io/nat.html#soapAddPortMapping,string,uint16,MappingProto,uint16,string,string,uint32	proc soapAddPortMapping(serviceType: string; externalPort: uint16;\n                   proto: MappingProto; internalPort: uint16;\n                   internalIp: string; description: string; lifetime: uint32): string		721
-nim	soapDeletePortMapping	cps/io/nat.html#soapDeletePortMapping,string,uint16,MappingProto	proc soapDeletePortMapping(serviceType: string; externalPort: uint16;\n                      proto: MappingProto): string		760
-nim	soapGetExternalIPAddress	cps/io/nat.html#soapGetExternalIPAddress,string	proc soapGetExternalIPAddress(serviceType: string): string		765
-nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsFuture[T],int	proc withTimeoutBool[T](fut: CpsFuture[T]; timeoutMs: int): CpsFuture[bool]		780
-nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsVoidFuture,int	proc withTimeoutBool(fut: CpsVoidFuture; timeoutMs: int): CpsFuture[bool]		808
-nim	RouterMapping	cps/io/nat.html#RouterMapping	object RouterMapping		1002
-nim	RouterMappingList	cps/io/nat.html#RouterMappingList	object RouterMappingList		1008
-nim	listRouterMappings	cps/io/nat.html#listRouterMappings,NatManager	proc listRouterMappings(mgr: NatManager): CpsFuture[RouterMappingList]		1628
+nim	NatError	cps/io/nat.html#NatError	object NatError		33
+nim	npNone	cps/io/nat.html#npNone	NatProtocol.npNone		42
+nim	npNatPmp	cps/io/nat.html#npNatPmp	NatProtocol.npNatPmp		42
+nim	npPcp	cps/io/nat.html#npPcp	NatProtocol.npPcp		42
+nim	npUpnpIgd	cps/io/nat.html#npUpnpIgd	NatProtocol.npUpnpIgd		42
+nim	NatProtocol	cps/io/nat.html#NatProtocol	enum NatProtocol		42
+nim	mpTcp	cps/io/nat.html#mpTcp	MappingProto.mpTcp		48
+nim	mpUdp	cps/io/nat.html#mpUdp	MappingProto.mpUdp		48
+nim	MappingProto	cps/io/nat.html#MappingProto	enum MappingProto		48
+nim	ifsUnknown	cps/io/nat.html#ifsUnknown	Ipv6FirewallStatus.ifsUnknown		59
+nim	ifsUnsupported	cps/io/nat.html#ifsUnsupported	Ipv6FirewallStatus.ifsUnsupported		59
+nim	ifsDisabled	cps/io/nat.html#ifsDisabled	Ipv6FirewallStatus.ifsDisabled		59
+nim	ifsProhibited	cps/io/nat.html#ifsProhibited	Ipv6FirewallStatus.ifsProhibited		59
+nim	ifsEnabled	cps/io/nat.html#ifsEnabled	Ipv6FirewallStatus.ifsEnabled		59
+nim	Ipv6FirewallStatus	cps/io/nat.html#Ipv6FirewallStatus	enum Ipv6FirewallStatus		59
+nim	phUnknown	cps/io/nat.html#phUnknown	PinholeStatus.phUnknown		62
+nim	phAbsent	cps/io/nat.html#phAbsent	PinholeStatus.phAbsent		62
+nim	phWorking	cps/io/nat.html#phWorking	PinholeStatus.phWorking		62
+nim	phNotWorking	cps/io/nat.html#phNotWorking	PinholeStatus.phNotWorking		62
+nim	PinholeStatus	cps/io/nat.html#PinholeStatus	enum PinholeStatus		62
+nim	Ipv6Pinhole	cps/io/nat.html#Ipv6Pinhole	type Ipv6Pinhole		65
+nim	NatMapping	cps/io/nat.html#NatMapping	type NatMapping		75
+nim	NatManager	cps/io/nat.html#NatManager	type NatManager		87
+nim	isShuttingDown	cps/io/nat.html#isShuttingDown,NatManager	proc isShuttingDown(mgr: NatManager): bool		152
+nim	isActive	cps/io/nat.html#isActive,NatMapping	proc isActive(mapping: NatMapping): bool		156
+nim	getU16BE	cps/io/nat.html#getU16BE,string,int	proc getU16BE(data: string; offset: int): uint16		203
+nim	getU32BE	cps/io/nat.html#getU32BE,string,int	proc getU32BE(data: string; offset: int): uint32		207
+nim	checkPmpEpoch	cps/io/nat.html#checkPmpEpoch,NatManager,uint32	proc checkPmpEpoch(mgr: NatManager; epoch: uint32)		218
+nim	getLocalIp	cps/io/nat.html#getLocalIp	proc getLocalIp(): string		290
+nim	getLocalIpv6	cps/io/nat.html#getLocalIpv6	proc getLocalIpv6(): string		294
+nim	getDefaultGateway	cps/io/nat.html#getDefaultGateway	proc getDefaultGateway(): string		324
+nim	isPrivateIp	cps/io/nat.html#isPrivateIp,string	proc isPrivateIp(ip: string): bool		352
+nim	natPmpBuildExternalAddrRequest	cps/io/nat.html#natPmpBuildExternalAddrRequest	proc natPmpBuildExternalAddrRequest(): string		389
+nim	natPmpBuildMappingRequest	cps/io/nat.html#natPmpBuildMappingRequest,MappingProto,uint16,uint16,uint32	proc natPmpBuildMappingRequest(proto: MappingProto; internalPort: uint16;\n                          externalPort: uint16; lifetime: uint32): string		395
+nim	natPmpParseResponse	cps/io/nat.html#natPmpParseResponse,string	proc natPmpParseResponse(data: string): tuple[version: byte, opcode: byte,\n    resultCode: uint16, epoch: uint32, externalIp: string, internalPort: uint16,\n    externalPort: uint16, lifetime: uint32]		406
+nim	pcpBuildAnnounceRequest	cps/io/nat.html#pcpBuildAnnounceRequest,string	proc pcpBuildAnnounceRequest(localIp: string): string		471
+nim	pcpBuildMapRequest	cps/io/nat.html#pcpBuildMapRequest,string,MappingProto,uint16,uint16,uint32,array[,byte]	proc pcpBuildMapRequest(localIp: string; proto: MappingProto; internalPort: uint16;\n                   externalPort: uint16; lifetime: uint32;\n                   nonce: array[12, byte]): string		479
+nim	pcpParseResponse	cps/io/nat.html#pcpParseResponse,string	proc pcpParseResponse(data: string): tuple[version: byte, opcode: byte,\n                                      resultCode: byte, lifetime: uint32,\n                                      epoch: uint32, nonce: array[12, byte],\n                                      protocol: byte, internalPort: uint16,\n                                      externalPort: uint16, externalIp: string]		504
+nim	parseSsdpResponse	cps/io/nat.html#parseSsdpResponse,string	proc parseSsdpResponse(data: string): tuple[location: string, server: string,\n                                       st: string]		578
+nim	parseUpnpControlUrl	cps/io/nat.html#parseUpnpControlUrl,string	proc parseUpnpControlUrl(xml: string): tuple[controlUrl: string, serviceType: string]		667
+nim	parseSoapResponse	cps/io/nat.html#parseSoapResponse,string,string	proc parseSoapResponse(xml: string; tagName: string): string		672
+nim	parseUrlComponents	cps/io/nat.html#parseUrlComponents,string	proc parseUrlComponents(url: string): tuple[host: string, port: int, path: string,\n                                       isHttps: bool]		677
+nim	soapAddPortMapping	cps/io/nat.html#soapAddPortMapping,string,uint16,MappingProto,uint16,string,string,uint32	proc soapAddPortMapping(serviceType: string; externalPort: uint16;\n                   proto: MappingProto; internalPort: uint16;\n                   internalIp: string; description: string; lifetime: uint32): string		722
+nim	soapDeletePortMapping	cps/io/nat.html#soapDeletePortMapping,string,uint16,MappingProto	proc soapDeletePortMapping(serviceType: string; externalPort: uint16;\n                      proto: MappingProto): string		761
+nim	soapGetExternalIPAddress	cps/io/nat.html#soapGetExternalIPAddress,string	proc soapGetExternalIPAddress(serviceType: string): string		766
+nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsFuture[T],int	proc withTimeoutBool[T](fut: CpsFuture[T]; timeoutMs: int): CpsFuture[bool]		781
+nim	withTimeoutBool	cps/io/nat.html#withTimeoutBool,CpsVoidFuture,int	proc withTimeoutBool(fut: CpsVoidFuture; timeoutMs: int): CpsFuture[bool]		809
+nim	RouterMapping	cps/io/nat.html#RouterMapping	object RouterMapping		1001
+nim	RouterMappingList	cps/io/nat.html#RouterMappingList	object RouterMappingList		1007
+nim	listRouterMappings	cps/io/nat.html#listRouterMappings,NatManager	proc listRouterMappings(mgr: NatManager): CpsFuture[RouterMappingList]		1629
 nim	NatPreference	cps/io/nat.html#NatPreference	const NatPreference		1678
 nim	newNatManager	cps/io/nat.html#newNatManager,string,int,string	proc newNatManager(gatewayIp: string = ""; maxDepth: int = 0;\n              outerGatewayIp: string = ""; onlyProtocol = npNone): NatManager		1680
 nim	probeProtocol	cps/io/nat.html#probeProtocol,NatManager,NatProtocol,int	proc probeProtocol(mgr: NatManager; via: NatProtocol; timeoutMs = 3500): CpsFuture[\n    bool]		1754
@@ -67,5 +67,5 @@ nim	deleteAllMappings	cps/io/nat.html#deleteAllMappings,NatManager	proc deleteAl
 nim	startRenewal	cps/io/nat.html#startRenewal,NatManager	proc startRenewal(mgr: NatManager): CpsVoidFuture		2238
 nim	shutdown	cps/io/nat.html#shutdown,NatManager,bool	proc shutdown(mgr: NatManager; graceful: bool = false): CpsVoidFuture		2359
 nim	getExternalIp	cps/io/nat.html#getExternalIp,NatManager	proc getExternalIp(mgr: NatManager): string		2369
-nimgrp	withtimeoutbool	cps/io/nat.html#withTimeoutBool-procs-all	proc		780
-nimgrp	isactive	cps/io/nat.html#isActive-procs-all	proc		155
+nimgrp	withtimeoutbool	cps/io/nat.html#withTimeoutBool-procs-all	proc		781
+nimgrp	isactive	cps/io/nat.html#isActive-procs-all	proc		156

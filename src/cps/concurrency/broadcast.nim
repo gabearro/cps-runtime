@@ -93,9 +93,9 @@ type
 # Ring buffer helpers
 # ============================================================
 
-proc addLast[T](q: var ReceiverWaiters[T], f: CpsFuture[T]) {.inline.} =
-  if q.first == nil: q.first = f
-  else: q.more.addLast(f)
+proc addLast[T](q: var ReceiverWaiters[T], f: sink CpsFuture[T]) {.inline.} =
+  if q.first == nil: q.first = move(f)
+  else: q.more.addLast(move(f))
 
 proc popFirst[T](q: var ReceiverWaiters[T]): CpsFuture[T] {.inline.} =
   result = move(q.first)
@@ -231,11 +231,13 @@ proc offer[T, Q, D](waiters: var Q, value: T,
   # Reserve a particular live receiver before the message or watch
   # version is consumed. A cancelled head cannot consume either.
   if not waiting(waiters): return false
+  # The source still belongs to the publisher or the watch. Copy
+  # before claiming, then transfer just this subscriber's snapshot.
   var snapshot = value
   while waiting(waiters):
-    let waiter = waiters.popFirst()
+    var waiter = waiters.popFirst()
     if waiter.tryClaimHandoff():
-      deliveries.add((fut: waiter, val: move(snapshot)))
+      deliveries.add((fut: move(waiter), val: move(snapshot)))
       return true
 
 proc publish[T](deliveries: var seq[Delivery[T]]) =
@@ -312,7 +314,7 @@ proc recv*[T](rx: BroadcastReceiver[T]): CpsFuture[T] =
       if rx.mtEnabled: fut.ensureShared()
       rx.waiters.addLast(fut)
   if gotVal:
-    fut.complete(move fastVal)
+    fut.completeOwned(move fastVal)
   elif isClosed:
     fut.fail(newException(BroadcastClosed, "Broadcast channel is closed"))
   return fut
@@ -440,7 +442,7 @@ proc recv*[T](rx: WatchReceiver[T]): CpsFuture[T] =
         if rx.mtEnabled: fut.ensureShared()
         rx.waiters.addLast(fut)
   if gotVal:
-    fut.complete(fastVal)
+    fut.completeOwned(move fastVal)
   elif isClosed:
     fut.fail(newException(BroadcastClosed, "Watch channel is closed"))
   return fut

@@ -28,7 +28,8 @@ when defined(posix):
       import ../private/idle_wait
       export ReadyTcpGroup, newReadyTcpGroup
       export LeaseTcpGroup, newLeaseTcpGroup, newProgressTcpGroup
-import ../private/socket_release
+when defined(macosx):
+  import ../private/socket_release
 export FrameSignal, SignalReadDriver, stopped
 import ../private/turn_budget
 import ./streams
@@ -170,13 +171,13 @@ when declared(setPeerWait):
     if not s.isLeased() or s.closed: return true
     let view {.cursor.} = LeaseView(s)
     view.checkBorrower()
-    view.borrower.stopped(view.token)
+    idle_slots.stopped(view.borrower, view.token)
 
   proc finishView(view: LeaseView, ending: bool, graceful = false) =
     view.checkBorrower(closing = true)
     view.releasing = true
     let ep = move(view.borrower)
-    let token = move(view.token)
+    var token = move(view.token)
     var cleanup = move(view.cancel)
     try:
       # No helper wait or outstanding write can survive the return.
@@ -184,7 +185,7 @@ when declared(setPeerWait):
     finally:
       view.fd = osInvalidSocket
       view.reactor = nil
-      ep.finish(token, ending, graceful)
+      ep.finish(move(token), ending, graceful)
       view.releasing = false
     reset(cleanup)
 
@@ -307,7 +308,7 @@ when defined(posix):
     IdleTcpWorker(endpoint: endpoint, loop: loop)
 
   when declared(setPeerWait):
-    proc newView(w: IdleTcpWorker, token: LeaseToken, fd: SocketHandle,
+    proc newView(w: IdleTcpWorker, token: sink LeaseToken, fd: SocketHandle,
                  domain: Domain): TcpStream =
       # A retained stream or callback must keep seeing the old closed
       # object. The in-progress guard also covers reentrant cleanup.
@@ -329,7 +330,7 @@ when defined(posix):
       let view = w.views[spare]
       view.borrower = w.endpoint
       view.reactor = w.loop
-      view.token = token
+      view.token = move(token)
       view.domain = domain
       view.initSocketIo(fd)
       view.closeProc = tcpStreamClose
@@ -447,7 +448,7 @@ when defined(posix):
             if fd == osInvalidSocket: break
             when declared(setPeerWait):
               if lease.borrowed():
-                yield active.newView(lease, fd, domain)
+                yield active.newView(move(lease), fd, domain)
               else:
                 yield newTcpStream(fd, domain)
             else:
@@ -618,7 +619,7 @@ proc tcpConnectIp*(ip: string, port: int, domain: Domain = AF_INET,
 
   if res == 0.cint:
     fdClosed = true
-    fut.complete(connectedStream())
+    fut.completeOwned(connectedStream())
     return fut
 
   let errCode = osLastError()
@@ -704,23 +705,24 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
       if df.hasError():
         rf.fail(df.getError())
         return
-      let ips = df.read()
-      if ips.len == 0:
+      if df.readBorrowed().len == 0:
         rf.fail(newException(streams.AsyncIoError, "DNS resolved no addresses for host"))
         return
       proc tryIp(idx: int, lastErr: string)
       proc tryIp(idx: int, lastErr: string) =
         if rf.finished:
           return
+        # The retry closure retains the completed DNS future. Borrow the
+        # immutable list only for this invocation, including on retries.
+        let ips {.cursor.} = df.readBorrowed()
         if idx >= ips.len:
           let suffix = if lastErr.len > 0: ": " & lastErr else: ""
           rf.fail(newException(streams.AsyncIoError,
             "Connect failed for " & h & " on all resolved addresses" & suffix))
           return
 
-        let ip = ips[idx]
         let connectFut = withTimeout(
-          tcpConnectIp(ip, p, d, deferRelease = deferRelease), resolvedAddressTimeoutMs)
+          tcpConnectIp(ips[idx], p, d, deferRelease = deferRelease), resolvedAddressTimeoutMs)
         activeConnect = connectFut
         connectFut.addCallback(proc() =
           if connectFut.hasError():
@@ -729,7 +731,7 @@ proc tcpConnect*(host: string, port: int, domain: Domain = AF_INET,
             let msg =
               if e != nil and e.msg.len > 0: e.msg
               else: "connect failed"
-            tryIp(idx + 1, ip & " (" & msg & ")")
+            tryIp(idx + 1, df.readBorrowed()[idx] & " (" & msg & ")")
           elif rf.tryClaimHandoff():
             rf.completeHandoff(connectFut.read())
           else:
@@ -890,10 +892,9 @@ proc peerEndpoint*(stream: TcpStream): tuple[ip: string, port: uint16] =
   var saLen: SockLen = sizeof(sa).SockLen
   if getpeername(stream.fd, cast[ptr SockAddr](addr sa), addr saLen) != 0:
     return ("", 0'u16)
-  let (ip, port) = extractEndpoint(cast[ptr SockAddr](addr sa), saLen)
-  if port <= 0 or port > 65535:
-    return (ip, 0'u16)
-  (ip, uint16(port))
+  var endpoint = extractEndpoint(cast[ptr SockAddr](addr sa), saLen)
+  let port = if endpoint[1] in 1 .. 65535: uint16(endpoint[1]) else: 0'u16
+  (move(endpoint[0]), port)
 
 proc acceptPressure(err: OSErrorCode): bool {.inline.} =
   when defined(posix):
@@ -949,7 +950,7 @@ proc accept*(listener: TcpListener): CpsFuture[TcpStream] =
       fut.fail(err)
       return
     if fut.tryClaimHandoff():
-      fut.completeHandoff(client)
+      fut.completeHandoff(move(client))
     else:
       client.closeImmediately()
 

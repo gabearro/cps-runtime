@@ -130,6 +130,10 @@ proc consumeBuffer(bs: BufferStream, size: int): string =
   ## Consume up to `size` bytes from the buffer. Compacts when half consumed.
   let avail = bs.bufferAvail
   let toRead = min(size, avail)
+  # Detach the storage before completing a waiter. Its callback may write
+  # to this stream immediately, while the result is still being observed.
+  if bs.pos == 0 and toRead == avail:
+    return move(bs.buffer)
   result = bs.buffer[bs.pos ..< bs.pos + toRead]
   bs.pos += toRead
   if bs.pos > 0 and bs.pos >= bs.buffer.len div 2:
@@ -205,8 +209,13 @@ proc prefixedStreamRead(s: AsyncStream, size: int): CpsFuture[string] =
   let remaining = ps.prefix.len - ps.prefixPos
   if remaining > 0:
     let n = min(size, remaining)
+    if ps.prefixPos == 0 and n == remaining:
+      return completedFutureOwned(move(ps.prefix))
     let data = ps.prefix[ps.prefixPos ..< ps.prefixPos + n]
     ps.prefixPos += n
+    if ps.prefixPos == ps.prefix.len:
+      reset(ps.prefix)
+      ps.prefixPos = 0
     return completedFutureOwned(data)
   ps.inner.read(size)
 

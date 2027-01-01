@@ -1,0 +1,2 @@
+nimTitle	cache_layout	cps/private/cache_layout.html	module cps/private/cache_layout		0
+nim	CpsCacheLineBytes	cps/private/cache_layout.html#CpsCacheLineBytes	const CpsCacheLineBytes		4

@@ -36,9 +36,6 @@ type
   ChannelClosed* = object of CatchableError
     ## Raised when operating on a closed channel.
 
-  WaitingReceiver[T] = object
-    fut: CpsFuture[T]
-
   WaitingSender[T] = object
     fut: CpsVoidFuture
     value: T  ## The value this sender wants to push (for bounded full case)
@@ -57,7 +54,7 @@ type
     # Unbounded buffer
     unboundedBuf: Deque[T]
     # Waiter queues
-    waitingReceivers: Deque[WaitingReceiver[T]]
+    waitingReceivers: Deque[CpsFuture[T]]
     waitingSenders: Deque[WaitingSender[T]]
     # MT safety
     lock: SpinLock
@@ -123,32 +120,47 @@ proc isFull*[T](ch: AsyncChannel[T]): bool =
 # ============================================================
 
 proc ringPush[T](ch: AsyncChannel[T], value: sink T) {.inline.} =
-  ch.buf[ch.tail] = move(value)
+  # This slot is empty. A queued sender may already be claimed, so do
+  # not invoke a payload assignment hook before publishing its completion.
+  system.swap(ch.buf[ch.tail], value)
   inc ch.tail
   if ch.tail == ch.cap: ch.tail = 0
   inc ch.count
 
-proc ringPop[T](ch: AsyncChannel[T]): T {.inline.} =
-  result = move(ch.buf[ch.head])
+proc ringPop[T](ch: AsyncChannel[T], value: var T) {.inline.} =
+  # Both callers supply a fresh slot, leaving the ring slot empty.
+  system.swap(value, ch.buf[ch.head])
   inc ch.head
   if ch.head == ch.cap: ch.head = 0
   dec ch.count
 
-proc claimReceiver[T](ch: AsyncChannel[T], receiver: var WaitingReceiver[T]): bool {.inline.} =
+proc claimReceiver[T](ch: AsyncChannel[T]): CpsFuture[T] {.inline.} =
   while ch.waitingReceivers.len > 0:
-    let candidate = ch.waitingReceivers.popFirst()
+    var candidate = ch.waitingReceivers.popFirst()
+    if candidate.tryClaimHandoff():
+      return move(candidate)
+
+proc claimSender[T](ch: AsyncChannel[T], sender: var WaitingSender[T],
+                    rejected: var seq[WaitingSender[T]]): bool {.inline.} =
+  while ch.waitingSenders.len > 0:
+    var candidate = ch.waitingSenders.popFirst()
     if candidate.fut.tryClaimHandoff():
-      receiver = candidate
+      system.swap(sender, candidate)
       return true
+    # A cancelled sender still owns its payload. Its destructor may
+    # re-enter the channel. Defer destruction until the caller unlocks
+    # and publishes the refill, without allocating on the ordinary path.
+    rejected.setLen(rejected.len + 1)
+    system.swap(rejected[^1], candidate)
   false
 
-proc claimSender[T](ch: AsyncChannel[T], sender: var WaitingSender[T]): bool {.inline.} =
-  while ch.waitingSenders.len > 0:
-    let candidate = ch.waitingSenders.popFirst()
-    if candidate.fut.tryClaimHandoff():
-      sender = candidate
-      return true
-  false
+proc popAndRefill[T](ch: AsyncChannel[T], value: var T,
+                     rejected: var seq[WaitingSender[T]]): CpsVoidFuture {.inline.} =
+  ch.ringPop(value)
+  var sender: WaitingSender[T]
+  if ch.claimSender(sender, rejected):
+    ch.ringPush(move(sender.value))
+    result = move(sender.fut)
 
 # ============================================================
 # Close
@@ -158,7 +170,7 @@ proc close*[T](ch: AsyncChannel[T]) =
   ## Close the channel. All waiting senders and receivers are woken
   ## with a ChannelClosed error. After close, trySend returns false
   ## and tryRecv drains remaining buffered items then returns none.
-  var pendingReceivers: Deque[WaitingReceiver[T]]
+  var pendingReceivers: Deque[CpsFuture[T]]
   var pendingSenders: Deque[WaitingSender[T]]
   withLock(ch.lock, ch.mtEnabled):
     ch.closed = true
@@ -169,7 +181,7 @@ proc close*[T](ch: AsyncChannel[T]) =
   let err = newException(ChannelClosed, "Channel is closed")
   while pendingReceivers.len > 0:
     let receiver = pendingReceivers.popFirst()
-    if not receiver.fut.finished: receiver.fut.fail(err)
+    if not receiver.finished: receiver.fail(err)
   while pendingSenders.len > 0:
     let sender = pendingSenders.popFirst()
     if not sender.fut.finished: sender.fut.fail(err)
@@ -178,14 +190,13 @@ proc close*[T](ch: AsyncChannel[T]) =
 # Non-blocking operations
 # ============================================================
 
-proc trySend*[T](ch: AsyncChannel[T], value: sink T): bool =
-  ## Try to send a value without blocking. Returns true if the value
-  ## was sent, false if the channel is full or closed.
-  var receiver: WaitingReceiver[T]
+proc trySendImpl[T](ch: AsyncChannel[T], value: sink T): bool =
+  var receiver: CpsFuture[T]
   withLock(ch.lock, ch.mtEnabled):
     if ch.closed:
       return false
-    if ch.claimReceiver(receiver):
+    receiver = ch.claimReceiver()
+    if receiver != nil:
       discard  # complete outside lock
     elif ch.bounded:
       if ch.count >= ch.cap:
@@ -196,23 +207,29 @@ proc trySend*[T](ch: AsyncChannel[T], value: sink T): bool =
       ch.unboundedBuf.addLast(move(value))
       return true
   # Direct handoff outside lock
-  receiver.fut.completeHandoff(move(value))
+  receiver.completeHandoff(move(value))
   true
+
+# As in completeOwned, Nim can pass a large constant by address. Transfer
+# each sink argument through a writable slot and leave all early returns
+# and exceptions to the normal destructor-managed implementation.
+proc trySend*[T](ch: AsyncChannel[T], value: sink T): bool {.inline, nodestroy.} =
+  ## Try to send a value without blocking. Returns true if the value
+  ## was sent, false if the channel is full or closed.
+  var slot = value
+  result = trySendImpl(ch, slot)
 
 proc tryRecv*[T](ch: AsyncChannel[T]): Option[T] =
   ## Try to receive a value without blocking. Returns none if the
   ## channel is empty. After close, drains remaining buffered items.
   var val: T
   var senderFut: CpsVoidFuture
+  var rejected: seq[WaitingSender[T]]
   withLock(ch.lock, ch.mtEnabled):
     if ch.bounded:
       if ch.count == 0:
         return none(T)
-      val = ch.ringPop()
-      var sender: WaitingSender[T]
-      if ch.claimSender(sender):
-        ch.ringPush(move(sender.value))
-        senderFut = sender.fut
+      senderFut = ch.popAndRefill(val, rejected)
     else:
       if ch.unboundedBuf.len == 0:
         return none(T)
@@ -226,25 +243,20 @@ proc tryRecv*[T](ch: AsyncChannel[T]): Option[T] =
 # Blocking (async) operations
 # ============================================================
 
-proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
-  ## Send a value to the channel. If the channel is bounded and full,
-  ## the returned future suspends until space is available. If the
-  ## channel is closed, the future fails with ChannelClosed.
+proc sendImpl[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
   let fut = newCpsVoidFuture()
   var receiverFut: CpsFuture[T]
-  var doClosed, doHandoff, doComplete: bool
+  var doClosed: bool
   withLock(ch.lock, ch.mtEnabled):
     if ch.closed:
       doClosed = true
     else:
-      var receiver: WaitingReceiver[T]
-      if ch.claimReceiver(receiver):
-        receiverFut = receiver.fut
-        doHandoff = true
+      receiverFut = ch.claimReceiver()
+      if receiverFut != nil:
+        discard  # complete outside lock
       elif ch.bounded:
         if ch.count < ch.cap:
           ch.ringPush(move(value))
-          doComplete = true
         else:
           # Buffer full — park the sender with its value.
           # When a receiver pops, it will push this value into
@@ -255,16 +267,20 @@ proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture =
           return fut
       else:
         ch.unboundedBuf.addLast(move(value))
-        doComplete = true
   if doClosed:
     fut.fail(newException(ChannelClosed, "Cannot send on closed channel"))
-  elif doHandoff:
-    receiverFut.completeHandoff(move(value))
+  else:
+    if receiverFut != nil:
+      receiverFut.completeHandoff(move(value))
     fut.complete()
-  elif doComplete:
-    fut.complete()
-  # else: parked (bounded full) — completed later by a receiver
   fut
+
+proc send*[T](ch: AsyncChannel[T], value: sink T): CpsVoidFuture {.inline, nodestroy.} =
+  ## Send a value to the channel. If the channel is bounded and full,
+  ## the returned future suspends until space is available. If the
+  ## channel is closed, the future fails with ChannelClosed.
+  var slot = value
+  result = sendImpl(ch, slot)
 
 proc recv*[T](ch: AsyncChannel[T]): CpsFuture[T] =
   ## Receive a value from the channel. If the channel is empty,
@@ -274,22 +290,19 @@ proc recv*[T](ch: AsyncChannel[T]): CpsFuture[T] =
   var val: T
   var gotValue = false
   var senderFut: CpsVoidFuture
+  var rejected: seq[WaitingSender[T]]
   var doClosed = false
   withLock(ch.lock, ch.mtEnabled):
     if ch.bounded:
       if ch.count > 0:
-        val = ch.ringPop()
+        senderFut = ch.popAndRefill(val, rejected)
         gotValue = true
-        var sender: WaitingSender[T]
-        if ch.claimSender(sender):
-          ch.ringPush(move(sender.value))
-          senderFut = sender.fut
       else:
         # Empty buffer — direct handoff from waiting sender
         var sender: WaitingSender[T]
-        if ch.claimSender(sender):
-          val = move(sender.value)
-          senderFut = sender.fut
+        if ch.claimSender(sender, rejected):
+          system.swap(val, sender.value)
+          senderFut = move(sender.fut)
           gotValue = true
     else:
       if ch.unboundedBuf.len > 0:
@@ -302,13 +315,13 @@ proc recv*[T](ch: AsyncChannel[T]): CpsFuture[T] =
         # Only queued waiters can become visible to a different worker.
         if ch.mtEnabled:
           fut.ensureShared()
-        ch.waitingReceivers.addLast(WaitingReceiver[T](fut: fut))
+        ch.waitingReceivers.addLast(fut)
   # Complete futures outside lock
   if doClosed:
     fut.fail(newException(ChannelClosed, "Channel is closed and empty"))
   elif gotValue:
     if not senderFut.isNil:
       senderFut.completeHandoff()
-    fut.complete(move(val))
+    fut.completeOwned(move(val))
   # else: parked — completed later by a sender
   fut

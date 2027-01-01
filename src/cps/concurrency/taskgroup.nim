@@ -74,17 +74,17 @@ proc cancelAll*(group: TaskGroup) =
     cancelProc()
 
 proc registerCancelProc(group: TaskGroup,
-                        cancelProc: proc() {.closure.}): int =
+                        cancelProc: sink proc() {.closure.}): int =
   ## Store a cancellation closure in a slot that is recycled when the task
   ## completes. Keeping every historical closure made long-lived groups grow
   ## in proportion to total tasks rather than peak concurrent tasks.
   withLock(group.lock, group.mtEnabled):
     if group.freeCancelSlots.len > 0:
       result = group.freeCancelSlots.pop()
-      group.cancelProcs[result] = cancelProc
+      group.cancelProcs[result] = move(cancelProc)
     else:
       result = group.cancelProcs.len
-      group.cancelProcs.add(cancelProc)
+      group.cancelProcs.add(move(cancelProc))
 
 proc releaseCancelProc(group: TaskGroup, slot: int) =
   withLock(group.lock, group.mtEnabled):
@@ -102,7 +102,7 @@ proc activeCount*(group: TaskGroup): int {.inline.} =
   group.atomicActive.load(moAcquire)
 
 proc resolveWaiter(fut: CpsVoidFuture,
-                   errors: seq[ref CatchableError],
+                   errors: sink seq[ref CatchableError],
                    policy: ErrorPolicy) =
   ## Complete or fail a single waiter based on the group's error state.
   if fut.finished: return
@@ -113,7 +113,7 @@ proc resolveWaiter(fut: CpsVoidFuture,
   else:
     let groupErr = newException(TaskGroupError,
       $errors.len & " task(s) failed")
-    groupErr.errors = errors
+    groupErr.errors = move(errors)
     fail(fut, groupErr)
 
 proc tryComplete(group: TaskGroup) =
@@ -132,6 +132,7 @@ proc tryComplete(group: TaskGroup) =
     if group.atomicActive.load(moAcquire) != 0 or group.completionWaiters.len == 0:
       return
     waiters = move(group.completionWaiters)
+    # Later wait() calls must still observe every recorded failure.
     errors = group.errors
     policy = group.errorPolicy
 
@@ -142,7 +143,7 @@ proc tryComplete(group: TaskGroup) =
       if policy == epFailFast: errors[0]
       else:
         let ge = newException(TaskGroupError, $errors.len & " task(s) failed")
-        ge.errors = errors
+        ge.errors = move(errors)
         ge
     for waiter in waiters:
       if not waiter.finished:
@@ -157,13 +158,13 @@ template onTaskComplete(group: TaskGroup, futExpr: untyped,
   ## Register a completion callback that handles error collection,
   ## fail-fast cancellation, active count tracking, and group completion.
   let tracked = futExpr
-  let cb = proc() =
+  var cb = proc() =
     var shouldCancel = false
     if tracked.hasError():
-      let err = tracked.getError()
+      var err = tracked.getError()
       if not (err of CancellationError):
         withLock(group.lock, group.mtEnabled):
-          group.errors.add(err)
+          group.errors.add(move(err))
         if group.errorPolicy == epFailFast:
           var expected = false
           if group.atomicCancelled.compareExchange(expected, true,
@@ -174,7 +175,7 @@ template onTaskComplete(group: TaskGroup, futExpr: untyped,
     if shouldCancel:
       group.cancelAll()
     group.tryComplete()
-  tracked.addCallback(cb)
+  tracked.addCallback(move(cb))
 
 template recordFinishedTask(group: TaskGroup, tracked: untyped) =
   ## Account for a task that completed before it was attached to the group.
@@ -182,10 +183,10 @@ template recordFinishedTask(group: TaskGroup, tracked: untyped) =
   ## dispatching that callback through an MT scheduler queue.
   var shouldCancel = false
   if tracked.hasError():
-    let err = tracked.getError()
+    var err = tracked.getError()
     if not (err of CancellationError):
       withLock(group.lock, group.mtEnabled):
-        group.errors.add(err)
+        group.errors.add(move(err))
       if group.errorPolicy == epFailFast:
         var expected = false
         if group.atomicCancelled.compareExchange(expected, true,
@@ -233,7 +234,7 @@ proc wait*(group: TaskGroup): CpsVoidFuture =
     policy = group.errorPolicy
 
   let fut = newCpsVoidFuture()
-  resolveWaiter(fut, errors, policy)
+  resolveWaiter(fut, move(errors), policy)
   return fut
 
 proc waitAll*(group: TaskGroup): CpsFuture[seq[ref CatchableError]] =
@@ -246,6 +247,6 @@ proc waitAll*(group: TaskGroup): CpsFuture[seq[ref CatchableError]] =
     var errors: seq[ref CatchableError]
     withLock(group.lock, group.mtEnabled):
       errors = group.errors
-    resultFut.complete(errors)
+    resultFut.completeOwned(move(errors))
   )
   return resultFut

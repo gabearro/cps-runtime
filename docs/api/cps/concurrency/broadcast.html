@@ -16,40 +16,49 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.2.6">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.2.6"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
+    <input type="checkbox" id="nav-toggle" hidden>
+    <label for="nav-toggle" id="nav-burger">&#9776;</label>
+    <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">cps/concurrency/broadcast</h1>
       <div class="row">
   <div class="three columns">
     <div class="theme-select-wrapper">
-      <label for="theme-select">Theme:&nbsp;</label>
-      <select id="theme-select" onchange="setTheme(this.value)">
-        <option value="auto">🌗 Match OS</option>
-        <option value="dark">🌑 Dark</option>
-        <option value="light">🌕 Light</option>
-      </select>
-    </div>
+  <label for="theme-select">Theme:&nbsp;</label>
+  <select id="theme-select" onchange="setTheme(this.value)">
+    <option value="auto">🌗 Match OS</option>
+    <option value="dark">🌑 Dark</option>
+    <option value="light">🌕 Light</option>
+  </select>
+</div>
+
     <div id="global-links">
-      <ul class="simple">
-        <li><a id="indexLink" href="../../theindex.html">Index</a></li>
-      </ul>
-    </div>
-    <div id="searchInputDiv">
-      Search: <input type="search" id="searchInput" oninput="search()"/>
-    </div>
-    <div>
-      Group by:
-      <select onchange="groupBy(this.value)">
-        <option value="section">Section</option>
-        <option value="type">Type</option>
-      </select>
-    </div>
+
+  <ul class="simple">
+  <li><a id="indexLink" href="../../theindex.html">Index</a></li>
+</ul>
+
+</div>
+
+      <div id="searchInputDiv">
+  Search: <input type="search" id="searchInput" oninput="search()"/>
+</div>
+
+    <div class="search-groupby">
+  Group by:
+  <select onchange="groupBy(this.value)">
+    <option value="section">Section</option>
+    <option value="type">Type</option>
+  </select>
+</div>
+
     <ul class="simple simple-toc" id="toc-list">
   <li>
   <a class="reference reference-toplevel" href="#6" id="56">Imports</a>
@@ -129,9 +138,9 @@
 
   </div>
   <div class="nine columns" id="content">
-    
+
     <div id="tocRoot"></div>
-    
+
     <p class="module-desc"><p>CPS Broadcast and Watch Channels</p>
 <p>Broadcast channels provide one-to-many message distribution: every subscriber receives a copy of each sent message. Each receiver has its own per-receiver ring buffer so slow consumers don't block the sender or other receivers. When a receiver's buffer overflows, the oldest messages are dropped (lagging receiver).</p>
 <p>Watch channels hold a single &quot;current value&quot; that receivers can read at any time without blocking (borrow). Receivers can also wait for the value to change (recv). Every receiver sees the latest value regardless of how many updates they missed.</p>
@@ -148,51 +157,51 @@
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
     <div id="BroadcastChannel">
-  <dt><pre><a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
+
     A broadcast channel. Messages sent are delivered to all subscribers.
-    
+
   </dd>
 </div>
 <div id="BroadcastClosed">
-  <dt><pre><a href="broadcast.html#BroadcastClosed"><span class="Identifier">BroadcastClosed</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
+  <dt><pre><a href="#BroadcastClosed"><span class="Identifier">BroadcastClosed</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
   <dd>
-    
+
     Raised when operating on a closed broadcast or watch channel.
-    
+
   </dd>
 </div>
 <div id="BroadcastReceiver">
-  <dt><pre><a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
+
     Per-subscriber receiver with its own ring buffer.
-    
+
   </dd>
 </div>
 <div id="ReceiverLagged">
-  <dt><pre><a href="broadcast.html#ReceiverLagged"><span class="Identifier">ReceiverLagged</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
+  <dt><pre><a href="#ReceiverLagged"><span class="Identifier">ReceiverLagged</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
   <dd>
-    
+
     Raised when a receiver missed messages due to buffer overflow.
-    
+
   </dd>
 </div>
 <div id="WatchChannel">
-  <dt><pre><a href="broadcast.html#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
+
     A watch channel holding a single current value.
-    
+
   </dd>
 </div>
 <div id="WatchReceiver">
-  <dt><pre><a href="broadcast.html#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
-    
+
     A watch channel receiver. Tracks the last version seen.
-    
+
   </dd>
 </div>
 
@@ -203,153 +212,153 @@
   <dl class="item">
     <div id="borrow-procs-all">
   <div id="borrow,WatchReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#borrow%2CWatchReceiver%5BT%5D"><span class="Identifier">borrow</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#borrow%2CWatchReceiver%5BT%5D"><span class="Identifier">borrow</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">T</span></pre></dt>
   <dd>
-    
+
     Read the current value without blocking. Does not update the receiver's version tracking, so hasChanged() is not affected.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="close-procs-all">
   <div id="close,BroadcastChannel[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CBroadcastChannel%5BT%5D"><span class="Identifier">close</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CBroadcastChannel%5BT%5D"><span class="Identifier">close</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Close the broadcast channel. All receivers are closed and their pending waiters are failed with BroadcastClosed.
-    
+
   </dd>
 </div>
 <div id="close,WatchChannel[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CWatchChannel%5BT%5D"><span class="Identifier">close</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CWatchChannel%5BT%5D"><span class="Identifier">close</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Close the watch channel. All waiting receivers are woken with a BroadcastClosed error.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="hasChanged-procs-all">
   <div id="hasChanged,WatchReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#hasChanged%2CWatchReceiver%5BT%5D"><span class="Identifier">hasChanged</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#hasChanged%2CWatchReceiver%5BT%5D"><span class="Identifier">hasChanged</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
   <dd>
-    
+
     Check if the watch channel's value has changed since the last recv() call on this receiver.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="len-procs-all">
   <div id="len,BroadcastReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#len%2CBroadcastReceiver%5BT%5D"><span class="Identifier">len</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#len%2CBroadcastReceiver%5BT%5D"><span class="Identifier">len</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
   <dd>
-    
+
     Number of items currently buffered in this receiver.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="newBroadcast-procs-all">
   <div id="newBroadcast,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newBroadcast%2Cint"><span class="Identifier">newBroadcast</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">capacity</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">16</span><span class="Other">)</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#newBroadcast%2Cint"><span class="Identifier">newBroadcast</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">capacity</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">16</span><span class="Other">)</span><span class="Other">:</span> <a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Create a new broadcast channel. Each subscriber will have a ring buffer of the given capacity. When a receiver's buffer is full, the oldest message is dropped.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="newWatch-procs-all">
   <div id="newWatch,T">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newWatch%2CT"><span class="Identifier">newWatch</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">initial</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <a href="broadcast.html#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#newWatch%2CT"><span class="Identifier">newWatch</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">initial</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span><span class="Other">:</span> <a href="#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Create a new watch channel with an initial value.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="recv-procs-all">
   <div id="recv,BroadcastReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#recv%2CBroadcastReceiver%5BT%5D"><span class="Identifier">recv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#recv%2CBroadcastReceiver%5BT%5D"><span class="Identifier">recv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Receive the next message from the broadcast channel. If the receiver's buffer is empty, the returned future suspends until a message arrives. If the receiver is closed, fails with BroadcastClosed.
-    
+
   </dd>
 </div>
 <div id="recv,WatchReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#recv%2CWatchReceiver%5BT%5D"><span class="Identifier">recv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#recv%2CWatchReceiver%5BT%5D"><span class="Identifier">recv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="../runtime.html#CpsFuture"><span class="Identifier">CpsFuture</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Wait until the watch channel's value changes, then return the new value. If the value has already changed since the last recv, returns immediately with the current value.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="send-procs-all">
   <div id="send,BroadcastChannel[T],T">
-  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CBroadcastChannel%5BT%5D%2CT"><span class="Identifier">send</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CBroadcastChannel%5BT%5D%2CT"><span class="Identifier">send</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Send a value to all receivers in subscription order.
-    
+
   </dd>
 </div>
 <div id="send,WatchChannel[T],T">
-  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CWatchChannel%5BT%5D%2CT"><span class="Identifier">send</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CWatchChannel%5BT%5D%2CT"><span class="Identifier">send</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">T</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Update the watch channel's value and wake all waiting receivers.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="subscribe-procs-all">
   <div id="subscribe,BroadcastChannel[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#subscribe%2CBroadcastChannel%5BT%5D"><span class="Identifier">subscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#subscribe%2CBroadcastChannel%5BT%5D"><span class="Identifier">subscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Create a new receiver for this broadcast channel. The receiver will receive all future messages (not past ones).
-    
+
   </dd>
 </div>
 <div id="subscribe,WatchChannel[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#subscribe%2CWatchChannel%5BT%5D"><span class="Identifier">subscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="broadcast.html#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#subscribe%2CWatchChannel%5BT%5D"><span class="Identifier">subscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#WatchChannel"><span class="Identifier">WatchChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <a href="#WatchReceiver"><span class="Identifier">WatchReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Create a new receiver for this watch channel. The receiver starts at version 0 so the first borrow/recv sees the initial value. Use borrow() to read immediately.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="tryRecv-procs-all">
   <div id="tryRecv,BroadcastReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#tryRecv%2CBroadcastReceiver%5BT%5D"><span class="Identifier">tryRecv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Option</span><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#tryRecv%2CBroadcastReceiver%5BT%5D"><span class="Identifier">tryRecv</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">rx</span><span class="Other">:</span> <a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Option</span><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span></pre></dt>
   <dd>
-    
+
     Try to receive without blocking. Returns none if no data is buffered.
-    
+
   </dd>
 </div>
 
 </div>
 <div id="unsubscribe-procs-all">
   <div id="unsubscribe,BroadcastChannel[T],BroadcastReceiver[T]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#unsubscribe%2CBroadcastChannel%5BT%5D%2CBroadcastReceiver%5BT%5D"><span class="Identifier">unsubscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="broadcast.html#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">rx</span><span class="Other">:</span> <a href="broadcast.html#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#unsubscribe%2CBroadcastChannel%5BT%5D%2CBroadcastReceiver%5BT%5D"><span class="Identifier">unsubscribe</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">(</span><span class="Identifier">ch</span><span class="Other">:</span> <a href="#BroadcastChannel"><span class="Identifier">BroadcastChannel</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">rx</span><span class="Other">:</span> <a href="#BroadcastReceiver"><span class="Identifier">BroadcastReceiver</span></a><span class="Other">[</span><span class="Identifier">T</span><span class="Other">]</span><span class="Other">)</span></pre></dt>
   <dd>
-    
+
     Remove a receiver from this channel. Ignore stale or foreign handles.
-    
+
   </dd>
 </div>
 
@@ -364,10 +373,10 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-26 06:26:18 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2027-01-01 16:52:31 UTC</small>
       </div>
     </div>
   </div>
-  
+
 </body>
 </html>

@@ -288,8 +288,8 @@ proc parseResponse(data: string): DnsResponse =
   result.answers = @[]
   for i in 0 ..< ancount:
     if pos >= data.len: break
-    let (rrName, nameEnd) = decodeName(data, pos)
-    pos = nameEnd
+    var ownerName = decodeName(data, pos)
+    pos = ownerName.newOffset
     if pos + 10 > data.len: break
 
     let rrtype = (uint16(data[pos].uint8) shl 8) or uint16(data[pos + 1].uint8)
@@ -302,13 +302,13 @@ proc parseResponse(data: string): DnsResponse =
 
     var rdata: string
     if rrtype == TypeCNAME:
-      let (cname, _) = decodeName(data, pos)
-      rdata = cname
+      rdata = decodeName(data, pos).name
     else:
       rdata = data[pos ..< pos + rdlength]
 
     result.answers.add(DnsRR(
-      name: rrName, rrtype: rrtype, rrclass: rrclass, ttl: ttl, rdata: rdata
+      name: move(ownerName.name), rrtype: rrtype, rrclass: rrclass, ttl: ttl,
+      rdata: move(rdata)
     ))
     pos += rdlength
 
@@ -356,12 +356,11 @@ proc loadNameservers(state: DnsState, allowFallback = true) =
       for line in readFile(path).splitLines():
         let stripped = line.strip()
         if stripped.startsWith("nameserver"):
-          let parts = stripped.splitWhitespace()
+          var parts = stripped.splitWhitespace()
           if parts.len >= 2:
-            let nsAddr = parts[1]
+            let family = if ':' in parts[1]: AF_INET6 else: AF_INET
             state.nameservers.add(Nameserver(
-              address: nsAddr,
-              family: if ':' in nsAddr: AF_INET6 else: AF_INET
+              address: move(parts[1]), family: family
             ))
     except CatchableError:
       discard
@@ -461,11 +460,13 @@ proc finishQuery(state: DnsState, id: uint16, expected: pointer) =
       state.closeSockets(allowDeferred = UseSystemFallback)
 
 proc receiveResponse(state: DnsState, data: string) =
-  let resp = parseResponse(data)
-  let fut = state.pending.getOrDefault(resp.id)
-  if fut != nil:
-    state.finishQuery(resp.id, cast[pointer](fut))
-    fut.complete(resp)
+  var resp = parseResponse(data)
+  var fut: CpsFuture[DnsResponse]
+  # Take just this registration before any callback can reuse the ID.
+  if state.pending.pop(resp.id, fut):
+    if state.pending.len == 0:
+      state.closeSockets(allowDeferred = UseSystemFallback)
+    fut.completeOwned(move(resp))
 
 proc openSocket(state: DnsState, family: Domain): UdpSocket =
   result = newUdpSocket(family)
@@ -629,8 +630,8 @@ proc startScoped(response: CpsFuture[DnsResponse], name: string, qtype: uint16,
         if response.finished: return
         let sender = parseSenderAddress(RawDatagram(srcAddr: srcAddr, addrLen: length))
         if sender[1] != ns.port or sender[0] != ns.address: return
-        let reply = parseResponse(payload)
-        if reply.id == id: response.complete(reply)
+        var reply = parseResponse(payload)
+        if reply.id == id: response.completeOwned(move(reply))
     )
     if not sock.trySendToAddr(data, ns.address, ns.port, ns.family):
       response.fail(newException(DnsError, "Bound DNS send failed"))
@@ -662,7 +663,7 @@ proc dnsQuery(name: string, qtype: uint16, factory: DnsSocketFactory = nil):
   else:
     let scoped = DnsState()
     scoped.loadNameservers(allowFallback = false)
-    nameservers = scoped.nameservers
+    nameservers = move(scoped.nameservers)
   var retry = 0
   while retry < MaxRetries:
     let timeoutMs: int = BaseTimeoutMs * (1 shl retry)
@@ -674,9 +675,9 @@ proc dnsQuery(name: string, qtype: uint16, factory: DnsSocketFactory = nil):
         else:
           queryScoped(name, qtype, nameservers[nsIdx], timeoutMs, factory)
         defer: request.cancel()
-        let resp: DnsResponse = await request
+        var resp: DnsResponse = await request
         if resp.rcode == 0 or resp.rcode == 3:
-          return resp
+          return move(resp)
         # Server error — try next nameserver
       except TimeoutError:
         discard
@@ -700,7 +701,7 @@ proc resolveWithCname(name: string, qtype: uint16, factory: DnsSocketFactory = n
 
     let request: CpsFuture[DnsResponse] = dnsQuery(current, qtype, factory)
     defer: request.cancel()
-    let resp: DnsResponse = await request
+    var resp: DnsResponse = await request
     if resp.rcode == 3:
       raise newException(DnsError, "NXDOMAIN: '" & current & "'")
 
@@ -708,7 +709,7 @@ proc resolveWithCname(name: string, qtype: uint16, factory: DnsSocketFactory = n
     var cname: string = ""
     var rrIdx = 0
     while rrIdx < resp.answers.len:
-      let rr: DnsRR = resp.answers[rrIdx]
+      var rr: DnsRR = move(resp.answers[rrIdx])
       if rr.rrtype == qtype and rr.rrclass == ClassIN:
         try:
           if qtype == TypeA:
@@ -718,13 +719,13 @@ proc resolveWithCname(name: string, qtype: uint16, factory: DnsSocketFactory = n
         except CatchableError:
           discard
       elif rr.rrtype == TypeCNAME and rr.rrclass == ClassIN:
-        cname = rr.rdata
+        cname = move(rr.rdata)
       rrIdx += 1
 
     if addresses.len > 0:
-      return addresses
+      return move(addresses)
     elif cname.len > 0:
-      current = cname
+      current = move(cname)
     else:
       raise newException(DnsError, "No addresses for '" & current & "'")
     depth += 1
@@ -800,19 +801,19 @@ proc resolveScoped*(host: string, family: Domain, factory: DnsSocketFactory): Cp
   ## CNAME follow-ups. No wildcard, system API or public fallback requests.
   if factory == nil:
     return failedFuture[seq[string]](newException(DnsError, "Missing DNS socket factory"))
-  if isIpAddress(host): return completedFuture(@[host])
-  let hosts = checkHostsFile(host, family)
-  if hosts.len > 0: return completedFuture(hosts)
+  if isIpAddress(host): return completedFutureOwned(@[host])
+  var hosts = checkHostsFile(host, family)
+  if hosts.len > 0: return completedFutureOwned(move(hosts))
   resolveWithCname(host, if family == AF_INET6: TypeAAAA else: TypeA, factory)
 
 proc asyncResolve*(host: string, port: Port = Port(0),
                    family: Domain = AF_INET): CpsFuture[seq[string]] =
   ## Resolve a hostname asynchronously without caching.
   if isIpAddress(host):
-    return completedFuture(@[host])
-  let hostsResult = checkHostsFile(host, family)
+    return completedFutureOwned(@[host])
+  var hostsResult = checkHostsFile(host, family)
   if hostsResult.len > 0:
-    return completedFuture(hostsResult)
+    return completedFutureOwned(move(hostsResult))
   let qtype: uint16 = if family == AF_INET6: TypeAAAA else: TypeA
   let wire = resolveWithCname(host, qtype)
   when UseSystemFallback:
@@ -826,12 +827,13 @@ proc resolve*(host: string, port: Port = Port(0),
   if isIpAddress(host):
     return @[host]
   let cache: DnsCache = getDnsCache()
-  let cached: seq[string] = cacheLookup(cache, host, family)
+  var cached: seq[string] = cacheLookup(cache, host, family)
   if cached.len > 0:
-    return cached
+    return move(cached)
   let request: CpsFuture[seq[string]] = asyncResolve(host, port, family)
   defer: request.cancel()
-  let addrs: seq[string] = await request
+  var addrs: seq[string] = await request
   if getDnsCache() == cache:
+    # The cache keeps an independent snapshot across later queries.
     cacheStore(cache, host, family, addrs)
-  return addrs
+  return move(addrs)
